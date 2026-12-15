@@ -20,7 +20,8 @@ public class WorkOrder
     public string? Note { get; set; }
     public DateTime? DueDate { get; set; }
     public decimal? Cost { get; set; }
-    public DateTime CreatedAt { get; set; } = DateTime.Today;
+    /// <summary>Datum kreiranja; za nov nalog ga postavlja <see cref="ProjectDatabase.SaveWorkOrder"/>.</summary>
+    public DateTime CreatedAt { get; set; }
     public DateTime? CompletedAt { get; set; }
 
     /// <summary>IFC GlobalId elementa iz modela (ostaje isti pri novom eksportu iz Revita).</summary>
