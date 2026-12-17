@@ -70,5 +70,36 @@ public class GeometryTests
         var maxAbs = geo.Meshes.SelectMany(m => m.Positions).Max(Math.Abs);
         Assert.InRange(maxAbs, 5, 100);
         Assert.Contains(geo.Meshes, m => model.Elements.ContainsKey(m.Label));
+        Console.WriteLine($"Geometry: {geo.Meshes.Count} meshes, strategy {geo.Strategy}, skipped {geo.SkippedShapes}");
+    }
+
+    [SkippableFact]
+    public void Broken_shapes_are_skipped_instead_of_halting()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "The xBIM geometry engine only runs on Windows");
+        var path = IfcModelTests.SamplePath();
+        Skip.If(path is null, "Sample tests/data/AC20-FZK-Haus.ifc is missing");
+
+        // Every third shape throws an exception xBIM does not handle itself; without the
+        // wrapper this is exactly "Processing halted due to model error".
+        int calls = 0;
+        SafeGeometryEngine.FaultInjector = (m, _) =>
+            m.Name == "Create" && Interlocked.Increment(ref calls) % 3 == 0 ? new NullReferenceException("injected") : null;
+        try
+        {
+            using var model = IfcModel.Open(path!);
+            var logPath = Path.Combine(Path.GetTempPath(), $"fm-3d-{Guid.NewGuid():N}.txt");
+            var geo = GeometryBuilder.Build(model, logPath: logPath);
+            Console.WriteLine($"With faults: {geo.Meshes.Count} meshes, strategy {geo.Strategy}, skipped {geo.SkippedShapes}");
+            Assert.True(geo.SkippedShapes > 0);
+            Assert.True(geo.Meshes.Count > 10, $"Too few meshes: {geo.Meshes.Count}");
+            Assert.True(File.Exists(logPath));
+            Assert.Contains("injected", File.ReadAllText(logPath));
+            File.Delete(logPath);
+        }
+        finally
+        {
+            SafeGeometryEngine.FaultInjector = null;
+        }
     }
 }

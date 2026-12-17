@@ -132,19 +132,23 @@ public partial class ModelView : UserControl
 
         try
         {
-            var (model, meshes, geometryError) = await Task.Run(() =>
+            string logPath = path + ".3d-log.txt";
+            var (model, meshes, geometryError, skipped) = await Task.Run(() =>
             {
                 var m = IfcModel.Open(path, p => report.Report(Math.Clamp(p, 0, 100) / 5));
                 var list = new List<(ElementMesh Mesh, MeshGeometry3D Geometry)>();
                 string? error = null;
+                int skippedShapes = 0;
                 try
                 {
-                    var geo = GeometryBuilder.Build(m, p => report.Report(20 + p * 4 / 5), cts.Token);
+                    var geo = GeometryBuilder.Build(m, p => report.Report(20 + p * 4 / 5), cts.Token, logPath);
+                    skippedShapes = geo.SkippedShapes;
                     foreach (var em in geo.Meshes) list.Add((em, ToWpf(em)));
+                    if (list.Count == 0) error = "The model contains no 3D geometry.";
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { error = ex.Message; }
-                return (m, list, error);
+                return (m, list, error, skippedShapes);
             }, cts.Token);
 
             if (cts.IsCancellationRequested) { model.Dispose(); return; }
@@ -169,11 +173,14 @@ public partial class ModelView : UserControl
             Viewport.ZoomExtents(0);
 
             StatusText.Text = $"{Path.GetFileName(path)} · {model.Elements.Count} elemenata · {sw.Elapsed.TotalSeconds:0.0} s";
+            if (skipped > 0)
+                StatusText.Text += $" · 3D: {skipped} shapes skipped (see {Path.GetFileName(logPath)})";
             if (geometryError is not null)
             {
-                StatusText.Text += " · 3D nije dostupan";
+                StatusText.Text += " · 3D not available";
                 Ui.Show(Window.GetWindow(this),
-                    "Stablo i svojstva su učitani, ali 3D geometrija nije mogla da se napravi:\n" + geometryError,
+                    "The element tree and properties are loaded, but the 3D geometry could not be created:\n"
+                    + geometryError + (File.Exists(logPath) ? "\n\nDetails: " + logPath : ""),
                     "Model", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
 

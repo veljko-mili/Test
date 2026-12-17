@@ -7,4 +7,7 @@
     <PackageReference Include="Xbim.Essentials" Version="6.1.605" />
     <PackageReference Include="Xbim.ModelGeometry.Scene" Version="6.3.891-netcore" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Fm.Ifc.Tests" />
+  </ItemGroup>
 </Project>

@@ -1,12 +1,14 @@
+using System.Reflection;
 using Xbim.Common.Geometry;
 using Xbim.Common.XbimExtensions;
 using Xbim.Ifc;
 using Xbim.Ifc4.Interfaces;
+using Xbim.Geometry.Abstractions;
 using Xbim.ModelGeometry.Scene;
 
 namespace Fm.Ifc;
 
-/// <summary>Trouglovi jednog elementa u jednoj boji. Koordinate su u metrima, Z je gore, centrirano na model.</summary>
+/// <summary>Triangles of one element in one colour. Coordinates are in metres, Z up, centred on the model.</summary>
 public sealed class ElementMesh
 {
     public required int Label { get; init; }
@@ -24,23 +26,93 @@ public sealed class ElementMesh
 public sealed class ModelGeometry
 {
     public required IReadOnlyList<ElementMesh> Meshes { get; init; }
-    /// <summary>Pomeraj (u metrima) koji je oduzet od koordinata da bi model bio oko nule.</summary>
+    /// <summary>Offset (in metres) subtracted from the coordinates so the model sits around the origin.</summary>
     public required (double X, double Y, double Z) Offset { get; init; }
+    /// <summary>Number of shapes that could not be built and were left out.</summary>
+    public int SkippedShapes { get; init; }
+    /// <summary>Which strategy finally produced the geometry (for the log and diagnostics).</summary>
+    public string Strategy { get; init; } = "";
+    /// <summary>Warnings and errors reported by the geometry engine.</summary>
+    public GeometryLog Log { get; init; } = new();
 }
 
 /// <summary>
-/// Pravi 3D geometriju iz IFC modela pomoću xBIM geometrijskog motora.
-/// Napomena: motor je nativna Windows biblioteka – radi samo na Windows-u.
+/// Builds 3D geometry from an IFC model with the xBIM geometry engine.
+/// Note: the engine is a native Windows library, so this only works on Windows.
 /// </summary>
 public static class GeometryBuilder
 {
     private static readonly HashSet<string> SkipTypes = new(StringComparer.OrdinalIgnoreCase) { "IFCOPENINGELEMENT" };
 
-    public static ModelGeometry Build(IfcModel model, Action<int>? progress = null, CancellationToken ct = default)
+    private static readonly FieldInfo? EngineField =
+        typeof(Xbim3DModelContext).GetField("_engine", BindingFlags.Instance | BindingFlags.NonPublic);
+
+    /// <summary>True if the engine can be wrapped (guards against xBIM renaming its private field).</summary>
+    public static bool CanWrapEngine => EngineField?.FieldType == typeof(IXbimGeometryEngine);
+
+    /// <summary>
+    /// The strategies tried in order. Each wraps the engine so a broken shape is skipped instead of
+    /// halting everything. The later ones route every shape through the (wrapped) engine, including
+    /// the ones xBIM would otherwise tessellate itself, and switch to the newer engine.
+    /// </summary>
+    private static readonly (string Name, XGeometryEngineVersion Version, bool FullGeometry)[] Strategies =
+    {
+        ("V5", XGeometryEngineVersion.V5, false),
+        ("V6", XGeometryEngineVersion.V6, false),
+        ("V6 full", XGeometryEngineVersion.V6, true),
+    };
+
+    /// <param name="logPath">If given, the engine log is written there when shapes were skipped or the build failed.</param>
+    public static ModelGeometry Build(IfcModel model, Action<int>? progress = null, CancellationToken ct = default, string? logPath = null)
+    {
+        var log = new GeometryLog();
+        bool ok = false;
+        try
+        {
+            var result = Build(model, log, progress, ct);
+            ok = result.SkippedShapes == 0;
+            return result;
+        }
+        finally
+        {
+            if (!ok && logPath is not null && log.Count > 0)
+            {
+                try { log.Save(logPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
+
+    private static ModelGeometry Build(IfcModel model, GeometryLog log, Action<int>? progress, CancellationToken ct)
     {
         var store = model.Store;
-        var ctx = new Xbim3DModelContext(store);
-        ctx.CreateContext((p, _) => progress?.Invoke(Math.Clamp(p, 0, 100) * 8 / 10), true);
+        Xbim3DModelContext? ctx = null;
+        SafeGeometryEngine? safe = null;
+        string strategy = "";
+        Exception? lastError = null;
+
+        foreach (var (name, version, full) in Strategies)
+        {
+            ct.ThrowIfCancellationRequested();
+            log.Write("INFO", $"Creating geometry with strategy {name}");
+            try
+            {
+                var c = new Xbim3DModelContext(store, log, version);
+                safe = WrapEngine(c, log);
+                c.CreateContext((p, _) => progress?.Invoke(Math.Clamp(p, 0, 100) * 8 / 10), true, full);
+                ctx = c;
+                strategy = name;
+                break;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                lastError = ex;
+                log.Write("ERROR", $"Strategy {name} failed: {Describe(ex)}");
+            }
+        }
+
+        if (ctx is null)
+            throw new InvalidOperationException(
+                "The 3D geometry could not be created: " + (lastError is null ? "unknown error" : Describe(lastError)), lastError);
 
         double toMeters = 1.0 / store.ModelFactors.OneMeter;
         var colourMap = new XbimColourMap(StandardColourMaps.IfcProductTypeMap);
@@ -80,10 +152,11 @@ public static class GeometryBuilder
             if (n % 200 == 0) progress?.Invoke(80 + n * 15 / Math.Max(1, instances.Count));
         }
 
+        int skipped = safe?.Failed.Count ?? 0;
         if (pieces.Count == 0)
-            return new ModelGeometry { Meshes = Array.Empty<ElementMesh>(), Offset = (0, 0, 0) };
+            return new ModelGeometry { Meshes = Array.Empty<ElementMesh>(), Offset = (0, 0, 0), SkippedShapes = skipped, Strategy = strategy, Log = log };
 
-        // Centar u dvostrukoj preciznosti – Revit koordinate mogu biti ogromne (geodetske), pa ih pomeramo pre prelaska na float.
+        // Centre in double precision: Revit coordinates can be huge (survey coordinates), so shift them before going to float.
         double cx = (minX + maxX) / 2, cy = (minY + maxY) / 2, cz = minZ;
 
         var meshes = pieces
@@ -93,7 +166,41 @@ public static class GeometryBuilder
             .ToList();
 
         progress?.Invoke(100);
-        return new ModelGeometry { Meshes = meshes, Offset = (cx * toMeters, cy * toMeters, cz * toMeters) };
+        return new ModelGeometry
+        {
+            Meshes = meshes,
+            Offset = (cx * toMeters, cy * toMeters, cz * toMeters),
+            SkippedShapes = skipped,
+            Strategy = strategy,
+            Log = log,
+        };
+    }
+
+    /// <summary>Replaces the context's engine with <see cref="SafeGeometryEngine"/>. Returns null if xBIM changed internally.</summary>
+    private static SafeGeometryEngine? WrapEngine(Xbim3DModelContext ctx, GeometryLog log)
+    {
+        if (EngineField?.GetValue(ctx) is not { } engine) return null;
+        // Keep the most specific interface the engine implements, so casts inside xBIM still work.
+        Type iface = engine is IXGeometryEngineV6 ? typeof(IXGeometryEngineV6) : typeof(IXbimGeometryEngine);
+        var wrapped = SafeGeometryEngine.Wrap(iface, engine, log, out var proxy);
+        EngineField.SetValue(ctx, wrapped);
+        return proxy;
+    }
+
+    private static string Describe(Exception ex)
+    {
+        var parts = new List<string>();
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is AggregateException agg && agg.InnerExceptions.Count > 1)
+            {
+                parts.Add(e.Message);
+                parts.AddRange(agg.InnerExceptions.Take(3).Select(i => $"{i.GetType().Name}: {i.Message}"));
+                break;
+            }
+            parts.Add($"{e.GetType().Name}: {e.Message}");
+        }
+        return string.Join(" -> ", parts.Distinct());
     }
 
     private static XbimShapeTriangulation? ReadShape(Xbim3DModelContext ctx, int shapeLabel)
@@ -104,7 +211,7 @@ public static class GeometryBuilder
         if (data is null || data.Length == 0) return null;
         using var br = new BinaryReader(new MemoryStream(data));
         var tri = br.ReadShapeTriangulation();
-        // xBIM v6 može da čuva oblik relativno u odnosu na lokalni pomeraj
+        // xBIM v6 may store the shape relative to a local displacement
         if (geom.LocalShapeDisplacement is { } d)
             tri = tri.Transform(XbimMatrix3D.CreateTranslation(d.X, d.Y, d.Z));
         return tri;
