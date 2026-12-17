@@ -37,7 +37,6 @@ public sealed class LayerRow
 /// <summary>DWG/DXF floor plans shown in the model view, aligned with the model like in Dalux.</summary>
 public partial class ModelView
 {
-    private const int MaxTexturePixels = 3072;
     private const double SnapPixels = 14;
 
     /// <summary>A drawing that has been read from its file and placed in the scene.</summary>
@@ -47,7 +46,7 @@ public partial class ModelView
         public required Drawing2D Data { get; init; }
         public required SnapIndex Snap { get; init; }
         public GeometryModel3D? Quad { get; set; }
-        public ImageBrush? Brush { get; set; }
+        public DrawingBrush? Brush { get; set; }
     }
 
     private enum AlignStep { None, DrawingA, ModelA, DrawingB, ModelB }
@@ -319,25 +318,27 @@ public partial class ModelView
     // ---------- Placement ----------
 
     /// <summary>
-    /// Height of a level's floor in the 3D view: the lower quartile of where its walls, columns and doors start
-    /// (works whatever the IFC coordinate system is).
+    /// Height of a level's floor in the 3D view, taken from the geometry (works whatever the IFC coordinate system is):
+    /// the bottom of its doors, or else the lower part of where its walls and columns start.
     /// </summary>
     private double LevelElevation(string? level)
     {
         if (_model is null || level is null) return 0;
-        var bottoms = new List<double>();
+        var doors = new List<double>();
+        var walls = new List<double>();
         var any = new List<double>();
         foreach (var el in _model.Elements.Values.Where(e => e.Storey == level))
         {
             if (!_parts.TryGetValue(el.Label, out var parts)) continue;
             var z = parts.Min(p => p.Model.Bounds.Z);
             any.Add(z);
-            if (el.IfcType.StartsWith("IFCWALL") || el.IfcType is "IFCCOLUMN" or "IFCDOOR") bottoms.Add(z);
+            if (el.IfcType == "IFCDOOR") doors.Add(z);
+            else if (el.IfcType.StartsWith("IFCWALL") || el.IfcType == "IFCCOLUMN") walls.Add(z);
         }
-        var list = bottoms.Count > 0 ? bottoms : any;
+        var list = doors.Count > 0 ? doors : walls.Count > 0 ? walls : any;
         if (list.Count == 0) return 0;
         list.Sort();
-        return list[list.Count / 4];
+        return doors.Count > 0 ? list[list.Count / 2] : list[list.Count / 10];
     }
 
     /// <summary>
@@ -389,45 +390,51 @@ public partial class ModelView
         return lum > 0.8 ? Color.FromRgb(0x30, 0x30, 0x30) : Color.FromRgb(r, g, b);
     }
 
-    /// <summary>Draws the visible layers into a transparent texture and puts it on a quad in the scene.</summary>
+    /// <summary>
+    /// Draws the visible layers as a vector brush on a quad in the scene. WPF rasterises the brush at the size the
+    /// plan has on screen (cached, redrawn when the zoom changes a lot), so thin lines stay visible at any zoom.
+    /// </summary>
     private void RenderDrawing(LoadedDrawing d)
     {
         var data = d.Data;
         double w = Math.Max(data.Width, 1e-9), h = Math.Max(data.Height, 1e-9);
-        double k = MaxTexturePixels / Math.Max(w, h);
-        int pw = Math.Max(16, (int)Math.Ceiling(w * k)), ph = Math.Max(16, (int)Math.Ceiling(h * k));
         var hidden = d.Info.HiddenLayerSet;
+        var thickness = Math.Max(w, h) / 1500;
 
-        var visual = new DrawingVisual();
-        using (var dc = visual.RenderOpen())
+        var group = new DrawingGroup();
+        // A transparent frame keeps the brush the size of the whole drawing even when layers are hidden.
+        group.Children.Add(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0, 0, w, h))));
+        foreach (var lines in data.Lines.Where(l => !hidden.Contains(data.Layers[l.Layer].Name)).GroupBy(l => (l.R, l.G, l.B)))
         {
-            foreach (var group in data.Lines.Where(l => !hidden.Contains(data.Layers[l.Layer].Name))
-                         .GroupBy(l => (l.R, l.G, l.B)))
+            var geo = new StreamGeometry();
+            using (var ctx = geo.Open())
             {
-                var geo = new StreamGeometry();
-                using (var ctx = geo.Open())
+                foreach (var line in lines)
                 {
-                    foreach (var line in group)
-                    {
-                        var p = line.Points;
-                        ctx.BeginFigure(new Point((p[0] - data.MinX) * k, (data.MaxY - p[1]) * k), false, false);
-                        for (int i = 2; i < p.Length; i += 2)
-                            ctx.LineTo(new Point((p[i] - data.MinX) * k, (data.MaxY - p[i + 1]) * k), true, false);
-                    }
+                    var p = line.Points;
+                    ctx.BeginFigure(new Point(p[0] - data.MinX, data.MaxY - p[1]), false, false);
+                    for (int i = 2; i < p.Length; i += 2)
+                        ctx.LineTo(new Point(p[i] - data.MinX, data.MaxY - p[i + 1]), true, false);
                 }
-                geo.Freeze();
-                // Lines must stay visible when the texture is shown much smaller than its size.
-                var pen = new Pen(new SolidColorBrush(Visible(group.Key.R, group.Key.G, group.Key.B)), Math.Max(pw, ph) / 500.0)
-                { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
-                pen.Freeze();
-                dc.DrawGeometry(null, pen, geo);
             }
+            geo.Freeze();
+            var pen = new Pen(new SolidColorBrush(Visible(lines.Key.R, lines.Key.G, lines.Key.B)), thickness)
+            { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+            pen.Freeze();
+            group.Children.Add(new GeometryDrawing(null, pen, geo));
         }
-        var bmp = new RenderTargetBitmap(pw, ph, 96, 96, PixelFormats.Pbgra32);
-        bmp.Render(visual);
-        bmp.Freeze();
+        group.Freeze();
 
-        d.Brush = new ImageBrush(bmp) { Opacity = d.Info.Opacity, ViewportUnits = BrushMappingMode.Absolute, Viewport = new Rect(0, 0, 1, 1) };
+        d.Brush = new DrawingBrush(group)
+        {
+            Opacity = d.Info.Opacity,
+            Stretch = Stretch.Fill,
+            ViewboxUnits = BrushMappingMode.Absolute,
+            Viewbox = new Rect(0, 0, w, h),
+        };
+        RenderOptions.SetCachingHint(d.Brush, CachingHint.Cache);
+        RenderOptions.SetCacheInvalidationThresholdMinimum(d.Brush, 0.5);
+        RenderOptions.SetCacheInvalidationThresholdMaximum(d.Brush, 2.0);
         var mat = new DiffuseMaterial(d.Brush);
         if (d.Quad is null)
         {
