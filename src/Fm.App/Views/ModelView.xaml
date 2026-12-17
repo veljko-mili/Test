@@ -2,17 +2,37 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:h="http://helix-toolkit.org/wpf"
-             xmlns:ifc="clr-namespace:Fm.Ifc;assembly=Fm.Ifc">
+             xmlns:vm="clr-namespace:Fm.App.ViewModels">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    </UserControl.Resources>
     <DockPanel>
-        <!-- Traka sa alatima -->
+        <!-- Toolbar -->
         <Border DockPanel.Dock="Top" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="8">
             <DockPanel LastChildFill="True">
-                <Button DockPanel.Dock="Left" Content="📂 Učitaj IFC model…" Style="{StaticResource PrimaryButton}" Click="LoadIfc_Click"/>
-                <Button DockPanel.Dock="Left" Content="⤢ Ceo model" Click="Fit_Click"/>
-                <CheckBox x:Name="ShowSpacesBox" DockPanel.Dock="Left" Content="Prikaži prostorije" VerticalAlignment="Center" Margin="6,0,12,0"
-                          Checked="ShowSpaces_Changed" Unchecked="ShowSpaces_Changed"/>
+                <Button DockPanel.Dock="Left" Content="📂 Load IFC model…" Style="{StaticResource PrimaryButton}" Click="LoadIfc_Click"/>
+                <Button DockPanel.Dock="Left" Content="⤢ Fit" Click="Fit_Click" ToolTip="Show the whole model"/>
+                <Button DockPanel.Dock="Left" Content="🔎 Select by parameters…" Click="Filter_Click"
+                        ToolTip="Select elements by their Revit / IFC parameters (like a Revit filter)"/>
+                <Button x:Name="DrawingsButton" DockPanel.Dock="Left" Content="📐 Drawings…" Click="Drawings_Click"
+                        ToolTip="DWG / DXF floor plans aligned with the model"/>
+                <ToggleButton x:Name="PlanViewButton" DockPanel.Dock="Left" Content="⬒ Plan view" Padding="10,5" Margin="0,0,6,0"
+                              Checked="PlanView_Changed" Unchecked="PlanView_Changed" ToolTip="Look at one level from above"/>
+                <ComboBox x:Name="PlanLevelBox" DockPanel.Dock="Left" Width="150" Margin="0,0,6,0" Visibility="Collapsed"
+                          SelectionChanged="PlanLevel_Changed" ToolTip="Level shown in plan view"/>
+                <CheckBox x:Name="ShowSpacesBox" DockPanel.Dock="Left" Content="Rooms" VerticalAlignment="Center" Margin="6,0,12,0"
+                          Checked="ShowSpaces_Changed" Unchecked="ShowSpaces_Changed" ToolTip="Show rooms (IfcSpace)"/>
                 <ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="160" Height="14" Visibility="Collapsed"/>
                 <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+        </Border>
+
+        <!-- Pick mode banner (linking elements from the order form) -->
+        <Border x:Name="PickBanner" DockPanel.Dock="Top" Background="#FFF4D6" BorderBrush="#E8C766" BorderThickness="0,0,0,1" Padding="10,7" Visibility="Collapsed">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Cancel" Margin="0" Click="PickCancel_Click"/>
+                <Button x:Name="PickDoneButton" DockPanel.Dock="Right" Content="Done" Style="{StaticResource PrimaryButton}" Click="PickDone_Click"/>
+                <TextBlock x:Name="PickText" VerticalAlignment="Center" TextWrapping="Wrap"/>
             </DockPanel>
         </Border>
 
@@ -25,59 +45,89 @@
                 <ColumnDefinition Width="360" MinWidth="220"/>
             </Grid.ColumnDefinitions>
 
-            <!-- Stablo elemenata -->
+            <!-- Element tree -->
             <DockPanel Grid.Column="0" Background="White">
-                <TextBlock DockPanel.Dock="Top" Text="STABLO ELEMENATA" Style="{StaticResource SectionTitle}" Margin="10,10,0,6"/>
+                <TextBlock DockPanel.Dock="Top" Text="ELEMENTS" Style="{StaticResource SectionTitle}" Margin="10,10,0,6"/>
                 <TextBox x:Name="TreeSearch" DockPanel.Dock="Top" Margin="10,0,10,8" Padding="4"
-                         TextChanged="TreeSearch_TextChanged" ToolTip="Pretraga elemenata po nazivu"/>
-                <TreeView x:Name="Tree" BorderThickness="0" SelectedItemChanged="Tree_SelectedItemChanged">
+                         TextChanged="TreeSearch_TextChanged" ToolTip="Search elements by name or GlobalId"/>
+                <TextBlock DockPanel.Dock="Bottom" Margin="10,4" Foreground="{StaticResource MutedBrush}" FontSize="11" TextWrapping="Wrap"
+                           Text="Tick boxes to select several elements, or Ctrl+click in 3D."/>
+                <TreeView x:Name="Tree" BorderThickness="0" SelectedItemChanged="Tree_SelectedItemChanged"
+                          VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+                    <TreeView.ItemContainerStyle>
+                        <Style TargetType="TreeViewItem">
+                            <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
+                            <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}"/>
+                            <Setter Property="Visibility" Value="{Binding IsVisible, Converter={StaticResource BoolToVis}}"/>
+                        </Style>
+                    </TreeView.ItemContainerStyle>
                     <TreeView.Resources>
-                        <HierarchicalDataTemplate DataType="{x:Type ifc:StoreyNode}" ItemsSource="{Binding Categories}">
-                            <TextBlock><Run Text="🏢 "/><Run Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold"/><Run Text="  "/><Run Text="{Binding Count, Mode=OneWay}" Foreground="{StaticResource MutedBrush}"/></TextBlock>
+                        <HierarchicalDataTemplate DataType="{x:Type vm:TreeNodeVm}" ItemsSource="{Binding Children}">
+                            <StackPanel Orientation="Horizontal">
+                                <CheckBox IsChecked="{Binding IsChecked, Mode=OneWay}" IsThreeState="False" Focusable="False"
+                                          VerticalAlignment="Center" Margin="0,0,4,0" Click="NodeCheck_Click" Tag="{Binding}"/>
+                                <TextBlock VerticalAlignment="Center">
+                                    <Run Text="{Binding Name, Mode=OneWay}"/><Run Text="  "/><Run Text="{Binding CountText, Mode=OneWay}" Foreground="{StaticResource MutedBrush}"/>
+                                </TextBlock>
+                            </StackPanel>
                         </HierarchicalDataTemplate>
-                        <HierarchicalDataTemplate DataType="{x:Type ifc:CategoryNode}" ItemsSource="{Binding Elements}">
-                            <TextBlock><Run Text="{Binding Name, Mode=OneWay}"/><Run Text="  "/><Run Text="{Binding Elements.Count, Mode=OneWay}" Foreground="{StaticResource MutedBrush}"/></TextBlock>
-                        </HierarchicalDataTemplate>
-                        <DataTemplate DataType="{x:Type ifc:ElementInfo}">
-                            <TextBlock Text="{Binding DisplayName}"/>
-                        </DataTemplate>
                     </TreeView.Resources>
                 </TreeView>
             </DockPanel>
             <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="{StaticResource BorderBrush}"/>
 
-            <!-- 3D prikaz -->
+            <!-- 3D view -->
             <Grid Grid.Column="2">
                 <h:HelixViewport3D x:Name="Viewport" Background="#E9EDF2" ShowViewCube="True" ShowCoordinateSystem="True"
                                    ZoomExtentsWhenLoaded="False" IsHeadLightEnabled="True"
-                                   PreviewMouseLeftButtonDown="Viewport_MouseDown" PreviewMouseLeftButtonUp="Viewport_MouseUp">
+                                   PreviewMouseLeftButtonDown="Viewport_MouseDown" PreviewMouseLeftButtonUp="Viewport_MouseUp"
+                                   PreviewMouseMove="Viewport_MouseMove">
                     <h:SunLight/>
                     <ModelVisual3D x:Name="SceneRoot"/>
+                    <ModelVisual3D x:Name="DrawingRoot"/>
+                    <ModelVisual3D x:Name="MarkerRoot"/>
                 </h:HelixViewport3D>
                 <TextBlock x:Name="EmptyText" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
                            Foreground="{StaticResource MutedBrush}" FontSize="14" IsHitTestVisible="False"
-                           Text="Učitaj IFC model eksportovan iz Revita&#x0a;(Revit: File → Export → IFC)"/>
-                <TextBlock HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" Foreground="{StaticResource MutedBrush}" FontSize="11"
-                           IsHitTestVisible="False" Text="Levi taster: rotacija · Desni: pomeranje · Točkić: zum · Klik: izbor elementa"/>
+                           Text="Load an IFC model exported from Revit&#x0a;(Revit: File → Export → IFC)"/>
+                <TextBlock x:Name="HintText" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" Foreground="{StaticResource MutedBrush}" FontSize="11"
+                           IsHitTestVisible="False" Text="Left button: rotate · Right: pan · Wheel: zoom · Click: select · Ctrl+click: add to selection"/>
             </Grid>
             <GridSplitter Grid.Column="3" HorizontalAlignment="Stretch" Background="{StaticResource BorderBrush}"/>
 
-            <!-- Svojstva elementa -->
-            <ScrollViewer Grid.Column="4" Background="White" VerticalScrollBarVisibility="Auto">
+            <!-- Right panel: drawings, selection and element properties -->
+            <Grid Grid.Column="4" Background="White">
+                <ContentControl x:Name="SidePanelHost" Panel.ZIndex="5"/>
+            <ScrollViewer x:Name="PropertiesScroll" VerticalScrollBarVisibility="Auto">
                 <StackPanel Margin="12">
+                    <!-- Several elements selected -->
+                    <Border x:Name="MultiPanel" Visibility="Collapsed" Background="{StaticResource PageBrush}" BorderBrush="{StaticResource BorderBrush}"
+                            BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock x:Name="MultiText" FontSize="15" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="MultiSub" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,2,0,8"/>
+                            <WrapPanel>
+                                <Button Content="+ New order for these" Style="{StaticResource PrimaryButton}" Margin="0,0,6,6" Click="NewOrderForSelection_Click"/>
+                                <Button Content="Link to existing order…" Margin="0,0,6,6" Click="LinkSelection_Click"/>
+                                <Button Content="🔍 Zoom" Margin="0,0,6,6" Click="ZoomSelection_Click"/>
+                                <Button Content="Clear" Margin="0,0,6,6" Click="ClearSelection_Click"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+
                     <TextBlock x:Name="NoSelectionText" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,20,0,0"
-                               Text="Klikni element u modelu ili ga izaberi u stablu."/>
+                               Text="Click an element in the model or pick it in the tree. Ctrl+click or the tree check boxes select several elements."/>
                     <StackPanel x:Name="SelectionPanel" Visibility="Collapsed">
                         <TextBlock x:Name="ElName" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
                         <TextBlock x:Name="ElSub" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,2,0,8"/>
-                        <WrapPanel>
-                            <Button Content="+ Prijavi kvar / nalog" Style="{StaticResource PrimaryButton}" Margin="0,0,6,6" Click="NewOrder_Click"/>
-                            <Button Content="+ Preventivni plan" Margin="0,0,6,6" Click="NewPlan_Click"/>
-                            <Button Content="🔍 Zumiraj" Margin="0,0,6,6" Click="Zoom_Click"/>
+                        <WrapPanel x:Name="SingleButtons">
+                            <Button Content="+ Report fault / new order" Style="{StaticResource PrimaryButton}" Margin="0,0,6,6" Click="NewOrder_Click"/>
+                            <Button Content="Link to existing order…" Margin="0,0,6,6" Click="LinkOne_Click"/>
+                            <Button Content="🔍 Zoom" Margin="0,0,6,6" Click="Zoom_Click"/>
                         </WrapPanel>
 
-                        <TextBlock Text="NALOZI" Style="{StaticResource SectionTitle}"/>
-                        <TextBlock x:Name="NoOrdersText" Text="Nema naloga za ovaj element." Foreground="{StaticResource MutedBrush}"/>
+                        <TextBlock Text="WORK ORDERS" Style="{StaticResource SectionTitle}"/>
+                        <TextBlock x:Name="NoOrdersText" Text="No work orders for this element." Foreground="{StaticResource MutedBrush}"/>
                         <ItemsControl x:Name="OrdersList">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
@@ -85,23 +135,27 @@
                                             Background="White" Cursor="Hand" MouseLeftButtonUp="Order_Click" Tag="{Binding Order}">
                                         <StackPanel>
                                             <TextBlock FontWeight="SemiBold" TextTrimming="CharacterEllipsis"><Run Text="#"/><Run Text="{Binding Number, Mode=OneWay}"/><Run Text=" "/><Run Text="{Binding Title, Mode=OneWay}"/></TextBlock>
-                                            <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="11"><Run Text="{Binding StatusText, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding PriorityText, Mode=OneWay}"/></TextBlock>
+                                            <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="11"><Run Text="{Binding StatusText, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding PriorityText, Mode=OneWay}"/><Run Text=" "/><Run Text="{Binding RepeatText, Mode=OneWay}"/></TextBlock>
                                         </StackPanel>
                                     </Border>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
-                        <TextBlock Text="IDENTIFIKACIJA" Style="{StaticResource SectionTitle}"/>
+                        <TextBlock Text="IDENTITY" Style="{StaticResource SectionTitle}"/>
                         <Grid x:Name="IdGrid">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
-                            <TextBlock Grid.Row="0" Text="IFC tip" Foreground="{StaticResource MutedBrush}"/>
+                            <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Text="IFC type" Foreground="{StaticResource MutedBrush}"/>
                             <TextBox Grid.Row="0" Grid.Column="1" x:Name="IdType" IsReadOnly="True" BorderThickness="0" TextWrapping="Wrap"/>
                             <TextBlock Grid.Row="1" Text="GlobalId" Foreground="{StaticResource MutedBrush}"/>
                             <TextBox Grid.Row="1" Grid.Column="1" x:Name="IdGuid" IsReadOnly="True" BorderThickness="0" TextWrapping="Wrap"/>
                             <TextBlock Grid.Row="2" Text="Revit ID (Tag)" Foreground="{StaticResource MutedBrush}"/>
                             <TextBox Grid.Row="2" Grid.Column="1" x:Name="IdTag" IsReadOnly="True" BorderThickness="0" TextWrapping="Wrap"/>
+                            <TextBlock Grid.Row="3" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap">
+                                <Hyperlink Click="FmCodeParam_Click" ToolTip="Choose the parameter used as FM code"><Run x:Name="FmCodeLabel" Text="FM code"/></Hyperlink>
+                            </TextBlock>
+                            <TextBox Grid.Row="3" Grid.Column="1" x:Name="IdFmCode" IsReadOnly="True" BorderThickness="0" TextWrapping="Wrap"/>
                         </Grid>
 
                         <ItemsControl x:Name="PropertyGroups" Margin="0,8,0,0">
@@ -129,6 +183,7 @@
                     </StackPanel>
                 </StackPanel>
             </ScrollViewer>
+            </Grid>
         </Grid>
     </DockPanel>
 </UserControl>

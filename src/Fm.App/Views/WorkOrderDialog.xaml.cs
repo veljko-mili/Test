@@ -1,61 +1,160 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Input;
+using CommunityToolkit.Mvvm.ComponentModel;
 using Fm.App.ViewModels;
 using Fm.Core;
 
 namespace Fm.App.Views;
 
-public sealed class WorkOrderEditor
+/// <summary>A choice in the "Repeats" drop-down.</summary>
+public sealed record RepeatChoice(Recurrence Recurrence, string Text, bool IsCustom = false)
 {
-    public required WorkOrder Order { get; init; }
-    public required IReadOnlyList<string> KnownLocations { get; init; }
-    public required IReadOnlyList<string> KnownEquipment { get; init; }
-    public required IReadOnlyList<string> KnownAssignees { get; init; }
-    public string CostText { get; set; } = "";
+    public override string ToString() => Text;
+}
+
+public sealed partial class WorkOrderEditor : ObservableObject
+{
+    private readonly IReadOnlyList<Person> _people;
+
+    public WorkOrderEditor(WorkOrder order, MainViewModel vm)
+    {
+        Order = order;
+        _people = vm.AllPeople;
+        KnownLocations = vm.KnownLocations;
+        KnownEquipment = vm.KnownEquipment;
+        CostText = order.Cost?.ToString("0.##", CultureInfo.CurrentCulture) ?? "";
+        Elements = new ObservableCollection<OrderElement>(order.Elements);
+        Elements.CollectionChanged += (_, _) => { OnPropertyChanged(nameof(HasElements)); OnPropertyChanged(nameof(ElementsTitle)); };
+
+        Companies = new[] { new Option<long?>(null, "(not assigned)") }
+            .Concat(vm.Companies.Select(c => new Option<long?>(c.Id, c.Name))).ToList();
+        _companyId = order.CompanyId;
+        _personId = order.PersonId;
+        UpdatePeople();
+
+        RepeatChoices = Fm.Core.Recurrence.Presets.Select(r => new RepeatChoice(r, r.ToString()))
+            .Append(new RepeatChoice(Fm.Core.Recurrence.None, "Custom…", IsCustom: true)).ToList();
+        var current = order.Recurrence;
+        _repeat = RepeatChoices.FirstOrDefault(c => !c.IsCustom && c.Recurrence == current) ?? RepeatChoices[^1];
+        _customUnit = current.IsSet ? current.Unit : RepeatUnit.Months;
+        _everyText = current.IsSet ? current.Every.ToString(CultureInfo.CurrentCulture) : "2";
+    }
+
+    public WorkOrder Order { get; }
+    public IReadOnlyList<string> KnownLocations { get; }
+    public IReadOnlyList<string> KnownEquipment { get; }
+    public string CostText { get; set; }
+    public ObservableCollection<OrderElement> Elements { get; }
+    public bool HasElements => Elements.Count > 0;
+    public string ElementsTitle => Elements.Count switch
+    {
+        0 => "Not linked to the model",
+        1 => "1 linked model element",
+        var n => $"{n} linked model elements",
+    };
 
     public IReadOnlyList<Option<WorkOrderType>> Types { get; } = Enum.GetValues<WorkOrderType>().Select(v => new Option<WorkOrderType>(v, Labels.Of(v))).ToList();
     public IReadOnlyList<Option<Priority>> Priorities { get; } = Enum.GetValues<Priority>().Select(v => new Option<Priority>(v, Labels.Of(v))).ToList();
     public IReadOnlyList<Option<WorkOrderStatus>> Statuses { get; } = Enum.GetValues<WorkOrderStatus>().Select(v => new Option<WorkOrderStatus>(v, Labels.Of(v))).ToList();
+    public IReadOnlyList<Option<RepeatUnit>> Units { get; } = new[]
+    {
+        new Option<RepeatUnit>(RepeatUnit.Days, "days"), new Option<RepeatUnit>(RepeatUnit.Weeks, "weeks"), new Option<RepeatUnit>(RepeatUnit.Months, "months"),
+    };
+
+    // ----- Company and person -----
+    public IReadOnlyList<Option<long?>> Companies { get; }
+    [ObservableProperty] private IReadOnlyList<Option<long?>> _peopleOfCompany = Array.Empty<Option<long?>>();
+    [ObservableProperty] private long? _companyId;
+    [ObservableProperty] private long? _personId;
+    public bool HasCompany => CompanyId is not null;
+
+    partial void OnCompanyIdChanged(long? value)
+    {
+        UpdatePeople();
+        OnPropertyChanged(nameof(HasCompany));
+    }
+
+    private void UpdatePeople()
+    {
+        var keep = PersonId;
+        PeopleOfCompany = new[] { new Option<long?>(null, "(anyone)") }
+            .Concat(_people.Where(p => p.CompanyId == CompanyId && (p.Active || p.Id == keep))
+                .Select(p => new Option<long?>(p.Id, string.IsNullOrWhiteSpace(p.Role) ? p.Name : $"{p.Name} – {p.Role}")))
+            .ToList();
+        PersonId = PeopleOfCompany.Any(o => o.Value == keep) ? keep : null;
+    }
+
+    // ----- Recurrence -----
+    public IReadOnlyList<RepeatChoice> RepeatChoices { get; }
+    [ObservableProperty] private RepeatChoice _repeat;
+    [ObservableProperty] private string _everyText;
+    [ObservableProperty] private RepeatUnit _customUnit;
+
+    public bool IsCustomRepeat => Repeat.IsCustom;
+    public bool HasRepeat => Recurrence is { IsSet: true };
+
+    partial void OnRepeatChanged(RepeatChoice value) => RecurrenceChanged();
+    partial void OnEveryTextChanged(string value) => RecurrenceChanged();
+    partial void OnCustomUnitChanged(RepeatUnit value) => RecurrenceChanged();
+
+    public void RecurrenceChanged()
+    {
+        OnPropertyChanged(nameof(IsCustomRepeat));
+        OnPropertyChanged(nameof(HasRepeat));
+        OnPropertyChanged(nameof(RepeatHint));
+    }
+
+    /// <summary>The chosen recurrence, or null if the custom number is not valid.</summary>
+    public Recurrence? Recurrence
+    {
+        get
+        {
+            if (!Repeat.IsCustom) return Repeat.Recurrence;
+            return int.TryParse(EveryText.Trim(), NumberStyles.Integer, CultureInfo.CurrentCulture, out var n) && n is >= 1 and <= 1000
+                ? new Fm.Core.Recurrence(CustomUnit, n)
+                : null;
+        }
+    }
+
+    public string RepeatHint => Recurrence is { IsSet: true } r
+        ? $"↻ {r}. When this order is marked Done, the next one is created automatically" +
+          (Order.DueDate is { } d ? $" (due {r.After(d):d})." : ".")
+        : "";
 }
 
-public enum WorkOrderDialogResult { Cancelled, Saved, Deleted, ShowInModel }
+public enum WorkOrderDialogResult { Cancelled, Saved, Deleted, ShowInModel, PickElements }
 
 public partial class WorkOrderDialog : Window
 {
     private readonly WorkOrderEditor _editor;
 
     public WorkOrderDialogResult Outcome { get; private set; } = WorkOrderDialogResult.Cancelled;
-    /// <summary>Izmenjena kopija naloga (original se ne menja dok se ne sačuva).</summary>
+    /// <summary>The edited copy of the order (the original is unchanged until it is saved).</summary>
     public WorkOrder Result => _editor.Order;
 
-    public WorkOrderDialog(WorkOrder order, MainViewModel vm)
+    /// <param name="original">The saved order, or a new one.</param>
+    /// <param name="draft">Unsaved edits to continue with (after picking elements in the model).</param>
+    public WorkOrderDialog(WorkOrder original, WorkOrder? draft, MainViewModel vm)
     {
         InitializeComponent();
-        _editor = new WorkOrderEditor
-        {
-            Order = order.Clone(),
-            KnownLocations = vm.KnownLocations,
-            KnownEquipment = vm.KnownEquipment,
-            KnownAssignees = vm.KnownAssignees,
-            CostText = order.Cost?.ToString("0.##", CultureInfo.CurrentCulture) ?? "",
-        };
+        _editor = new WorkOrderEditor((draft ?? original).Clone(), vm);
         DataContext = _editor;
 
-        var isNew = order.Id == 0;
-        HeaderText.Text = isNew ? "Novi nalog" : $"Nalog #{order.Number}";
+        var isNew = original.Id == 0;
+        HeaderText.Text = isNew ? "New work order" : $"Work order #{original.Number}";
         DeleteButton.Visibility = isNew ? Visibility.Collapsed : Visibility.Visible;
-        MetaText.Text = isNew ? "" : $"Kreirano {order.CreatedAt:dd.MM.yyyy.}" + (order.CompletedAt is { } c ? $" · Završeno {c:dd.MM.yyyy.}" : "");
-        UpdateElementBox();
+        NoCompaniesHint.Visibility = vm.Companies.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        MetaText.Text = isNew ? "" : $"Created {original.CreatedAt:d}" + (original.CompletedAt is { } c ? $" · Done {c:d}" : "")
+            + (original.NextOrderId is not null ? " · The next order of the series was already created" : "");
     }
-
-    private void UpdateElementBox() =>
-        ElementBox.Visibility = string.IsNullOrEmpty(_editor.Order.ElementGuid) ? Visibility.Collapsed : Visibility.Visible;
 
     private bool Validate()
     {
         if (string.IsNullOrWhiteSpace(_editor.Order.Title))
         {
-            Ui.Show(this, "Unesi naslov naloga.", "Nalog", MessageBoxButton.OK, MessageBoxImage.Warning);
+            Ui.Show(this, "Enter a title for the order.", "Work order", MessageBoxButton.OK, MessageBoxImage.Warning);
             TitleBox.Focus();
             return false;
         }
@@ -64,46 +163,72 @@ public partial class WorkOrderDialog : Window
         else if (decimal.TryParse(cost, NumberStyles.Number, CultureInfo.CurrentCulture, out var c) && c >= 0) _editor.Order.Cost = c;
         else
         {
-            Ui.Show(this, "Trošak mora biti broj (npr. 1500 ili 1.500,50).", "Nalog", MessageBoxButton.OK, MessageBoxImage.Warning);
+            Ui.Show(this, "The cost must be a number (e.g. 1500 or 1,500.50).", "Work order", MessageBoxButton.OK, MessageBoxImage.Warning);
             return false;
         }
+        if (_editor.Recurrence is not { } r)
+        {
+            Ui.Show(this, "Enter how often the order repeats (a whole number from 1 to 1000).", "Work order", MessageBoxButton.OK, MessageBoxImage.Warning);
+            EveryBox.Focus();
+            return false;
+        }
+        if (r.IsSet && _editor.Order.DueDate is null && _editor.Order.Status != WorkOrderStatus.Done)
+            _editor.Order.DueDate = DateTime.Today;
         return true;
+    }
+
+    /// <summary>Copies the editor state into the order.</summary>
+    private void Apply()
+    {
+        var o = _editor.Order;
+        o.Recurrence = _editor.Recurrence ?? Fm.Core.Recurrence.None;
+        o.CompanyId = _editor.CompanyId;
+        o.PersonId = _editor.CompanyId is null ? null : _editor.PersonId;
+        o.Elements = _editor.Elements.ToList();
     }
 
     private void Save_Click(object sender, RoutedEventArgs e)
     {
-        // Editable ComboBox upisuje vrednost tek na gubitak fokusa
-        Keyboard_Commit();
+        // An editable ComboBox writes its value only when it loses focus
+        CommitFocusedField();
         if (!Validate()) return;
+        Apply();
         Outcome = WorkOrderDialogResult.Saved;
         DialogResult = true;
     }
 
     private void Delete_Click(object sender, RoutedEventArgs e)
     {
-        if (Ui.Show(this, $"Obrisati nalog #{_editor.Order.Number}?", "Brisanje", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (Ui.Show(this, $"Delete work order #{_editor.Order.Number}?", "Delete", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         Outcome = WorkOrderDialogResult.Deleted;
         DialogResult = true;
     }
 
     private void ShowInModel_Click(object sender, RoutedEventArgs e)
     {
+        Apply();
         Outcome = WorkOrderDialogResult.ShowInModel;
         DialogResult = true;
     }
 
-    private void Unlink_Click(object sender, RoutedEventArgs e)
+    private void PickElements_Click(object sender, RoutedEventArgs e)
     {
-        _editor.Order.ElementGuid = null;
-        _editor.Order.ElementName = null;
-        UpdateElementBox();
+        CommitFocusedField();
+        Apply();
+        Outcome = WorkOrderDialogResult.PickElements;
+        DialogResult = true;
     }
 
-    private void Keyboard_Commit()
+    private void DueDate_Changed(object? sender, System.Windows.Controls.SelectionChangedEventArgs e) => _editor.RecurrenceChanged();
+
+    private void RemoveElement_Click(object sender, RoutedEventArgs e)
     {
-        if (System.Windows.Input.Keyboard.FocusedElement is FrameworkElement fe)
-        {
-            fe.MoveFocus(new System.Windows.Input.TraversalRequest(System.Windows.Input.FocusNavigationDirection.Next));
-        }
+        if (sender is FrameworkElement { Tag: OrderElement el }) _editor.Elements.Remove(el);
+    }
+
+    private void CommitFocusedField()
+    {
+        if (Keyboard.FocusedElement is FrameworkElement fe)
+            fe.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
     }
 }

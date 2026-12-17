@@ -9,8 +9,8 @@ using Fm.App.Views;
 using Fm.Core;
 
 /// <summary>
-/// Pokreće pravi WPF prozor (bez korisnika): proverava da se XAML, dijalozi i 3D model učitavaju
-/// i pravi snimke ekrana u TestResults/screenshots.
+/// Runs the real WPF window (without a user): checks that the XAML, dialogs and the 3D model load,
+/// and saves screenshots to TestResults/screenshots.
 /// </summary>
 public class MainWindowTests
 {
@@ -29,7 +29,7 @@ public class MainWindowTests
     private static string ScreenshotDir()
     {
         var dir = AppContext.BaseDirectory;
-        while (dir is not null && !File.Exists(Path.Combine(dir, "FmOdrzavanje.sln"))) dir = Path.GetDirectoryName(dir);
+        while (dir is not null && !File.Exists(Path.Combine(dir, "FmMaintenance.sln"))) dir = Path.GetDirectoryName(dir);
         var target = Path.Combine(dir ?? Path.GetTempPath(), "TestResults", "screenshots");
         Directory.CreateDirectory(target);
         return target;
@@ -40,7 +40,7 @@ public class MainWindowTests
         Exception? error = null;
         var t = new Thread(() =>
         {
-            // Kao u pravom programu: async nastavci se vraćaju u UI nit
+            // As in the real program: async continuations return to the UI thread
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
             try { action(); }
             catch (Exception ex) { error = ex; }
@@ -48,17 +48,17 @@ public class MainWindowTests
         });
         t.SetApartmentState(ApartmentState.STA);
         t.Start();
-        if (!t.Join(TimeSpan.FromMinutes(5))) throw new TimeoutException("UI test je trajao predugo.");
-        if (error is not null) throw new Exception("UI test nije prošao", error);
+        if (!t.Join(TimeSpan.FromMinutes(5))) throw new TimeoutException("The UI test took too long.");
+        if (error is not null) throw new Exception("The UI test failed", error);
     }
 
-    /// <summary>Obrađuje UI događaje dok uslov ne postane tačan.</summary>
+    /// <summary>Processes UI events until the condition is true.</summary>
     private static void PumpUntil(Func<bool> condition, TimeSpan timeout)
     {
         var end = DateTime.UtcNow + timeout;
         while (!condition())
         {
-            if (DateTime.UtcNow > end) throw new TimeoutException("Uslov nije ispunjen na vreme.");
+            if (DateTime.UtcNow > end) throw new TimeoutException("The condition was not met in time.");
             var frame = new DispatcherFrame();
             var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_, _) => frame.Continue = false, Dispatcher.CurrentDispatcher);
             Dispatcher.PushFrame(frame);
@@ -90,44 +90,78 @@ public class MainWindowTests
     {
         Ui.TestMode = true;
         var app = new App();
-        app.InitializeComponent(); // resursi iz App.xaml (StartupUri se ne koristi jer Run() ne zovemo)
+        app.InitializeComponent(); // resources from App.xaml (StartupUri is not used because Run() is not called)
 
         var folder = Path.Combine(Path.GetTempPath(), "fm-ui-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
-        var project = Path.Combine(folder, "Test projekat.fmdb");
+        var project = Path.Combine(folder, "Test project.fmdb");
         AppSettings.LastProject = null;
 
         var w = new MainWindow { Width = 1400, Height = 860, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0 };
         w.Show();
         Pump();
-        Screenshot((FrameworkElement)w.Content, "00-pocetni-ekran");
+        Screenshot((FrameworkElement)w.Content, "00-start");
 
         var vm = (MainViewModel)w.DataContext;
         vm.OpenProject(project);
         var today = DateTime.Today;
-        vm.SaveOrder(new WorkOrder { Title = "Curi voda u toaletu", Priority = Priority.Urgent, Location = "Prizemlje", DueDate = today.AddDays(-2), Assignee = "Marko" });
-        vm.SaveOrder(new WorkOrder { Title = "Zamena sijalica u hodniku", Priority = Priority.Low, Location = "Sprat 1", DueDate = today.AddDays(5) });
-        vm.SaveOrder(new WorkOrder { Title = "Servis lifta", Type = WorkOrderType.Preventive, Status = WorkOrderStatus.Done, Cost = 18500m });
-        vm.SavePlan(new MaintenancePlan { Name = "Zamena filtera klima komore", Equipment = "K1", IntervalDays = 90, LastDone = today.AddDays(-95) });
-        vm.SavePlan(new MaintenancePlan { Name = "Pregled PP aparata", IntervalDays = 180, LastDone = today.AddDays(-176) });
+
+        // Companies and people
+        var team = new Company { Name = "In-house maintenance", Phone = "011 555 100", Email = "maintenance@example.com" };
+        vm.SaveCompany(team);
+        var hvac = new Company { Name = "CoolAir Service", Phone = "011 555 200" };
+        vm.SaveCompany(hvac);
+        var marko = new Person { CompanyId = team.Id, Name = "Marko Petrović", Role = "Electrician", Phone = "064 111 222" };
+        vm.SavePerson(marko);
+        vm.SavePerson(new Person { CompanyId = team.Id, Name = "Ana Jovanović", Role = "Facility manager" });
+        var tech = new Person { CompanyId = hvac.Id, Name = "Ivan Ilić", Role = "HVAC technician" };
+        vm.SavePerson(tech);
+
+        // Orders, one of them recurring
+        vm.SaveOrder(new WorkOrder { Title = "Water leak in the toilet", Priority = Priority.Urgent, Location = "Ground floor", DueDate = today.AddDays(-2), PersonId = marko.Id });
+        vm.SaveOrder(new WorkOrder { Title = "Replace corridor light bulbs", Priority = Priority.Low, Location = "Level 1", DueDate = today.AddDays(5), CompanyId = team.Id });
+        vm.SaveOrder(new WorkOrder { Title = "Lift service", Type = WorkOrderType.Preventive, Status = WorkOrderStatus.Done, Cost = 18500m });
+        var filter = new WorkOrder
+        {
+            Title = "Replace AHU filters", Type = WorkOrderType.Preventive, Equipment = "AHU-1", DueDate = today.AddDays(3),
+            Recurrence = Recurrence.Quarterly, PersonId = tech.Id,
+        };
+        vm.SaveOrder(filter);
+        vm.SaveOrder(new WorkOrder { Title = "Fire extinguisher inspection", Type = WorkOrderType.Preventive, DueDate = today.AddDays(12), Recurrence = Recurrence.HalfYearly, CompanyId = team.Id });
         Pump();
-        Assert.Equal(2, vm.Stats.OpenOrders);
+        Assert.Equal(4, vm.Stats.OpenOrders);
         Assert.Equal(1, vm.Stats.OverdueOrders);
-        Screenshot((FrameworkElement)w.Content, "01-pregled");
+        Assert.Equal(2, vm.UpcomingRecurring.Count);
+        Screenshot((FrameworkElement)w.Content, "01-overview");
 
-        w.Tabs.SelectedIndex = 1; Pump();
-        Assert.Equal(2, vm.Orders.Count);
-        Screenshot((FrameworkElement)w.Content, "02-nalozi");
+        // Completing the recurring order creates the next one
+        var done = vm.AllOrders.Single(o => o.Title == "Replace AHU filters").Clone();
+        done.Status = WorkOrderStatus.Done;
+        var next = vm.SaveOrder(done);
+        Assert.NotNull(next);
+        Assert.Equal(filter.DueDate!.Value.AddMonths(3), next!.DueDate);
+        Assert.Equal("Ivan Ilić (CoolAir Service)", next.AssigneeText);
 
-        w.Tabs.SelectedIndex = 2; Pump();
-        Screenshot((FrameworkElement)w.Content, "03-preventiva");
+        w.Tabs.SelectedItem = w.OrdersTab; Pump();
+        Assert.Equal(4, vm.Orders.Count);
+        Screenshot((FrameworkElement)w.Content, "02-orders");
 
-        // Dijalozi
-        var od = new WorkOrderDialog(vm.AllOrders[0], vm) { ShowActivated = false };
+        vm.FilterOrdersBy(team.Id, null); Pump();
+        Assert.Equal(3, vm.Orders.Count); // water leak, light bulbs, fire extinguishers
+        vm.FilterOrdersBy(null, null);
+
+        w.Tabs.SelectedItem = w.PeopleTab; Pump();
+        Assert.Equal(2, vm.People.Companies.Count);
+        Screenshot((FrameworkElement)w.Content, "03-people");
+
+        // Dialogs
+        var od = new WorkOrderDialog(next, null, vm) { ShowActivated = false };
         od.Show(); Pump();
-        Screenshot((FrameworkElement)od.Content, "04-dijalog-nalog");
+        Screenshot((FrameworkElement)od.Content, "04-order-dialog");
         od.Close();
-        var pd = new PlanDialog(new MaintenancePlan { Name = "Test" }, vm) { ShowActivated = false };
+        var cd = new CompanyDialog(team) { ShowActivated = false };
+        cd.Show(); Pump(); cd.Close();
+        var pd = new PersonDialog(marko, vm.Companies) { ShowActivated = false };
         pd.Show(); Pump(); pd.Close();
 
         // 3D model
@@ -135,25 +169,57 @@ public class MainWindowTests
         if (sample is not null)
         {
             vm.ImportModel(sample);
-            Assert.True(File.Exists(Path.Combine(folder, "Modeli", "AC20-FZK-Haus.ifc")));
+            Assert.True(File.Exists(Path.Combine(folder, "Models", "AC20-FZK-Haus.ifc")));
             w.Tabs.SelectedItem = w.ModelTab;
             PumpUntil(() => w.ModelView.IsModelLoaded, TimeSpan.FromMinutes(2));
             Pump(500);
-            Assert.True(w.ModelView.MeshCount > 50, $"Premalo 3D delova: {w.ModelView.MeshCount}");
+            Assert.True(w.ModelView.MeshCount > 50, $"Too few 3D parts: {w.ModelView.MeshCount}");
             Screenshot((FrameworkElement)w.Content, "05-model");
 
-            // Nalog vezan za zid → zid se boji, a izbor prikazuje svojstva
+            // An order linked to a wall: the wall is coloured, and selecting shows the properties
             var model = w.ModelView.LoadedModel!;
-            var wall = model.Tree[0].Categories.First(c => c.Name == "Zidovi").Elements[0];
-            vm.SaveOrder(new WorkOrder { Title = "Pukotina na zidu", Priority = Priority.Urgent, ElementGuid = wall.GlobalId, ElementName = wall.LongName });
+            var wall = model.Tree[0].Categories.First(c => c.Name == "Walls").Elements[0];
+            vm.SaveOrder(new WorkOrder { Title = "Crack in the wall", Priority = Priority.Urgent, Elements = { new() { Guid = wall.GlobalId, Name = wall.LongName } } });
             var roof = model.Elements.Values.First(e => e.IfcType == "IFCSLAB" && e.Storey == "Dachgeschoss");
-            w.ModelView.SelectByGuid(roof.GlobalId);
+            w.ModelView.SelectByGuids(new[] { roof.GlobalId });
             Pump(800);
             Assert.Equal(Visibility.Visible, w.ModelView.SelectionPanel.Visibility);
             Assert.NotNull(w.ModelView.PropertyGroups.ItemsSource);
             w.ModelView.Viewport.ZoomExtents(0);
             Pump(500);
-            Screenshot((FrameworkElement)w.Content, "06-model-izbor");
+            Screenshot((FrameworkElement)w.Content, "06-model-selection");
+
+            // Select by parameters: all walls
+            var walls = model.Elements.Values.Count(e => e.Category == "Walls");
+            var task = w.ModelView.SelectByFilterAsync(new ElementFilter
+            {
+                Conditions = { new() { Parameter = Fm.Ifc.ParameterIndex.CategoryParam, Value = "Walls" } },
+            });
+            PumpUntil(() => task.IsCompleted, TimeSpan.FromMinutes(1));
+            Assert.Equal(walls, task.Result);
+            Assert.Equal(walls, w.ModelView.Selection.Count);
+            Pump(500);
+            Assert.Equal(Visibility.Visible, w.ModelView.MultiPanel.Visibility);
+            Screenshot((FrameworkElement)w.Content, "07-model-filter");
+
+            // Pick mode from the order form: the picked elements come back to the order
+            var draft = new WorkOrder { Title = "Paint the walls" };
+            List<OrderElement>? picked = null;
+            w.ModelView.StartPicking(draft, r => picked = r);
+            Assert.True(w.ModelView.IsPicking);
+            w.ModelView.SetSelection(model.Elements.Values.Where(e => e.Category == "Walls").Take(3).Select(e => e.Label));
+            Pump(300);
+            Screenshot((FrameworkElement)w.Content, "08-model-pick");
+            w.ModelView.FinishPicking(accept: true);
+            Assert.NotNull(picked);
+            Assert.Equal(3, picked!.Count);
+
+            // Plan view of one level
+            w.ModelView.PlanViewButton.IsChecked = true;
+            Pump(800);
+            Screenshot((FrameworkElement)w.Content, "09-plan-view");
+            w.ModelView.PlanViewButton.IsChecked = false;
+            Pump(300);
         }
 
         w.Close();

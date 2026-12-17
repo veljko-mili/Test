@@ -28,10 +28,10 @@ jobs:
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/ThatOpen/engine_web-ifc/main/tests/ifcfiles/public/AC20-FZK-Haus.ifc" -OutFile tests/data/AC20-FZK-Haus.ifc
 
       - name: Build
-        run: dotnet build FmOdrzavanje.sln -c Release
+        run: dotnet build FmMaintenance.sln -c Release
 
       - name: Testovi
-        run: dotnet test FmOdrzavanje.sln -c Release --no-build --logger "console;verbosity=normal"
+        run: dotnet test FmMaintenance.sln -c Release --no-build --logger "console;verbosity=normal"
 
       - name: Snimci ekrana iz UI testa
         if: always()
@@ -42,19 +42,19 @@ jobs:
           if-no-files-found: ignore
 
       - name: Publish (Windows x64, sa ugrađenim .NET-om)
-        run: dotnet publish src/Fm.App/Fm.App.csproj -c Release -r win-x64 --self-contained true -o publish/FmOdrzavanje
+        run: dotnet publish src/Fm.App/Fm.App.csproj -c Release -r win-x64 --self-contained true -o publish/FmMaintenance
 
       - name: Spakuj
         shell: pwsh
-        run: Compress-Archive -Path publish/FmOdrzavanje/* -DestinationPath publish/FmOdrzavanje-win-x64.zip
+        run: Compress-Archive -Path publish/FmMaintenance/* -DestinationPath publish/FmMaintenance-win-x64.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FmOdrzavanje-win-x64
-          path: publish/FmOdrzavanje-win-x64.zip
+          name: FmMaintenance-win-x64
+          path: publish/FmMaintenance-win-x64.zip
 
       - name: GitHub Release (za tag v*)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: publish/FmOdrzavanje-win-x64.zip
+          files: publish/FmMaintenance-win-x64.zip

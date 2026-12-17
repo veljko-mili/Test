@@ -1,28 +1,32 @@
 <Window x:Class="Fm.App.Views.WorkOrderDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Radni nalog" Width="620" SizeToContent="Height" MaxHeight="900"
+        Title="Work order" Width="660" SizeToContent="Height" MaxHeight="980"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
         FocusManager.FocusedElement="{Binding ElementName=TitleBox}">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    </Window.Resources>
     <DockPanel Margin="16">
         <DockPanel DockPanel.Dock="Bottom" Margin="0,16,0,0" LastChildFill="False">
-            <Button x:Name="DeleteButton" DockPanel.Dock="Left" Content="Obriši" Foreground="{StaticResource RedBrush}" Click="Delete_Click"/>
-            <Button DockPanel.Dock="Right" Content="Sačuvaj" IsDefault="True" Style="{StaticResource PrimaryButton}" Margin="0" Click="Save_Click"/>
-            <Button DockPanel.Dock="Right" Content="Otkaži" IsCancel="True"/>
+            <Button x:Name="DeleteButton" DockPanel.Dock="Left" Content="Delete" Foreground="{StaticResource RedBrush}" Click="Delete_Click"/>
+            <Button DockPanel.Dock="Right" Content="Save" IsDefault="True" Style="{StaticResource PrimaryButton}" Margin="0" Click="Save_Click"/>
+            <Button DockPanel.Dock="Right" Content="Cancel" IsCancel="True"/>
         </DockPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel>
-            <TextBlock x:Name="HeaderText" FontSize="18" FontWeight="SemiBold" Text="Novi nalog"/>
-            <TextBlock Style="{StaticResource FieldLabel}" Text="Naslov *"/>
+            <TextBlock x:Name="HeaderText" FontSize="18" FontWeight="SemiBold" Text="New work order"/>
+            <TextBlock Style="{StaticResource FieldLabel}" Text="Title *"/>
             <TextBox x:Name="TitleBox" Text="{Binding Order.Title, UpdateSourceTrigger=PropertyChanged}" Padding="4"/>
 
-            <Grid Margin="0,0,0,0">
+            <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Style="{StaticResource FieldLabel}" Text="Tip"/>
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Type"/>
                     <ComboBox ItemsSource="{Binding Types}" SelectedValuePath="Value" SelectedValue="{Binding Order.Type}"/>
                 </StackPanel>
                 <StackPanel Grid.Column="2">
-                    <TextBlock Style="{StaticResource FieldLabel}" Text="Prioritet"/>
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Priority"/>
                     <ComboBox ItemsSource="{Binding Priorities}" SelectedValuePath="Value" SelectedValue="{Binding Order.Priority}"/>
                 </StackPanel>
                 <StackPanel Grid.Column="4">
@@ -31,51 +35,98 @@
                 </StackPanel>
             </Grid>
 
-            <Border x:Name="ElementBox" Background="{StaticResource PageBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+            <!-- Recurrence -->
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Due date"/>
+                    <DatePicker SelectedDate="{Binding Order.DueDate}" SelectedDateChanged="DueDate_Changed"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Repeats"/>
+                    <ComboBox x:Name="RepeatBox" ItemsSource="{Binding RepeatChoices}" SelectedItem="{Binding Repeat}"/>
+                </StackPanel>
+                <StackPanel Grid.Column="4" Visibility="{Binding IsCustomRepeat, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Every"/>
+                    <DockPanel>
+                        <TextBox x:Name="EveryBox" Width="50" Padding="3" Text="{Binding EveryText, UpdateSourceTrigger=PropertyChanged}"/>
+                        <ComboBox Margin="6,0,0,0" ItemsSource="{Binding Units}" SelectedValuePath="Value" SelectedValue="{Binding CustomUnit}"/>
+                    </DockPanel>
+                </StackPanel>
+            </Grid>
+            <TextBlock Text="{Binding RepeatHint}" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0"
+                       Visibility="{Binding HasRepeat, Converter={StaticResource BoolToVis}}"/>
+
+            <!-- Linked model elements -->
+            <Border Background="{StaticResource PageBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
                     CornerRadius="6" Padding="8" Margin="0,12,0,0">
-                <DockPanel>
-                    <Button DockPanel.Dock="Right" Content="Ukloni vezu" Margin="0" Click="Unlink_Click"/>
-                    <Button DockPanel.Dock="Right" Content="Prikaži u modelu" Click="ShowInModel_Click"/>
-                    <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-                        <Run Text="🧊 Element modela: "/><Run FontWeight="SemiBold" Text="{Binding Order.ElementName, Mode=OneWay}"/>
-                    </TextBlock>
-                </DockPanel>
+                <StackPanel>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="Show in model" Margin="0" Click="ShowInModel_Click"
+                                IsEnabled="{Binding HasElements}"/>
+                        <Button DockPanel.Dock="Right" Content="🧊 Link elements…" Click="PickElements_Click"
+                                ToolTip="Go to the model and select elements (Ctrl+click, tree check boxes or a parameter filter)"/>
+                        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="{Binding ElementsTitle}"/>
+                    </DockPanel>
+                    <ItemsControl ItemsSource="{Binding Elements}" Margin="0,6,0,0" MaxHeight="150">
+                        <ItemsControl.Template>
+                            <ControlTemplate TargetType="ItemsControl">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer>
+                            </ControlTemplate>
+                        </ItemsControl.Template>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="0,1">
+                                    <Button DockPanel.Dock="Right" Content="✕" MinWidth="0" Padding="6,0" Margin="0" ToolTip="Remove link"
+                                            Click="RemoveElement_Click" Tag="{Binding}"/>
+                                    <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                        <Run Text="🧊 "/><Run Text="{Binding Name, Mode=OneWay}"/><Run Text="  "/><Run Text="{Binding FmCode, Mode=OneWay}" Foreground="{StaticResource MutedBrush}"/>
+                                    </TextBlock>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
             </Border>
 
             <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Style="{StaticResource FieldLabel}" Text="Lokacija"/>
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Location"/>
                     <ComboBox IsEditable="True" ItemsSource="{Binding KnownLocations}" Text="{Binding Order.Location, UpdateSourceTrigger=LostFocus}"/>
                 </StackPanel>
                 <StackPanel Grid.Column="2">
-                    <TextBlock Style="{StaticResource FieldLabel}" Text="Oprema"/>
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Equipment"/>
                     <ComboBox IsEditable="True" ItemsSource="{Binding KnownEquipment}" Text="{Binding Order.Equipment, UpdateSourceTrigger=LostFocus}"/>
                 </StackPanel>
             </Grid>
 
-            <TextBlock Style="{StaticResource FieldLabel}" Text="Opis"/>
-            <TextBox Text="{Binding Order.Description}" AcceptsReturn="True" TextWrapping="Wrap" Height="70" VerticalScrollBarVisibility="Auto" Padding="4"/>
+            <TextBlock Style="{StaticResource FieldLabel}" Text="Description"/>
+            <TextBox Text="{Binding Order.Description}" AcceptsReturn="True" TextWrapping="Wrap" Height="64" VerticalScrollBarVisibility="Auto" Padding="4"/>
 
             <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition Width="0.6*"/></Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Style="{StaticResource FieldLabel}" Text="Rok"/>
-                    <DatePicker SelectedDate="{Binding Order.DueDate}"/>
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Company"/>
+                    <ComboBox ItemsSource="{Binding Companies}" SelectedValuePath="Value" SelectedValue="{Binding CompanyId}"/>
                 </StackPanel>
                 <StackPanel Grid.Column="2">
-                    <TextBlock Style="{StaticResource FieldLabel}" Text="Izvršilac"/>
-                    <ComboBox IsEditable="True" ItemsSource="{Binding KnownAssignees}" Text="{Binding Order.Assignee, UpdateSourceTrigger=LostFocus}"/>
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Responsible person"/>
+                    <ComboBox ItemsSource="{Binding PeopleOfCompany}" SelectedValuePath="Value" SelectedValue="{Binding PersonId}"
+                              IsEnabled="{Binding HasCompany}"/>
                 </StackPanel>
                 <StackPanel Grid.Column="4">
-                    <TextBlock Style="{StaticResource FieldLabel}" Text="Trošak (RSD)"/>
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Cost"/>
                     <TextBox Text="{Binding CostText, UpdateSourceTrigger=PropertyChanged}" Padding="4"/>
                 </StackPanel>
             </Grid>
+            <TextBlock x:Name="NoCompaniesHint" Foreground="{StaticResource MutedBrush}" Margin="0,3,0,0" TextWrapping="Wrap"
+                       Text="Add companies and people on the People tab to assign orders."/>
 
-            <TextBlock Style="{StaticResource FieldLabel}" Text="Napomena / šta je urađeno"/>
-            <TextBox Text="{Binding Order.Note}" AcceptsReturn="True" TextWrapping="Wrap" Height="56" VerticalScrollBarVisibility="Auto" Padding="4"/>
+            <TextBlock Style="{StaticResource FieldLabel}" Text="Note / work done"/>
+            <TextBox Text="{Binding Order.Note}" AcceptsReturn="True" TextWrapping="Wrap" Height="52" VerticalScrollBarVisibility="Auto" Padding="4"/>
             <TextBlock x:Name="MetaText" Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0"/>
         </StackPanel>
+        </ScrollViewer>
     </DockPanel>
 </Window>

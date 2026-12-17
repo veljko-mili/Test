@@ -11,13 +11,18 @@ public sealed record Option<T>(T Value, string Text)
     public override string ToString() => Text;
 }
 
-/// <summary>Red u tabeli naloga (tekstovi za prikaz).</summary>
+/// <summary>A row in the work order tables (display texts).</summary>
 public sealed class WorkOrderRow
 {
     public WorkOrderRow(WorkOrder o, DateTime today)
     {
         Order = o;
         IsOverdue = o.IsOverdue(today);
+        if (o.DueDate is { } d && o.IsOpen)
+        {
+            var days = (d.Date - today.Date).Days;
+            WhenText = days < 0 ? $"{-days} d late" : days == 0 ? "Today" : $"In {days} d";
+        }
     }
 
     public WorkOrder Order { get; }
@@ -32,87 +37,80 @@ public sealed class WorkOrderRow
     public string? Location => Order.Location;
     public string? Equipment => Order.Equipment;
     public DateTime? DueDate => Order.DueDate;
-    public string? Assignee => Order.Assignee;
+    public string WhenText { get; } = "";
+    public string? Assignee => Order.AssigneeText;
     public decimal? Cost => Order.Cost;
-    public string ModelText => string.IsNullOrEmpty(Order.ElementGuid) ? "" : "🧊";
+    public string RepeatText => Order.Recurrence.IsSet ? "↻ " + Order.Recurrence : "";
+    public string ModelText => Order.Elements.Count switch { 0 => "", 1 => "🧊", var n => $"🧊 {n}" };
 }
 
-/// <summary>Red u tabeli preventivnih planova.</summary>
-public sealed class PlanRow
+/// <summary>A filter choice for the assignee drop-down on the orders tab.</summary>
+public sealed record AssigneeFilter(string Text, long? CompanyId, long? PersonId, bool Unassigned = false)
 {
-    public PlanRow(MaintenancePlan p, DateTime today)
-    {
-        Plan = p;
-        NextDue = p.NextDue(today);
-        var days = p.DaysUntilDue(today);
-        State = days < 0 ? "late" : days <= 7 ? "soon" : "ok";
-        WhenText = p.LastDone is null ? "Nikad izvršeno"
-            : days < 0 ? $"Kasni {-days} d"
-            : days == 0 ? "Danas"
-            : $"Za {days} d";
-    }
+    public static readonly AssigneeFilter All = new("Everyone", null, null);
+    public override string ToString() => Text;
 
-    public MaintenancePlan Plan { get; }
-    public string Name => Plan.Name;
-    public string? Location => Plan.Location;
-    public string? Equipment => Plan.Equipment;
-    public int IntervalDays => Plan.IntervalDays;
-    public DateTime? LastDone => Plan.LastDone;
-    public DateTime NextDue { get; }
-    public string WhenText { get; }
-    /// <summary>late / soon / ok – za boju reda.</summary>
-    public string State { get; }
+    public bool Matches(WorkOrder o) =>
+        Unassigned ? o.CompanyId is null
+        : PersonId is { } p ? o.PersonId == p
+        : CompanyId is not { } c || o.CompanyId == c;
 }
 
 public partial class MainViewModel : ObservableObject
 {
-    public const string ModelSettingKey = "model_path";
+    public const string AppName = "FM Maintenance";
 
     private List<WorkOrder> _orders = new();
-    private List<MaintenancePlan> _plans = new();
 
     public ProjectDatabase? Db { get; private set; }
 
-    [ObservableProperty] private string _windowTitle = "FM Održavanje";
+    [ObservableProperty] private string _windowTitle = AppName;
     [ObservableProperty] private bool _hasProject;
     [ObservableProperty] private DashboardStats _stats = new(0, 0, 0, 0, 0, 0m);
     [ObservableProperty] private string _search = "";
     [ObservableProperty] private Option<int> _statusFilter;
+    [ObservableProperty] private AssigneeFilter _assigneeFilter = AssigneeFilter.All;
 
-    private const int FilterOpen = -2, FilterAll = -1;
+    private const int FilterOpen = -2, FilterAll = -1, FilterRecurring = -3;
 
     public ObservableCollection<WorkOrderRow> Orders { get; } = new();
     public ObservableCollection<WorkOrderRow> UrgentOrders { get; } = new();
-    public ObservableCollection<PlanRow> Plans { get; } = new();
-    public ObservableCollection<PlanRow> DuePlans { get; } = new();
+    public ObservableCollection<WorkOrderRow> UpcomingRecurring { get; } = new();
+    public ObservableCollection<AssigneeFilter> AssigneeFilters { get; } = new() { AssigneeFilter.All };
+
+    public PeopleViewModel People { get; }
 
     public IReadOnlyList<Option<int>> StatusFilters { get; } =
-        new[] { new Option<int>(FilterOpen, "Otvoreni"), new Option<int>(FilterAll, "Svi") }
+        new[] { new Option<int>(FilterOpen, "Open"), new Option<int>(FilterAll, "All"), new Option<int>(FilterRecurring, "Recurring (open)") }
         .Concat(Enum.GetValues<WorkOrderStatus>().Select(s => new Option<int>((int)s, Labels.Of(s))))
         .ToList();
 
-    /// <summary>Javlja se posle svake izmene naloga ili planova (npr. da se oboji 3D model).</summary>
+    /// <summary>Raised after every change of orders, companies or people (e.g. to recolour the 3D model).</summary>
     public event Action? DataChanged;
 
     public MainViewModel()
     {
         _statusFilter = StatusFilters[0];
+        People = new PeopleViewModel(this);
     }
 
     public IReadOnlyList<WorkOrder> AllOrders => _orders;
+    public IReadOnlyList<Company> Companies { get; private set; } = Array.Empty<Company>();
+    public IReadOnlyList<Person> AllPeople { get; private set; } = Array.Empty<Person>();
     public static DateTime Today => DateTime.Today;
 
     partial void OnSearchChanged(string value) => ApplyOrderFilter();
     partial void OnStatusFilterChanged(Option<int> value) => ApplyOrderFilter();
+    partial void OnAssigneeFilterChanged(AssigneeFilter value) => ApplyOrderFilter();
 
-    // ---------- Projekat ----------
+    // ---------- Project ----------
     public void OpenProject(string path)
     {
         var db = ProjectDatabase.Open(path);
         Db?.Dispose();
         Db = db;
         HasProject = true;
-        WindowTitle = $"{db.ProjectName} – FM Održavanje";
+        WindowTitle = $"{db.ProjectName} – {AppName}";
         AppSettings.LastProject = db.FilePath;
         Refresh();
     }
@@ -122,72 +120,121 @@ public partial class MainViewModel : ObservableObject
         Db?.Dispose();
         Db = null;
         HasProject = false;
-        WindowTitle = "FM Održavanje";
+        WindowTitle = AppName;
         _orders.Clear();
-        _plans.Clear();
         Refresh();
     }
 
-    /// <summary>Apsolutna putanja IFC modela projekta (čuva se relativno u odnosu na projekat).</summary>
-    public string? ModelPath
+    /// <summary>Full path of the project's IFC model (stored relative to the project file).</summary>
+    public string? ModelPath => ProjectPath(Db?.GetSetting(SettingKeys.ModelPath));
+
+    /// <summary>Resolves a path stored relative to the project folder.</summary>
+    public string? ProjectPath(string? rel)
     {
-        get
-        {
-            var rel = Db?.GetSetting(ModelSettingKey);
-            if (Db is null || string.IsNullOrEmpty(rel)) return null;
-            return Path.IsPathRooted(rel) ? rel : Path.GetFullPath(Path.Combine(Db.ProjectFolder, rel));
-        }
+        if (Db is null || string.IsNullOrEmpty(rel)) return null;
+        return Path.IsPathRooted(rel) ? rel : Path.GetFullPath(Path.Combine(Db.ProjectFolder, rel));
     }
 
-    /// <summary>Kopira IFC u folder projekta (Modeli\) i pamti ga kao model projekta.</summary>
-    public string ImportModel(string sourcePath)
+    /// <summary>Copies a file into a sub-folder of the project and returns the new path.</summary>
+    public string CopyIntoProject(string sourcePath, string subFolder)
     {
-        if (Db is null) throw new InvalidOperationException("Nijedan projekat nije otvoren.");
-        var folder = Path.Combine(Db.ProjectFolder, "Modeli");
+        if (Db is null) throw new InvalidOperationException("No project is open.");
+        var folder = Path.Combine(Db.ProjectFolder, subFolder);
         Directory.CreateDirectory(folder);
         var target = Path.Combine(folder, Path.GetFileName(sourcePath));
         if (!string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
             File.Copy(sourcePath, target, overwrite: true);
-        Db.SetSetting(ModelSettingKey, Path.GetRelativePath(Db.ProjectFolder, target));
         return target;
     }
 
-    // ---------- Podaci ----------
+    /// <summary>Copies an IFC file into the project's Models folder and makes it the project model.</summary>
+    public string ImportModel(string sourcePath)
+    {
+        var target = CopyIntoProject(sourcePath, "Models");
+        Db!.SetSetting(SettingKeys.ModelPath, Path.GetRelativePath(Db.ProjectFolder, target));
+        return target;
+    }
+
+    /// <summary>The parameter used as FM code (default "Mark").</summary>
+    public string FmCodeParameter
+    {
+        get => Db?.GetSetting(SettingKeys.FmCodeParameter) is { Length: > 0 } p ? p : SettingKeys.DefaultFmCodeParameter;
+        set => Db?.SetSetting(SettingKeys.FmCodeParameter, string.IsNullOrWhiteSpace(value) ? null : value.Trim());
+    }
+
+    public List<ElementFilter> SavedFilters
+    {
+        get => ElementFilter.Deserialize(Db?.GetSetting(SettingKeys.SavedFilters));
+        set => Db?.SetSetting(SettingKeys.SavedFilters, value.Count == 0 ? null : ElementFilter.Serialize(value));
+    }
+
+    // ---------- Data ----------
     public void Refresh()
     {
         _orders = Db?.GetWorkOrders() ?? new List<WorkOrder>();
-        _plans = Db?.GetPlans() ?? new List<MaintenancePlan>();
+        Companies = Db?.GetCompanies() ?? new List<Company>();
+        AllPeople = Db?.GetPeople() ?? new List<Person>();
         var today = Today;
 
-        Stats = Dashboard.Compute(_orders, _plans, today);
+        Stats = Dashboard.Compute(_orders, today);
         Reset(UrgentOrders, Dashboard.UrgentOrOverdue(_orders, today).Select(o => new WorkOrderRow(o, today)));
-        Reset(Plans, _plans.OrderBy(p => p.NextDue(today)).Select(p => new PlanRow(p, today)));
-        Reset(DuePlans, Dashboard.DueWithin(_plans, today, 7).Select(p => new PlanRow(p, today)));
+        Reset(UpcomingRecurring, Dashboard.UpcomingRecurring(_orders, today, 30).Select(o => new WorkOrderRow(o, today)));
+        RebuildAssigneeFilters();
         ApplyOrderFilter();
+        People.Refresh();
         OnPropertyChanged(nameof(KnownLocations));
         OnPropertyChanged(nameof(KnownEquipment));
-        OnPropertyChanged(nameof(KnownAssignees));
         DataChanged?.Invoke();
+    }
+
+    private void RebuildAssigneeFilters()
+    {
+        var current = AssigneeFilter;
+        var list = new List<AssigneeFilter> { AssigneeFilter.All, new("Unassigned", null, null, Unassigned: true) };
+        foreach (var c in Companies)
+        {
+            list.Add(new AssigneeFilter(c.Name, c.Id, null));
+            list.AddRange(AllPeople.Where(p => p.CompanyId == c.Id).Select(p => new AssigneeFilter("    " + p.Name, c.Id, p.Id)));
+        }
+        Reset(AssigneeFilters, list);
+        AssigneeFilter = list.FirstOrDefault(f => f.CompanyId == current.CompanyId && f.PersonId == current.PersonId && f.Unassigned == current.Unassigned)
+                         ?? AssigneeFilter.All;
     }
 
     private void ApplyOrderFilter()
     {
         var today = Today;
         var f = StatusFilter?.Value ?? FilterOpen;
+        var who = AssigneeFilter ?? AssigneeFilter.All;
         var list = _orders.Where(o =>
-            (f == FilterOpen ? o.IsOpen : f == FilterAll || (int)o.Status == f) && Dashboard.Matches(o, Search));
+            (f switch
+            {
+                FilterOpen => o.IsOpen,
+                FilterAll => true,
+                FilterRecurring => o.IsOpen && o.Recurrence.IsSet,
+                _ => (int)o.Status == f,
+            })
+            && who.Matches(o)
+            && Dashboard.Matches(o, Search));
         Reset(Orders, Dashboard.Sort(list, today).Select(o => new WorkOrderRow(o, today)));
     }
 
-    private static void Reset<T>(ObservableCollection<T> target, IEnumerable<T> items)
+    /// <summary>Shows the orders of one company or person on the orders tab.</summary>
+    public void FilterOrdersBy(long? companyId, long? personId)
+    {
+        StatusFilter = StatusFilters[1];
+        Search = "";
+        AssigneeFilter = AssigneeFilters.FirstOrDefault(f => f.CompanyId == companyId && f.PersonId == personId && !f.Unassigned) ?? AssigneeFilter.All;
+    }
+
+    internal static void Reset<T>(ObservableCollection<T> target, IEnumerable<T> items)
     {
         target.Clear();
         foreach (var i in items) target.Add(i);
     }
 
-    public IReadOnlyList<string> KnownLocations => Distinct(_orders.Select(o => o.Location).Concat(_plans.Select(p => p.Location)));
-    public IReadOnlyList<string> KnownEquipment => Distinct(_orders.Select(o => o.Equipment).Concat(_plans.Select(p => p.Equipment)));
-    public IReadOnlyList<string> KnownAssignees => Distinct(_orders.Select(o => o.Assignee));
+    public IReadOnlyList<string> KnownLocations => Distinct(_orders.Select(o => o.Location));
+    public IReadOnlyList<string> KnownEquipment => Distinct(_orders.Select(o => o.Equipment));
 
     private static List<string> Distinct(IEnumerable<string?> values) => values
         .Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!.Trim())
@@ -196,37 +243,41 @@ public partial class MainViewModel : ObservableObject
         .ToList();
 
     public IEnumerable<WorkOrder> OrdersForElement(string guid) =>
-        Dashboard.Sort(_orders.Where(o => o.ElementGuid == guid), Today);
+        Dashboard.Sort(_orders.Where(o => o.IsLinkedTo(guid)), Today);
 
-    public void SaveOrder(WorkOrder o) { Db!.SaveWorkOrder(o); Refresh(); }
+    /// <summary>Saves an order; returns the next order of the series if completing it created one.</summary>
+    public WorkOrder? SaveOrder(WorkOrder o)
+    {
+        var hadNext = o.NextOrderId;
+        Db!.SaveWorkOrder(o);
+        Refresh();
+        return hadNext is null && o.NextOrderId is { } id ? _orders.FirstOrDefault(x => x.Id == id) : null;
+    }
+
     public void DeleteOrder(WorkOrder o) { Db!.DeleteWorkOrder(o.Id); Refresh(); }
-    public void SavePlan(MaintenancePlan p) { Db!.SavePlan(p); Refresh(); }
-    public void DeletePlan(MaintenancePlan p) { Db!.DeletePlan(p.Id); Refresh(); }
 
-    public void MarkPlanDone(MaintenancePlan p)
+    public int LinkElements(WorkOrder o, IEnumerable<OrderElement> elements)
     {
-        p.LastDone = Today;
-        SavePlan(p);
+        var n = Db!.LinkElements(o.Id, elements);
+        Refresh();
+        return n;
     }
 
-    /// <summary>Novi nalog popunjen iz preventivnog plana.</summary>
-    public static WorkOrder OrderFromPlan(MaintenancePlan p)
+    /// <summary>Re-links elements whose GlobalId changed, using the FM code. Returns how many links changed.</summary>
+    public int RelinkByFmCode(IReadOnlySet<string> modelGuids, IReadOnlyDictionary<string, string> guidByCode)
     {
-        var due = p.NextDue(Today);
-        return new WorkOrder
-        {
-            Title = p.Name,
-            Type = WorkOrderType.Preventive,
-            Location = p.Location,
-            Equipment = p.Equipment,
-            Description = p.Note,
-            DueDate = due < Today ? Today : due,
-            ElementGuid = p.ElementGuid,
-            ElementName = p.ElementName,
-        };
+        if (Db is null) return 0;
+        var n = Db.RelinkByFmCode(modelGuids, guidByCode);
+        if (n > 0) Refresh();
+        return n;
     }
 
-    /// <summary>Izvoz svih naloga u CSV (otvara se u Excel-u).</summary>
+    public void SaveCompany(Company c) { Db!.SaveCompany(c); Refresh(); }
+    public void DeleteCompany(Company c) { Db!.DeleteCompany(c.Id); Refresh(); }
+    public void SavePerson(Person p) { Db!.SavePerson(p); Refresh(); }
+    public void DeletePerson(Person p) { Db!.DeletePerson(p.Id); Refresh(); }
+
+    /// <summary>Exports all orders to CSV (opens in Excel).</summary>
     public void ExportOrdersCsv(string path)
     {
         static string Q(object? v)
@@ -234,37 +285,46 @@ public partial class MainViewModel : ObservableObject
             var s = v switch
             {
                 null => "",
-                DateTime d => d.ToString("dd.MM.yyyy"),
+                DateTime d => d.ToString("d"),
                 _ => v.ToString() ?? "",
             };
             return s.IndexOfAny(new[] { ';', '"', '\n', '\r' }) >= 0 ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
         }
 
         var sb = new StringBuilder();
-        sb.AppendLine("Broj;Naslov;Tip;Prioritet;Status;Lokacija;Oprema;Opis;Rok;Izvršilac;Trošak (RSD);Kreirano;Završeno;Element modela;GlobalId;Napomena");
+        sb.AppendLine("Number;Title;Type;Priority;Status;Location;Equipment;Description;Due;Repeats;Company;Person;Cost;Created;Completed;Model elements;GlobalIds;Note");
         foreach (var o in _orders.OrderBy(o => o.Number))
         {
             sb.AppendLine(string.Join(";", new object?[]
             {
                 o.Number, o.Title, Labels.Of(o.Type), Labels.Of(o.Priority), Labels.Of(o.Status), o.Location, o.Equipment,
-                o.Description, o.DueDate, o.Assignee, o.Cost, o.CreatedAt, o.CompletedAt, o.ElementName, o.ElementGuid, o.Note,
+                o.Description, o.DueDate, o.Recurrence.IsSet ? o.Recurrence.ToString() : "", o.CompanyName, o.PersonName, o.Cost,
+                o.CreatedAt, o.CompletedAt, string.Join(", ", o.Elements.Select(e => e.Name ?? e.Guid)),
+                string.Join(", ", o.Elements.Select(e => e.Guid)), o.Note,
             }.Select(Q)));
         }
         File.WriteAllText(path, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
     }
 }
 
-/// <summary>Podešavanja programa (poslednji otvoreni projekat).</summary>
+/// <summary>Program settings (last opened project).</summary>
 public static class AppSettings
 {
-    private static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FmOdrzavanje");
+    private static string Root => Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+    private static string Folder => Path.Combine(Root, "FmMaintenance");
     private static string LastProjectFile => Path.Combine(Folder, "last-project.txt");
+    /// <summary>Where v0.1.0 kept the setting.</summary>
+    private static string OldLastProjectFile => Path.Combine(Root, "FmOdrzavanje", "last-project.txt");
 
     public static string? LastProject
     {
         get
         {
-            try { return File.Exists(LastProjectFile) ? File.ReadAllText(LastProjectFile).Trim() : null; }
+            try
+            {
+                var file = File.Exists(LastProjectFile) ? LastProjectFile : OldLastProjectFile;
+                return File.Exists(file) ? File.ReadAllText(file).Trim() : null;
+            }
             catch (IOException) { return null; }
         }
         set
@@ -274,7 +334,7 @@ public static class AppSettings
                 Directory.CreateDirectory(Folder);
                 File.WriteAllText(LastProjectFile, value ?? "");
             }
-            catch (IOException) { /* nije bitno */ }
+            catch (IOException) { /* not important */ }
         }
     }
 }

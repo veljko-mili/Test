@@ -5,8 +5,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    <Company>FM Održavanje</Company>
-    <Product>FM Održavanje</Product>
-    <Version>0.1.0</Version>
+    <Company>FM Maintenance</Company>
+    <Product>FM Maintenance</Product>
+    <Version>0.1.1</Version>
   </PropertyGroup>
 </Project>

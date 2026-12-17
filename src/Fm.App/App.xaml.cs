@@ -9,12 +9,9 @@ public partial class App : Application
 {
     protected override void OnStartup(StartupEventArgs e)
     {
-        // Datumi i brojevi u srpskom formatu (npr. 09.12.2026., 1.234,56)
-        var culture = new CultureInfo("sr-Latn-RS");
+        // Dates and numbers follow the Windows regional settings (WPF uses en-US unless told otherwise).
+        var culture = CultureInfo.CurrentCulture;
         CultureInfo.DefaultThreadCurrentCulture = culture;
-        CultureInfo.DefaultThreadCurrentUICulture = culture;
-        Thread.CurrentThread.CurrentCulture = culture;
-        Thread.CurrentThread.CurrentUICulture = culture;
         FrameworkElement.LanguageProperty.OverrideMetadata(typeof(FrameworkElement),
             new FrameworkPropertyMetadata(XmlLanguage.GetLanguage(culture.IetfLanguageTag)));
 
@@ -24,7 +21,7 @@ public partial class App : Application
 
     private static void OnUnhandled(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        Ui.Show(e.Exception.Message, "Greška", MessageBoxButton.OK, MessageBoxImage.Error);
+        Ui.Show(e.Exception.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
         e.Handled = true;
     }
 }

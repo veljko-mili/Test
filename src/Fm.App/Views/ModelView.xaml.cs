@@ -12,16 +12,34 @@ using Microsoft.Win32;
 
 namespace Fm.App.Views;
 
-/// <summary>3D prikaz IFC modela sa stablom elemenata, svojstvima i vezom ka nalozima.</summary>
+/// <summary>3D view of the IFC model with the element tree, properties, multi-selection and links to work orders.</summary>
 public partial class ModelView : UserControl
 {
     private MainViewModel? _vm;
     private IfcModel? _model;
+    private ModelGeometry? _geometry;
     private string? _loadedPath;
-    private string? _pendingGuid;
-    private int? _selected;
+    private List<string>? _pendingGuids;
     private Point? _downPos;
     private CancellationTokenSource? _loadCts;
+
+    // Selection: all selected elements, and the one whose properties are shown.
+    private readonly HashSet<int> _selection = new();
+    private int? _focused;
+
+    // Element tree
+    private List<TreeNodeVm> _treeRoots = new();
+    private readonly Dictionary<int, TreeNodeVm> _nodeByLabel = new();
+    private bool _syncingTree;
+
+    // Parameters (built on first use)
+    private ParameterIndex? _index;
+    private Task<ParameterIndex?>? _indexTask;
+    private ElementFilter _lastFilter = new();
+
+    // Pick mode (linking elements from the order form)
+    private Action<List<OrderElement>?>? _pickDone;
+    private WorkOrder? _pickDraft;
 
     private readonly Model3DGroup _opaque = new();
     private readonly Model3DGroup _transparent = new();
@@ -32,6 +50,7 @@ public partial class ModelView : UserControl
     private readonly Dictionary<(byte, byte, byte, byte), Material> _materials = new();
 
     private static readonly Material SelectedMaterial = Solid(Color.FromRgb(0x2F, 0x80, 0xFF));
+    private static readonly Material HiddenMaterial = Solid(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF));
     private static readonly Dictionary<Priority, Material> AlarmMaterials = new()
     {
         [Priority.Urgent] = Solid(Color.FromRgb(0xD3, 0x2F, 0x2F)),
@@ -40,24 +59,25 @@ public partial class ModelView : UserControl
         [Priority.Low] = Solid(Color.FromRgb(0xF2, 0xB7, 0x05)),
     };
 
-    /// <summary>Korisnik je kliknuo postojeći nalog elementa.</summary>
+    /// <summary>The user clicked an existing order of the element.</summary>
     public event Action<WorkOrder>? OpenOrderRequested;
-    /// <summary>Novi nalog, popunjen podacima izabranog elementa.</summary>
+    /// <summary>A new order, filled in from the selected element(s).</summary>
     public event Action<WorkOrder>? NewOrderRequested;
-    /// <summary>Novi preventivni plan, popunjen podacima izabranog elementa.</summary>
-    public event Action<MaintenancePlan>? NewPlanRequested;
 
-    // Za testove
+    // For tests
     internal bool IsModelLoaded => _model is not null;
     internal int MeshCount => _labelByModel.Count;
     internal IfcModel? LoadedModel => _model;
+    internal IReadOnlyCollection<int> Selection => _selection;
+    internal bool IsPicking => _pickDone is not null;
 
     public ModelView()
     {
         InitializeComponent();
         _root.Children.Add(_opaque);
-        _root.Children.Add(_transparent); // providni elementi se crtaju posle neprovidnih
+        _root.Children.Add(_transparent); // transparent elements are drawn after the opaque ones
         SceneRoot.Content = _root;
+        InitDrawings();
     }
 
     public void Attach(MainViewModel vm)
@@ -73,23 +93,26 @@ public partial class ModelView : UserControl
         return m;
     }
 
-    // ---------- Učitavanje ----------
+    private Window? Owner => Window.GetWindow(this);
 
-    /// <summary>Učitava model projekta ako već nije učitan.</summary>
+    // ---------- Loading ----------
+
+    /// <summary>Loads the project's model if it is not loaded yet.</summary>
     public async Task EnsureLoadedAsync()
     {
         var path = _vm?.ModelPath;
         if (path is null)
         {
             Clear();
-            StatusText.Text = _vm?.HasProject == true ? "Projekat još nema model." : "";
+            StatusText.Text = _vm?.HasProject == true ? "The project has no model yet." : "";
+            ReloadDrawings();
             return;
         }
         if (string.Equals(path, _loadedPath, StringComparison.OrdinalIgnoreCase)) return;
         if (!File.Exists(path))
         {
             Clear();
-            StatusText.Text = $"Model nije pronađen: {path}";
+            StatusText.Text = $"Model not found: {path}";
             return;
         }
         await LoadAsync(path);
@@ -99,17 +122,17 @@ public partial class ModelView : UserControl
     {
         if (_vm?.HasProject != true)
         {
-            Ui.Show(Window.GetWindow(this), "Prvo otvori ili napravi projekat.", "Model", MessageBoxButton.OK, MessageBoxImage.Information);
+            Ui.Show(Owner, "Open or create a project first.", "Model", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        var dlg = new OpenFileDialog { Filter = "IFC model (*.ifc)|*.ifc", Title = "Izaberi IFC model eksportovan iz Revita" };
-        if (dlg.ShowDialog(Window.GetWindow(this)) != true) return;
+        var dlg = new OpenFileDialog { Filter = "IFC model (*.ifc)|*.ifc", Title = "Choose an IFC model exported from Revit" };
+        if (dlg.ShowDialog(Owner) != true) return;
 
         string path;
         try { path = _vm.ImportModel(dlg.FileName); }
         catch (Exception ex)
         {
-            Ui.Show(Window.GetWindow(this), "Model nije mogao da se kopira u projekat:\n" + ex.Message, "Model", MessageBoxButton.OK, MessageBoxImage.Error);
+            Ui.Show(Owner, "The model could not be copied into the project:\n" + ex.Message, "Model", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
         _loadedPath = null;
@@ -122,45 +145,44 @@ public partial class ModelView : UserControl
         var cts = _loadCts = new CancellationTokenSource();
         Clear();
         EmptyText.Visibility = Visibility.Collapsed;
-        StatusText.Text = $"Učitavam {Path.GetFileName(path)}…";
+        StatusText.Text = $"Loading {Path.GetFileName(path)}…";
         Progress.Value = 0;
         Progress.Visibility = Visibility.Visible;
-        // Napredak se javlja iz pozadinske niti – traku ažuriramo preko Dispatcher-a
-        var dispatcher = Dispatcher;
-        IProgress<int> report = new DispatcherProgress(p => Progress.Value = p, dispatcher);
+        // Progress is reported from a background thread, so the bar is updated through the Dispatcher
+        IProgress<int> report = new DispatcherProgress(p => Progress.Value = p, Dispatcher);
         var sw = Stopwatch.StartNew();
 
         try
         {
             string logPath = path + ".3d-log.txt";
-            var (model, meshes, geometryError, skipped) = await Task.Run(() =>
+            var (model, geometry, meshes, geometryError) = await Task.Run(() =>
             {
                 var m = IfcModel.Open(path, p => report.Report(Math.Clamp(p, 0, 100) / 5));
                 var list = new List<(ElementMesh Mesh, MeshGeometry3D Geometry)>();
+                ModelGeometry? geo = null;
                 string? error = null;
-                int skippedShapes = 0;
                 try
                 {
-                    var geo = GeometryBuilder.Build(m, p => report.Report(20 + p * 4 / 5), cts.Token, logPath);
-                    skippedShapes = geo.SkippedShapes;
+                    geo = GeometryBuilder.Build(m, p => report.Report(20 + p * 4 / 5), cts.Token, logPath);
                     foreach (var em in geo.Meshes) list.Add((em, ToWpf(em)));
                     if (list.Count == 0) error = "The model contains no 3D geometry.";
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { error = ex.Message; }
-                return (m, list, error, skippedShapes);
+                return (m, geo, list, error);
             }, cts.Token);
 
             if (cts.IsCancellationRequested) { model.Dispose(); return; }
 
             _model?.Dispose();
             _model = model;
+            _geometry = geometry;
             _loadedPath = path;
 
-            foreach (var (em, geometry) in meshes)
+            foreach (var (em, mesh) in meshes)
             {
                 var mat = MaterialFor(em);
-                var gm = new GeometryModel3D(geometry, mat) { BackMaterial = mat };
+                var gm = new GeometryModel3D(mesh, mat) { BackMaterial = mat };
                 var group = em.IfcType == "IFCSPACE" ? _spaces : em.A < 0.99f ? _transparent : _opaque;
                 group.Children.Add(gm);
                 _labelByModel[gm] = em.Label;
@@ -168,34 +190,38 @@ public partial class ModelView : UserControl
                 list.Add((gm, mat));
             }
 
-            Tree.ItemsSource = model.Tree;
+            BuildTree(model);
+            FillPlanLevels(model);
             Recolor();
             Viewport.ZoomExtents(0);
 
-            StatusText.Text = $"{Path.GetFileName(path)} · {model.Elements.Count} elemenata · {sw.Elapsed.TotalSeconds:0.0} s";
-            if (skipped > 0)
-                StatusText.Text += $" · 3D: {skipped} shapes skipped (see {Path.GetFileName(logPath)})";
+            StatusText.Text = $"{Path.GetFileName(path)} · {model.Elements.Count} elements · {sw.Elapsed.TotalSeconds:0.0} s";
+            if (geometry is { SkippedShapes: > 0 } g)
+                StatusText.Text += $" · 3D: {g.SkippedShapes} shapes skipped (see {Path.GetFileName(logPath)})";
             if (geometryError is not null)
             {
                 StatusText.Text += " · 3D not available";
-                Ui.Show(Window.GetWindow(this),
+                Ui.Show(Owner,
                     "The element tree and properties are loaded, but the 3D geometry could not be created:\n"
                     + geometryError + (File.Exists(logPath) ? "\n\nDetails: " + logPath : ""),
                     "Model", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
 
-            if (_pendingGuid is { } g)
+            ReloadDrawings();
+            _ = RelinkStaleElementsAsync();
+
+            if (_pendingGuids is { } pending)
             {
-                _pendingGuid = null;
-                SelectByGuid(g);
+                _pendingGuids = null;
+                SelectByGuids(pending);
             }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            StatusText.Text = "Greška pri učitavanju modela.";
+            StatusText.Text = "The model could not be loaded.";
             EmptyText.Visibility = Visibility.Visible;
-            Ui.Show(Window.GetWindow(this), "IFC model nije mogao da se učita:\n" + ex.Message, "Model", MessageBoxButton.OK, MessageBoxImage.Error);
+            Ui.Show(Owner, "The IFC model could not be loaded:\n" + ex.Message, "Model", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -214,7 +240,7 @@ public partial class ModelView : UserControl
             nor.Add(new Vector3D(m.Normals[i * 3], m.Normals[i * 3 + 1], m.Normals[i * 3 + 2]));
         }
         var mesh = new MeshGeometry3D { Positions = pos, Normals = nor, TriangleIndices = new Int32Collection(m.Indices) };
-        mesh.Freeze(); // pravljeno u pozadinskoj niti – zamrznuto može da se koristi u UI niti
+        mesh.Freeze(); // made on a background thread: frozen, it can be used on the UI thread
         return mesh;
     }
 
@@ -234,26 +260,137 @@ public partial class ModelView : UserControl
         _spaces.Children.Clear();
         _labelByModel.Clear();
         _parts.Clear();
-        _selected = null;
+        _selection.Clear();
+        _focused = null;
+        _treeRoots = new();
+        _nodeByLabel.Clear();
+        _index = null;
+        _indexTask = null;
         Tree.ItemsSource = null;
         TreeSearch.Text = "";
         _model?.Dispose();
         _model = null;
+        _geometry = null;
         _loadedPath = null;
         EmptyText.Visibility = Visibility.Visible;
-        ShowProperties(null);
+        ClearDrawingScene();
+        ShowSelection();
     }
 
-    // ---------- Izbor elementa ----------
-    private void Viewport_MouseDown(object sender, MouseButtonEventArgs e) => _downPos = e.GetPosition(Viewport);
+    // ---------- Element tree ----------
+    private void BuildTree(IfcModel model)
+    {
+        _treeRoots = TreeNodeVm.Build(model.Tree);
+        _nodeByLabel.Clear();
+        foreach (var n in _treeRoots.SelectMany(r => r.Descendants()).Where(n => n.IsElement))
+            _nodeByLabel.TryAdd(n.Element!.Label, n);
+        Tree.ItemsSource = _treeRoots;
+    }
+
+    private void NodeCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: TreeNodeVm node }) return;
+        var labels = node.Elements().Select(el => el.Label).ToList();
+        bool allSelected = labels.All(_selection.Contains);
+        if (allSelected) foreach (var l in labels) _selection.Remove(l);
+        else foreach (var l in labels) _selection.Add(l);
+        if (node.IsElement && !allSelected) _focused = node.Element!.Label;
+        else if (_focused is { } f && !_selection.Contains(f)) _focused = _selection.Count > 0 ? _selection.Last() : null;
+        SelectionChanged();
+    }
+
+    private void Tree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+    {
+        if (_syncingTree || e.NewValue is not TreeNodeVm { IsElement: true } node) return;
+        var label = node.Element!.Label;
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) || IsPicking) Toggle(label);
+        else SelectOnly(label);
+        ZoomTo(new[] { label });
+    }
+
+    /// <summary>Updates the tree check boxes from the selection.</summary>
+    private void SyncTree()
+    {
+        _syncingTree = true;
+        try
+        {
+            foreach (var root in _treeRoots) Sync(root);
+        }
+        finally { _syncingTree = false; }
+
+        bool? Sync(TreeNodeVm n)
+        {
+            if (n.IsElement)
+            {
+                n.IsChecked = _selection.Contains(n.Element!.Label);
+                return n.IsChecked;
+            }
+            bool any = false, all = true;
+            foreach (var c in n.Children)
+            {
+                var s = Sync(c);
+                if (s != false) any = true;
+                if (s != true) all = false;
+            }
+            n.IsChecked = all && n.Children.Count > 0 ? true : any ? null : false;
+            return n.IsChecked;
+        }
+    }
+
+    private void TreeSearch_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        var q = TreeSearch.Text.Trim();
+        foreach (var root in _treeRoots) Filter(root);
+
+        bool Filter(TreeNodeVm n)
+        {
+            if (n.IsElement)
+            {
+                n.IsVisible = q.Length == 0
+                    || n.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase)
+                    || n.Element!.GlobalId.Equals(q, StringComparison.Ordinal)
+                    || n.Element.Tag?.Equals(q, StringComparison.OrdinalIgnoreCase) == true;
+                return n.IsVisible;
+            }
+            bool nameMatch = q.Length > 0 && n.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase);
+            bool any = false;
+            foreach (var c in n.Children)
+            {
+                if (nameMatch) { ShowAll(c); any = true; }
+                else any |= Filter(c);
+            }
+            n.IsVisible = q.Length == 0 || any || nameMatch;
+            n.IsExpanded = q.Length > 0 && n.IsVisible && n.Children.Count > 0;
+            return n.IsVisible;
+        }
+
+        static void ShowAll(TreeNodeVm n)
+        {
+            n.IsVisible = true;
+            foreach (var c in n.Children) ShowAll(c);
+        }
+    }
+
+    // ---------- Selection ----------
+    private void Viewport_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        _downPos = e.GetPosition(Viewport);
+        if (DrawingMouseDown(e)) _downPos = null;
+    }
 
     private void Viewport_MouseUp(object sender, MouseButtonEventArgs e)
     {
         if (_downPos is not { } down) return;
         _downPos = null;
         var up = e.GetPosition(Viewport);
-        if ((up - down).Length > 4) return; // bila je rotacija, ne klik
-        Select(HitTest(e.GetPosition(Viewport.Viewport)), zoom: false);
+        if ((up - down).Length > 4) return; // it was a rotation, not a click
+        var hit = HitTest(e.GetPosition(Viewport.Viewport));
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) || IsPicking)
+        {
+            if (hit is { } l) Toggle(l);
+        }
+        else if (hit is { } label) SelectOnly(label);
+        else ClearSelection();
     }
 
     private int? HitTest(Point p)
@@ -261,7 +398,8 @@ public partial class ModelView : UserControl
         int? found = null;
         VisualTreeHelper.HitTest(Viewport.Viewport, null, r =>
         {
-            if (r is RayMeshGeometry3DHitTestResult rm && rm.ModelHit is GeometryModel3D gm && _labelByModel.TryGetValue(gm, out var label))
+            if (r is RayMeshGeometry3DHitTestResult rm && rm.ModelHit is GeometryModel3D gm && _labelByModel.TryGetValue(gm, out var label)
+                && !ReferenceEquals(gm.Material, HiddenMaterial))
             {
                 found = label;
                 return HitTestResultBehavior.Stop;
@@ -271,51 +409,99 @@ public partial class ModelView : UserControl
         return found;
     }
 
-    private void Select(int? label, bool zoom)
+    private void SelectOnly(int label)
     {
-        _selected = label;
-        Recolor();
-        ShowProperties(label);
-        if (zoom && label is { } l) ZoomTo(l);
+        _selection.Clear();
+        _selection.Add(label);
+        _focused = label;
+        SelectionChanged();
     }
 
-    public void SelectByGuid(string guid)
+    private void Toggle(int label)
+    {
+        if (_selection.Remove(label))
+        {
+            if (_focused == label) _focused = _selection.Count > 0 ? _selection.Last() : null;
+        }
+        else
+        {
+            _selection.Add(label);
+            _focused = label;
+        }
+        SelectionChanged();
+    }
+
+    private void ClearSelection()
+    {
+        _selection.Clear();
+        _focused = null;
+        SelectionChanged();
+    }
+
+    /// <summary>Replaces (or extends) the selection, e.g. with the result of a parameter filter.</summary>
+    internal void SetSelection(IEnumerable<int> labels, bool add = false)
+    {
+        if (!add) _selection.Clear();
+        foreach (var l in labels) _selection.Add(l);
+        _focused = _selection.Count == 1 ? _selection.First() : _focused is { } f && _selection.Contains(f) ? f : null;
+        SelectionChanged();
+    }
+
+    private void SelectionChanged()
+    {
+        Recolor();
+        SyncTree();
+        ShowSelection();
+        UpdatePickBanner();
+    }
+
+    public void SelectByGuids(IReadOnlyList<string> guids)
     {
         if (_model is null)
         {
-            _pendingGuid = guid; // model se još učitava
+            _pendingGuids = guids.ToList(); // the model is still loading
             return;
         }
-        if (_model.ByGlobalId.TryGetValue(guid, out var el)) Select(el.Label, zoom: true);
-        else Ui.Show(Window.GetWindow(this), "Element nije pronađen u trenutno učitanom modelu.", "Model", MessageBoxButton.OK, MessageBoxImage.Information);
+        var labels = guids.Select(g => _model.ByGlobalId.TryGetValue(g, out var el) ? el.Label : (int?)null)
+            .OfType<int>().ToList();
+        if (labels.Count == 0)
+        {
+            Ui.Show(Owner, "The element was not found in the loaded model.", "Model", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        SetSelection(labels);
+        _focused = labels[0];
+        ShowSelection();
+        ZoomTo(labels);
+        if (labels.Count < guids.Count)
+            StatusText.Text = $"{guids.Count - labels.Count} of the linked elements are not in the loaded model.";
     }
 
-    private void ZoomTo(int label)
+    private void ZoomTo(IEnumerable<int> labels)
     {
-        if (!_parts.TryGetValue(label, out var parts) || parts.Count == 0) return;
         var box = Rect3D.Empty;
-        foreach (var (m, _) in parts) box.Union(m.Bounds);
+        foreach (var l in labels)
+            if (_parts.TryGetValue(l, out var parts))
+                foreach (var (m, _) in parts) box.Union(m.Bounds);
         if (box.IsEmpty) return;
         const double pad = 0.5;
         box = new Rect3D(box.X - pad, box.Y - pad, box.Z - pad, box.SizeX + 2 * pad, box.SizeY + 2 * pad, box.SizeZ + 2 * pad);
         Viewport.ZoomExtents(box, 400);
     }
 
-    private void Tree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
-    {
-        if (e.NewValue is ElementInfo el) Select(el.Label, zoom: true);
-    }
-
-    /// <summary>Boje: izabrani element plavo, elementi sa otvorenim nalozima po prioritetu.</summary>
+    /// <summary>Colours: selected elements blue, elements with open orders by priority; other levels hidden in plan view.</summary>
     private void Recolor()
     {
         if (_model is null) return;
         var alarms = Dashboard.OpenPriorityByElement(_vm?.AllOrders ?? Array.Empty<WorkOrder>());
+        var level = PlanLevel;
         foreach (var (label, parts) in _parts)
         {
             Material? overrideMat = null;
-            if (label == _selected) overrideMat = SelectedMaterial;
-            else if (_model.Elements.TryGetValue(label, out var el) && alarms.TryGetValue(el.GlobalId, out var pr)) overrideMat = AlarmMaterials[pr];
+            _model.Elements.TryGetValue(label, out var el);
+            if (level is not null && el?.Storey != level) overrideMat = HiddenMaterial;
+            else if (_selection.Contains(label)) overrideMat = SelectedMaterial;
+            else if (el is not null && alarms.TryGetValue(el.GlobalId, out var pr)) overrideMat = AlarmMaterials[pr];
             foreach (var (m, baseMat) in parts)
             {
                 var mat = overrideMat ?? baseMat;
@@ -327,18 +513,28 @@ public partial class ModelView : UserControl
     private void OnDataChanged()
     {
         Recolor();
-        if (_selected is { } s) ShowProperties(s);
+        ShowSelection();
     }
 
-    // ---------- Panel sa svojstvima ----------
-    private ElementInfo? Current => _selected is { } l ? _model?.Find(l) : null;
+    // ---------- Properties panel ----------
+    private ElementInfo? Focused => _focused is { } l ? _model?.Find(l) : null;
 
-    private void ShowProperties(int? label)
+    private void ShowSelection()
     {
-        var el = label is { } l ? _model?.Find(l) : null;
+        // Several elements
+        if (_selection.Count > 1 && _model is not null)
+        {
+            MultiPanel.Visibility = Visibility.Visible;
+            MultiText.Text = $"{_selection.Count} elements selected";
+            MultiSub.Text = string.Join(", ", _selection.Select(l => _model.Find(l)?.Category).Where(c => c is not null)
+                .GroupBy(c => c).OrderByDescending(g => g.Count()).Take(4).Select(g => $"{g.Count()} {g.Key}"));
+        }
+        else MultiPanel.Visibility = Visibility.Collapsed;
+
+        var el = Focused;
         if (el is null || _model is null)
         {
-            NoSelectionText.Visibility = Visibility.Visible;
+            NoSelectionText.Visibility = _selection.Count > 1 ? Visibility.Collapsed : Visibility.Visible;
             SelectionPanel.Visibility = Visibility.Collapsed;
             PropertyGroups.ItemsSource = null;
             OrdersList.ItemsSource = null;
@@ -347,11 +543,14 @@ public partial class ModelView : UserControl
 
         NoSelectionText.Visibility = Visibility.Collapsed;
         SelectionPanel.Visibility = Visibility.Visible;
+        SingleButtons.Visibility = IsPicking ? Visibility.Collapsed : Visibility.Visible;
         ElName.Text = el.DisplayName;
         ElSub.Text = el.Category + (string.IsNullOrEmpty(el.Storey) ? "" : " · " + el.Storey);
         IdType.Text = el.IfcType;
         IdGuid.Text = el.GlobalId;
         IdTag.Text = el.Tag ?? "";
+        var fmParam = _vm?.FmCodeParameter ?? SettingKeys.DefaultFmCodeParameter;
+        FmCodeLabel.Text = $"FM code ({fmParam})";
 
         var orders = string.IsNullOrEmpty(el.GlobalId) || _vm is null
             ? new List<WorkOrderRow>()
@@ -359,43 +558,99 @@ public partial class ModelView : UserControl
         OrdersList.ItemsSource = orders;
         NoOrdersText.Visibility = orders.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        try { PropertyGroups.ItemsSource = _model.GetProperties(el.Label); }
-        catch (Exception) { PropertyGroups.ItemsSource = null; }
+        try
+        {
+            var groups = _model.GetProperties(el.Label);
+            PropertyGroups.ItemsSource = groups;
+            IdFmCode.Text = FmCodeFrom(groups, fmParam) ?? "";
+        }
+        catch (Exception)
+        {
+            PropertyGroups.ItemsSource = null;
+            IdFmCode.Text = "";
+        }
     }
+
+    private static string? FmCodeFrom(IEnumerable<PropertyGroup> groups, string parameter) =>
+        groups.SelectMany(g => g.Properties).FirstOrDefault(p => string.Equals(p.Name, parameter, StringComparison.OrdinalIgnoreCase))?.Value;
+
+    /// <summary>The value of the FM code parameter of an element (from the index when it is built).</summary>
+    private string? FmCodeOf(ElementInfo el)
+    {
+        var p = _vm?.FmCodeParameter ?? SettingKeys.DefaultFmCodeParameter;
+        if (_index is not null) return _index.ValueOf(el.Label, p);
+        if (p.Equals(ParameterIndex.TagParam, StringComparison.OrdinalIgnoreCase)) return el.Tag;
+        try { return _model is null ? null : FmCodeFrom(_model.GetProperties(el.Label), p); }
+        catch (Exception) { return null; }
+    }
+
+    private OrderElement ToOrderElement(ElementInfo el) => new() { Guid = el.GlobalId, Name = el.LongName, FmCode = FmCodeOf(el) };
+
+    private List<OrderElement> SelectedOrderElements() => _model is null
+        ? new()
+        : _selection.Select(l => _model.Find(l)).OfType<ElementInfo>()
+            .Where(e => !string.IsNullOrEmpty(e.GlobalId)).Select(ToOrderElement).ToList();
 
     private void NewOrder_Click(object sender, RoutedEventArgs e)
     {
-        if (Current is not { } el) return;
+        if (Focused is not { } el) return;
         NewOrderRequested?.Invoke(new WorkOrder
         {
             Type = WorkOrderType.Fault,
             Location = el.Storey,
             Equipment = el.DisplayName,
-            ElementGuid = el.GlobalId,
-            ElementName = el.LongName,
+            Elements = { ToOrderElement(el) },
         });
     }
 
-    private void NewPlan_Click(object sender, RoutedEventArgs e)
+    private void NewOrderForSelection_Click(object sender, RoutedEventArgs e)
     {
-        if (Current is not { } el) return;
-        NewPlanRequested?.Invoke(new MaintenancePlan
+        var elements = SelectedOrderElements();
+        if (elements.Count == 0 || _model is null) return;
+        var levels = _selection.Select(l => _model.Find(l)?.Storey).Where(s => s is not null).Distinct().ToList();
+        NewOrderRequested?.Invoke(new WorkOrder
         {
-            Location = el.Storey,
-            Equipment = el.DisplayName,
-            ElementGuid = el.GlobalId,
-            ElementName = el.LongName,
+            Type = WorkOrderType.Preventive,
+            Location = levels.Count == 1 ? levels[0] : null,
+            Elements = elements,
         });
+    }
+
+    private void LinkOne_Click(object sender, RoutedEventArgs e)
+    {
+        if (Focused is { } el) LinkToExistingOrder(new List<OrderElement> { ToOrderElement(el) });
+    }
+
+    private void LinkSelection_Click(object sender, RoutedEventArgs e) => LinkToExistingOrder(SelectedOrderElements());
+
+    private void LinkToExistingOrder(List<OrderElement> elements)
+    {
+        if (_vm?.Db is null || elements.Count == 0) return;
+        var what = elements.Count == 1 ? elements[0].Name : $"{elements.Count} elements";
+        var dlg = new OrderPickerDialog(_vm.AllOrders, $"Link {what} to:") { Owner = Owner };
+        if (dlg.ShowDialog() != true || dlg.Result is not { } order) return;
+        try
+        {
+            var added = _vm.LinkElements(order, elements);
+            StatusText.Text = $"{added} element(s) linked to order #{order.Number}.";
+        }
+        catch (Exception ex)
+        {
+            Ui.Show(Owner, ex.Message, "Link", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private void Zoom_Click(object sender, RoutedEventArgs e)
     {
-        if (_selected is { } l) ZoomTo(l);
+        if (_focused is { } l) ZoomTo(new[] { l });
     }
+
+    private void ZoomSelection_Click(object sender, RoutedEventArgs e) => ZoomTo(_selection);
+    private void ClearSelection_Click(object sender, RoutedEventArgs e) => ClearSelection();
 
     private void Order_Click(object sender, MouseButtonEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: WorkOrder o }) OpenOrderRequested?.Invoke(o);
+        if (sender is FrameworkElement { Tag: WorkOrder o } && !IsPicking) OpenOrderRequested?.Invoke(o);
     }
 
     private void Fit_Click(object sender, RoutedEventArgs e) => Viewport.ZoomExtents(300);
@@ -409,45 +664,156 @@ public partial class ModelView : UserControl
         else _root.Children.Remove(_spaces);
     }
 
-    // ---------- Pretraga stabla ----------
-    private void TreeSearch_TextChanged(object sender, TextChangedEventArgs e)
+    // ---------- FM code ----------
+    private async void FmCodeParam_Click(object sender, RoutedEventArgs e)
     {
-        if (_model is null) return;
-        var q = TreeSearch.Text.Trim();
-        if (q.Length == 0)
+        if (_vm?.Db is null) return;
+        var index = await EnsureIndexAsync();
+        var suggestions = index?.Parameters ?? new[] { SettingKeys.DefaultFmCodeParameter, ParameterIndex.TagParam };
+        var dlg = new TextPromptDialog("FM code parameter",
+            "Which parameter identifies an element for maintenance (e.g. Mark or an asset code)? " +
+            "If an element gets a new GlobalId after a new export from Revit, its work orders are linked again by this value.",
+            _vm.FmCodeParameter, suggestions) { Owner = Owner };
+        if (dlg.ShowDialog() != true) return;
+        _vm.FmCodeParameter = dlg.Value;
+        ShowSelection();
+    }
+
+    /// <summary>
+    /// After a new export from Revit some GlobalIds may change. Links to elements that are no longer
+    /// in the model are moved to the element with the same FM code.
+    /// </summary>
+    private async Task RelinkStaleElementsAsync()
+    {
+        if (_vm is null || _model is null) return;
+        var model = _model;
+        bool stale = _vm.AllOrders.SelectMany(o => o.Elements)
+            .Any(e => !string.IsNullOrEmpty(e.FmCode) && !model.ByGlobalId.ContainsKey(e.Guid));
+        if (!stale) return;
+        var index = await EnsureIndexAsync();
+        if (index is null || !ReferenceEquals(model, _model)) return;
+
+        var param = _vm.FmCodeParameter;
+        var byCode = new Dictionary<string, string>(StringComparer.Ordinal);
+        var duplicates = new HashSet<string>();
+        foreach (var el in model.Elements.Values)
         {
-            Tree.Resources.Remove(typeof(TreeViewItem));
-            Tree.ItemsSource = _model.Tree;
+            var code = index.ValueOf(el.Label, param);
+            if (string.IsNullOrEmpty(code)) continue;
+            if (!byCode.TryAdd(code, el.GlobalId)) duplicates.Add(code);
+        }
+        foreach (var d in duplicates) byCode.Remove(d); // an ambiguous code must not move links
+        var n = _vm.RelinkByFmCode(model.ByGlobalId.Keys.ToHashSet(), byCode);
+        if (n > 0) StatusText.Text += $" · {n} order link(s) updated by FM code";
+    }
+
+    // ---------- Select by parameters ----------
+    private Task<ParameterIndex?> EnsureIndexAsync()
+    {
+        if (_index is not null) return Task.FromResult<ParameterIndex?>(_index);
+        if (_model is null) return Task.FromResult<ParameterIndex?>(null);
+        if (_indexTask is not null) return _indexTask;
+        var model = _model;
+        var status = StatusText.Text;
+        StatusText.Text = "Reading parameters of all elements…";
+        _indexTask = Task.Run(() => (ParameterIndex?)ParameterIndex.Build(model)).ContinueWith(t =>
+        {
+            StatusText.Text = status;
+            if (!ReferenceEquals(model, _model)) return null;
+            _index = t.IsCompletedSuccessfully ? t.Result : null;
+            _indexTask = null;
+            return _index;
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+        return _indexTask;
+    }
+
+    private async void Filter_Click(object sender, RoutedEventArgs e)
+    {
+        if (_model is null || _vm is null)
+        {
+            Ui.Show(Owner, "Load a model first.", "Select by parameters", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
+        Mouse.OverrideCursor = Cursors.Wait;
+        ParameterIndex? index;
+        try { index = await EnsureIndexAsync(); }
+        finally { Mouse.OverrideCursor = null; }
+        if (index is null) return;
 
-        var filtered = new List<StoreyNode>();
-        foreach (var s in _model.Tree)
+        var dlg = new FilterDialog(index, _lastFilter, _vm.SavedFilters, list => _vm.SavedFilters = list) { Owner = Owner };
+        if (dlg.ShowDialog() != true) return;
+        _lastFilter = dlg.LastFilter;
+        SetSelection(dlg.Result, dlg.AddToSelection);
+        ZoomTo(_selection);
+        StatusText.Text = $"{dlg.Result.Count} element(s) match {(_lastFilter.MatchAll ? "all" : "any")} of: " +
+                          string.Join("; ", _lastFilter.Conditions);
+    }
+
+    /// <summary>Selects elements by a filter without the dialog (used by tests).</summary>
+    internal async Task<int> SelectByFilterAsync(ElementFilter filter)
+    {
+        var index = await EnsureIndexAsync();
+        if (index is null) return 0;
+        var labels = index.Select(filter);
+        SetSelection(labels);
+        return labels.Count;
+    }
+
+    // ---------- Pick mode ----------
+
+    /// <summary>
+    /// Lets the user select elements for an order that is being edited. <paramref name="done"/> gets
+    /// the elements to link (or null if cancelled).
+    /// </summary>
+    public void StartPicking(WorkOrder draft, Action<List<OrderElement>?> done)
+    {
+        _pickDone = done;
+        _pickDraft = draft;
+        // Start from the elements the order already has
+        var labels = _model is null ? new List<int>()
+            : draft.Elements.Select(e => _model.ByGlobalId.TryGetValue(e.Guid, out var el) ? el.Label : (int?)null).OfType<int>().ToList();
+        PickBanner.Visibility = Visibility.Visible;
+        SetSelection(labels);
+        if (labels.Count > 0) ZoomTo(labels);
+    }
+
+    private void UpdatePickBanner()
+    {
+        if (!IsPicking) return;
+        var title = string.IsNullOrWhiteSpace(_pickDraft?.Title) ? "the new order" : $"\"{_pickDraft!.Title}\"";
+        PickText.Text = $"Selecting elements for {title}. Click elements (no Ctrl needed), tick them in the tree, or use Select by parameters.";
+        PickDoneButton.Content = $"Done ({_selection.Count})";
+    }
+
+    private void PickDone_Click(object sender, RoutedEventArgs e) => FinishPicking(accept: true);
+    private void PickCancel_Click(object sender, RoutedEventArgs e) => FinishPicking(accept: false);
+
+    internal void FinishPicking(bool accept)
+    {
+        var done = _pickDone;
+        var draft = _pickDraft;
+        if (done is null) return;
+        _pickDone = null;
+        _pickDraft = null;
+        PickBanner.Visibility = Visibility.Collapsed;
+
+        List<OrderElement>? result = null;
+        if (accept && draft is not null)
         {
-            var node = new StoreyNode { Name = s.Name, Elevation = s.Elevation };
-            foreach (var c in s.Categories)
+            // Elements not in the loaded model (e.g. from another model) are kept as they are.
+            result = draft.Elements.Where(e => _model?.ByGlobalId.ContainsKey(e.Guid) != true).ToList();
+            foreach (var e in SelectedOrderElements())
             {
-                var match = c.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase)
-                    ? c.Elements
-                    : c.Elements.Where(el => el.DisplayName.Contains(q, StringComparison.CurrentCultureIgnoreCase)
-                                          || el.GlobalId.Equals(q, StringComparison.Ordinal)).ToList();
-                if (match.Count == 0) continue;
-                var cat = new CategoryNode { Name = c.Name };
-                cat.Elements.AddRange(match);
-                node.Categories.Add(cat);
+                var existing = draft.Elements.FirstOrDefault(x => x.Guid == e.Guid);
+                result.Add(existing ?? e);
             }
-            if (node.Categories.Count > 0) filtered.Add(node);
         }
-
-        // Pri pretrazi sve grane su otvorene
-        var expand = new Style(typeof(TreeViewItem));
-        expand.Setters.Add(new Setter(TreeViewItem.IsExpandedProperty, true));
-        Tree.Resources[typeof(TreeViewItem)] = expand;
-        Tree.ItemsSource = filtered;
+        ShowSelection();
+        done(result);
     }
 }
 
-/// <summary>IProgress koji uvek prosleđuje vrednost UI niti (ne zavisi od SynchronizationContext-a).</summary>
+/// <summary>An IProgress that always reports on the UI thread (independent of the SynchronizationContext).</summary>
 internal sealed class DispatcherProgress(Action<int> action, System.Windows.Threading.Dispatcher dispatcher) : IProgress<int>
 {
     private int _last = -1;
