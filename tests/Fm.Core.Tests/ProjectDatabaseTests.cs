@@ -244,3 +244,67 @@ public sealed class ProjectDatabaseTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => ProjectDatabase.Open(_path));
     }
 }
+
+public sealed class DrawingTests : IDisposable
+{
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"fm-dwg-{Guid.NewGuid():N}.fmdb");
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        foreach (var f in new[] { _path, _path + "-wal", _path + "-shm" })
+            if (File.Exists(f)) File.Delete(f);
+    }
+
+    [Fact]
+    public void Two_point_alignment_maps_both_points()
+    {
+        // A plan drawn in millimetres, rotated by 90° and moved.
+        var d1 = (1000.0, 0.0); var d2 = (1000.0, 5000.0);
+        var m1 = (10.0, 20.0); var m2 = (5.0, 20.0);
+        var t = Similarity2D.FromTwoPoints(d1, d2, m1, m2);
+        Assert.Equal(0.001, t.Scale, 9);
+        Assert.Equal(Math.PI / 2, t.Rotation, 9);
+        AssertPoint(m1, t.Apply(d1.Item1, d1.Item2));
+        AssertPoint(m2, t.Apply(d2.Item1, d2.Item2));
+        AssertPoint(d2, t.Inverse(m2.Item1, m2.Item2));
+    }
+
+    [Fact]
+    public void Fixed_scale_alignment_keeps_the_scale()
+    {
+        var t = Similarity2D.FromTwoPointsFixedScale(0.01, (0, 0), (100, 0), (3, 4), (3, 5.02));
+        Assert.Equal(0.01, t.Scale, 12);
+        Assert.Equal(Math.PI / 2, t.Rotation, 9);
+        AssertPoint((3, 4.51), t.Apply(50, 0));
+        Assert.Throws<ArgumentException>(() => Similarity2D.FromTwoPoints((1, 1), (1, 1), (0, 0), (1, 0)));
+    }
+
+    private static void AssertPoint((double X, double Y) expected, (double X, double Y) actual)
+    {
+        Assert.Equal(expected.X, actual.X, 6);
+        Assert.Equal(expected.Y, actual.Y, 6);
+    }
+
+    [Fact]
+    public void Drawings_round_trip()
+    {
+        using var db = ProjectDatabase.Open(_path);
+        var d = db.SaveDrawing(new DrawingInfo
+        {
+            Path = "Drawings\\Ground floor.dwg", Level = "Ground floor", Elevation = 0.02,
+            Transform = new Similarity2D(0.001, 0.5, 10, -4), HiddenLayerSet = new HashSet<string> { "Dims", "Text" }, Aligned = true,
+        });
+        Assert.Equal("Ground floor", d.Name);
+        var loaded = Assert.Single(db.GetDrawings());
+        Assert.Equal(new Similarity2D(0.001, 0.5, 10, -4), loaded.Transform);
+        Assert.True(loaded.Aligned);
+        Assert.True(loaded.HiddenLayerSet.SetEquals(new[] { "dims", "text" }));
+        loaded.Visible = false;
+        db.SaveDrawing(loaded);
+        Assert.False(db.GetDrawings()[0].Visible);
+        db.DeleteDrawing(d.Id);
+        Assert.Empty(db.GetDrawings());
+        Assert.Throws<ArgumentException>(() => db.SaveDrawing(new DrawingInfo { Path = "x.dwg", Scale = 0 }));
+    }
+}

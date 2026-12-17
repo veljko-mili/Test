@@ -1,0 +1,100 @@
+namespace Fm.Drawings;
+
+/// <summary>A layer of a CAD drawing.</summary>
+public sealed record DrawingLayer(string Name, byte R, byte G, byte B, bool IsOn);
+
+/// <summary>A connected chain of straight segments on one layer, in drawing units.</summary>
+public sealed class Polyline2
+{
+    public required int Layer { get; init; }
+    public required byte R { get; init; }
+    public required byte G { get; init; }
+    public required byte B { get; init; }
+    /// <summary>x0, y0, x1, y1, …</summary>
+    public required double[] Points { get; init; }
+    public int PointCount => Points.Length / 2;
+}
+
+/// <summary>The 2D line work of a DWG/DXF floor plan (text and hatches are not included).</summary>
+public sealed class Drawing2D
+{
+    public required IReadOnlyList<DrawingLayer> Layers { get; init; }
+    public required IReadOnlyList<Polyline2> Lines { get; init; }
+    /// <summary>Metres per drawing unit, from the drawing header (0 if the drawing has no units).</summary>
+    public double MetersPerUnit { get; init; }
+    public string UnitsName { get; init; } = "";
+
+    public double MinX { get; private set; }
+    public double MinY { get; private set; }
+    public double MaxX { get; private set; }
+    public double MaxY { get; private set; }
+    public double Width => MaxX - MinX;
+    public double Height => MaxY - MinY;
+    public bool IsEmpty => Lines.Count == 0;
+
+    /// <summary>Computes the bounds, ignoring far-away stray points (e.g. a forgotten object 10 km away).</summary>
+    public void ComputeBounds()
+    {
+        var xs = new List<double>();
+        var ys = new List<double>();
+        foreach (var l in Lines)
+            for (int i = 0; i < l.Points.Length; i += 2) { xs.Add(l.Points[i]); ys.Add(l.Points[i + 1]); }
+        if (xs.Count == 0) return;
+        xs.Sort(); ys.Sort();
+        // Use the 0.5–99.5 % range, then widen to all points that are not far outside it.
+        double Q(List<double> v, double q) => v[(int)Math.Clamp(Math.Round(q * (v.Count - 1)), 0, v.Count - 1)];
+        double lx = Q(xs, 0.005), hx = Q(xs, 0.995), ly = Q(ys, 0.005), hy = Q(ys, 0.995);
+        double mx = Math.Max(hx - lx, 1e-9), my = Math.Max(hy - ly, 1e-9);
+        MinX = xs.Where(x => x >= lx - mx).Min();
+        MaxX = xs.Where(x => x <= hx + mx).Max();
+        MinY = ys.Where(y => y >= ly - my).Min();
+        MaxY = ys.Where(y => y <= hy + my).Max();
+    }
+
+    /// <summary>All vertices (for snapping).</summary>
+    public IEnumerable<(double X, double Y)> Vertices()
+    {
+        foreach (var l in Lines)
+            for (int i = 0; i < l.Points.Length; i += 2) yield return (l.Points[i], l.Points[i + 1]);
+    }
+}
+
+/// <summary>Finds the nearest drawing vertex to a point quickly (grid of buckets).</summary>
+public sealed class SnapIndex
+{
+    private readonly double _cell;
+    private readonly Dictionary<(long, long), List<(double X, double Y)>> _cells = new();
+
+    public SnapIndex(IEnumerable<(double X, double Y)> points, double cellSize)
+    {
+        _cell = Math.Max(cellSize, 1e-9);
+        foreach (var p in points)
+        {
+            var k = Key(p.X, p.Y);
+            if (!_cells.TryGetValue(k, out var list)) _cells[k] = list = new();
+            list.Add(p);
+        }
+    }
+
+    private (long, long) Key(double x, double y) => ((long)Math.Floor(x / _cell), (long)Math.Floor(y / _cell));
+
+    /// <summary>The nearest vertex within <paramref name="radius"/>, or null.</summary>
+    public (double X, double Y)? Nearest(double x, double y, double radius)
+    {
+        int r = (int)Math.Ceiling(radius / _cell);
+        var (cx, cy) = Key(x, y);
+        (double X, double Y)? best = null;
+        double bestD = radius * radius;
+        for (long i = cx - r; i <= cx + r; i++)
+            for (long j = cy - r; j <= cy + r; j++)
+            {
+                if (!_cells.TryGetValue((i, j), out var list)) continue;
+                foreach (var p in list)
+                {
+                    var d = (p.X - x) * (p.X - x) + (p.Y - y) * (p.Y - y);
+                    if (d <= bestD) { bestD = d; best = p; }
+                }
+            }
+        return best;
+    }
+}

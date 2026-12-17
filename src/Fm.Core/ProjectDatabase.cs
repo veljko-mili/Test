@@ -38,9 +38,18 @@ public sealed class ProjectDatabase : IDisposable
             Pooling = false,
             DefaultTimeout = 10,
         }.ToString());
-        _conn.Open();
-        _conn.Execute("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000;");
-        Migrate();
+        try
+        {
+            _conn.Open();
+            _conn.Execute("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000;");
+            Migrate();
+        }
+        catch
+        {
+            // Do not keep the file locked when it cannot be opened.
+            _conn.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Opens an existing project or creates a new one.</summary>
@@ -136,6 +145,21 @@ public sealed class ProjectDatabase : IDisposable
                 PRIMARY KEY (OrderId, Guid)
             );
             CREATE INDEX ix_order_elements_guid ON order_elements(Guid);
+            CREATE TABLE drawings (
+                Id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                Name          TEXT NOT NULL,
+                Path          TEXT NOT NULL,
+                Level         TEXT,
+                Elevation     REAL NOT NULL DEFAULT 0,
+                Scale         REAL NOT NULL DEFAULT 1,
+                Rotation      REAL NOT NULL DEFAULT 0,
+                Tx            REAL NOT NULL DEFAULT 0,
+                Ty            REAL NOT NULL DEFAULT 0,
+                Opacity       REAL NOT NULL DEFAULT 0.85,
+                Visible       INTEGER NOT NULL DEFAULT 1,
+                Aligned       INTEGER NOT NULL DEFAULT 0,
+                HiddenLayers  TEXT
+            );
             ALTER TABLE work_orders ADD COLUMN RepeatUnit INTEGER NOT NULL DEFAULT 0;
             ALTER TABLE work_orders ADD COLUMN RepeatEvery INTEGER NOT NULL DEFAULT 0;
             ALTER TABLE work_orders ADD COLUMN NextOrderId INTEGER;
@@ -382,6 +406,33 @@ public sealed class ProjectDatabase : IDisposable
         _conn.Execute("UPDATE work_orders SET NextOrderId = NULL WHERE NextOrderId = @id", new { id });
         _conn.Execute("DELETE FROM work_orders WHERE Id = @id", new { id });
     }
+
+    // ---------- Drawings ----------
+    public List<DrawingInfo> GetDrawings() =>
+        _conn.Query<DrawingInfo>("SELECT * FROM drawings ORDER BY Level, Name").ToList();
+
+    public DrawingInfo SaveDrawing(DrawingInfo d)
+    {
+        if (string.IsNullOrWhiteSpace(d.Path)) throw new ArgumentException("The drawing file is required.");
+        if (!(d.Scale > 0) || double.IsInfinity(d.Scale)) throw new ArgumentException("The drawing scale must be positive.");
+        d.Name = string.IsNullOrWhiteSpace(d.Name) ? Path.GetFileNameWithoutExtension(d.Path.Replace('\\', '/')) : d.Name.Trim();
+        d.Opacity = Math.Clamp(d.Opacity, 0.05, 1);
+        if (d.Id == 0)
+            d.Id = _conn.ExecuteScalar<long>("""
+                INSERT INTO drawings (Name, Path, Level, Elevation, Scale, Rotation, Tx, Ty, Opacity, Visible, Aligned, HiddenLayers)
+                VALUES (@Name, @Path, @Level, @Elevation, @Scale, @Rotation, @Tx, @Ty, @Opacity, @Visible, @Aligned, @HiddenLayers);
+                SELECT last_insert_rowid();
+                """, d);
+        else
+            _conn.Execute("""
+                UPDATE drawings SET Name=@Name, Path=@Path, Level=@Level, Elevation=@Elevation, Scale=@Scale, Rotation=@Rotation,
+                    Tx=@Tx, Ty=@Ty, Opacity=@Opacity, Visible=@Visible, Aligned=@Aligned, HiddenLayers=@HiddenLayers
+                WHERE Id=@Id
+                """, d);
+        return d;
+    }
+
+    public void DeleteDrawing(long id) => _conn.Execute("DELETE FROM drawings WHERE Id = @id", new { id });
 
     // ---------- Companies and people ----------
     public List<Company> GetCompanies() =>

@@ -14,6 +14,20 @@ using Fm.Core;
 /// </summary>
 public class MainWindowTests
 {
+    /// <summary>A 12 x 10 m plan in millimetres: outline, an inner wall and a column.</summary>
+    private static void WritePlan(string path)
+    {
+        var doc = new ACadSharp.CadDocument();
+        doc.Header.InsUnits = ACadSharp.Types.Units.UnitsType.Millimeters;
+        var walls = new ACadSharp.Tables.Layer("A-WALL") { Color = new ACadSharp.Color(1) };
+        doc.Layers.Add(walls);
+        doc.Entities.Add(new ACadSharp.Entities.LwPolyline(new[] { (0, 0), (12000, 0), (12000, 10000), (0, 10000) }
+            .Select(p => new ACadSharp.Entities.LwPolyline.Vertex(new CSMath.XY(p.Item1, p.Item2)))) { IsClosed = true, Layer = walls });
+        doc.Entities.Add(new ACadSharp.Entities.Line { StartPoint = new CSMath.XYZ(6000, 0, 0), EndPoint = new CSMath.XYZ(6000, 10000, 0), Layer = walls });
+        doc.Entities.Add(new ACadSharp.Entities.Circle { Center = new CSMath.XYZ(3000, 5000, 0), Radius = 300 });
+        ACadSharp.IO.DxfWriter.Write(path, doc);
+    }
+
     private static string? SamplePath()
     {
         var dir = AppContext.BaseDirectory;
@@ -214,9 +228,27 @@ public class MainWindowTests
             Assert.NotNull(picked);
             Assert.Equal(3, picked!.Count);
 
-            // Plan view of one level
+            // A DXF floor plan on the ground floor, aligned with 2 points, seen in plan view
+            var level = model.Tree[0].Name;
+            var dxf = Path.Combine(Path.GetTempPath(), $"fm-ground-floor-{Guid.NewGuid():N}.dxf");
+            WritePlan(dxf);
+            var add = w.ModelView.AddDrawingAsync(dxf, level);
+            PumpUntil(() => add.IsCompleted, TimeSpan.FromMinutes(1));
+            var drawing = add.Result;
+            Assert.NotNull(drawing);
+            Assert.True(File.Exists(Path.Combine(folder, "Drawings", Path.GetFileName(dxf))));
+            Assert.Equal(1, w.ModelView.DrawingCount);
+            Assert.Equal(0.001, drawing!.Scale, 6);
+            var b = w.ModelView.LevelBounds(level);
+            var t = Similarity2D.FromTwoPoints((0, 0), (12000, 0), (b.Left, b.Top), (b.Right, b.Top));
+            w.ModelView.ApplyAlignment(drawing.Id, t);
+            Assert.True(vm.Db!.GetDrawings().Single().Aligned);
+            File.Delete(dxf);
+
+            w.ModelView.PlanLevelBox.SelectedItem = level;
             w.ModelView.PlanViewButton.IsChecked = true;
             Pump(800);
+            Assert.True(w.ModelView.IsDrawingShown(drawing.Id));
             Screenshot((FrameworkElement)w.Content, "09-plan-view");
             w.ModelView.PlanViewButton.IsChecked = false;
             Pump(300);

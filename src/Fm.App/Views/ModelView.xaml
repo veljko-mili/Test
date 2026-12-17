@@ -97,7 +97,85 @@
 
             <!-- Right panel: drawings, selection and element properties -->
             <Grid Grid.Column="4" Background="White">
-                <ContentControl x:Name="SidePanelHost" Panel.ZIndex="5"/>
+                <!-- Drawings panel (over the properties) -->
+                <Border x:Name="DrawingsPanel" Visibility="Collapsed" Background="White" Panel.ZIndex="5">
+                    <DockPanel Margin="12">
+                        <DockPanel DockPanel.Dock="Top">
+                            <Button DockPanel.Dock="Right" Content="✕" MinWidth="0" Padding="8,2" Margin="0" Click="CloseDrawings_Click" ToolTip="Close"/>
+                            <TextBlock Text="DRAWINGS (DWG / DXF)" Style="{StaticResource SectionTitle}" Margin="0,4,0,6"/>
+                        </DockPanel>
+                        <Button DockPanel.Dock="Top" Content="+ Add DWG / DXF plan…" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left"
+                                Margin="0,0,0,8" Click="AddDrawing_Click"/>
+                        <TextBlock x:Name="NoDrawingsText" DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8"
+                                   Text="Add a floor plan from AutoCAD, assign it to a level and align it with the model by clicking two matching points (e.g. two building corners)."/>
+                        <ListBox x:Name="DrawingList" DockPanel.Dock="Top" MaxHeight="140" HorizontalContentAlignment="Stretch"
+                                 SelectionChanged="DrawingList_SelectionChanged">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel>
+                                        <CheckBox IsChecked="{Binding Visible, Mode=OneWay}" VerticalAlignment="Center" Margin="0,0,6,0"
+                                                  Click="DrawingVisible_Click" Tag="{Binding}" ToolTip="Show / hide"/>
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding StateText}" Foreground="{StaticResource OrangeBrush}" Margin="6,0,0,0"/>
+                                        <TextBlock TextTrimming="CharacterEllipsis"><Run Text="{Binding Name, Mode=OneWay}"/><Run Text="  "/><Run Text="{Binding Level, Mode=OneWay}" Foreground="{StaticResource MutedBrush}"/></TextBlock>
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <StackPanel x:Name="DrawingDetails" DockPanel.Dock="Top" Visibility="Collapsed">
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition Width="90"/></Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Level"/>
+                                    <ComboBox x:Name="DrawingLevelBox" SelectionChanged="DrawingLevel_Changed"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Height (m)"/>
+                                    <TextBox x:Name="DrawingElevationBox" Padding="3" LostFocus="DrawingElevation_Changed" KeyDown="DrawingElevation_KeyDown"
+                                             ToolTip="Height of the plan in the model view"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="Opacity"/>
+                            <Slider x:Name="DrawingOpacity" Minimum="0.1" Maximum="1" SmallChange="0.05" LargeChange="0.1" ValueChanged="DrawingOpacity_Changed"/>
+                            <TextBlock x:Name="DrawingScaleText" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                            <WrapPanel Margin="0,8,0,0">
+                                <Button x:Name="AlignButton" Content="📍 Align with 2 points" Style="{StaticResource PrimaryButton}" Margin="0,0,6,6" Click="AlignStart_Click"/>
+                                <Button Content="Place roughly" Margin="0,0,6,6" Click="FitDrawing_Click" ToolTip="Centre the plan on the model using the drawing units"/>
+                                <Button Content="Remove" Foreground="{StaticResource RedBrush}" Margin="0,0,6,6" Click="RemoveDrawing_Click"/>
+                            </WrapPanel>
+                            <CheckBox x:Name="KeepScaleBox" Content="Keep the scale from the drawing units" Margin="0,0,0,6"
+                                      ToolTip="When aligning, only rotate and move the plan (use if the drawing units are correct)"/>
+                            <Border x:Name="AlignBox" Visibility="Collapsed" Background="#FFF4D6" BorderBrush="#E8C766" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,6">
+                                <StackPanel>
+                                    <TextBlock x:Name="AlignText" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                                    <TextBlock Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,6"
+                                               Text="Points snap to line ends in the plan and to corners in the model. Plan view (from above) makes this easier."/>
+                                    <Button Content="Cancel alignment" HorizontalAlignment="Left" Click="AlignCancel_Click"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <DockPanel x:Name="LayersPanel" Visibility="Collapsed" Margin="0,6,0,0">
+                            <DockPanel DockPanel.Dock="Top">
+                                <Button DockPanel.Dock="Right" Content="None" MinWidth="0" Padding="8,2" Margin="0" Click="LayersNone_Click"/>
+                                <Button DockPanel.Dock="Right" Content="All" MinWidth="0" Padding="8,2" Click="LayersAll_Click"/>
+                                <TextBlock Text="LAYERS" Style="{StaticResource SectionTitle}" Margin="0,0,0,4" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <ListBox x:Name="LayerList" BorderThickness="1">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal">
+                                            <CheckBox IsChecked="{Binding IsOn, Mode=OneWay}" Click="Layer_Click" Tag="{Binding}" VerticalAlignment="Center"/>
+                                            <Border Width="12" Height="12" Margin="6,0" Background="{Binding Brush}" BorderBrush="#888" BorderThickness="1"/>
+                                            <TextBlock Text="{Binding Name}"/>
+                                            <TextBlock Text="{Binding CountText}" Foreground="{StaticResource MutedBrush}" Margin="6,0,0,0"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                    </DockPanel>
+                </Border>
             <ScrollViewer x:Name="PropertiesScroll" VerticalScrollBarVisibility="Auto">
                 <StackPanel Margin="12">
                     <!-- Several elements selected -->

@@ -19,5 +19,6 @@
   <ItemGroup>
     <ProjectReference Include="..\Fm.Core\Fm.Core.csproj" />
     <ProjectReference Include="..\Fm.Ifc\Fm.Ifc.csproj" />
+    <ProjectReference Include="..\Fm.Drawings\Fm.Drawings.csproj" />
   </ItemGroup>
 </Project>
