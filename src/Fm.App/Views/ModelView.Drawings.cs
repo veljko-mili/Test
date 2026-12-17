@@ -47,6 +47,8 @@ public partial class ModelView
         public required SnapIndex Snap { get; init; }
         public GeometryModel3D? Quad { get; set; }
         public DrawingBrush? Brush { get; set; }
+        public List<(Color Color, Geometry Geometry)> Strokes { get; } = new();
+        public double Thickness { get; set; } = 1;
     }
 
     private enum AlignStep { None, DrawingA, ModelA, DrawingB, ModelB }
@@ -57,6 +59,7 @@ public partial class ModelView
     private (double X, double Y) _dA, _dB, _mA, _mB;
     private SphereVisual3D? _cursor;
     private bool _updatingDrawingUi;
+    private System.Windows.Threading.DispatcherTimer? _penTimer;
 
     private string? PlanLevel => PlanViewButton.IsChecked == true ? PlanLevelBox.SelectedItem as string : null;
     private LoadedDrawing? SelectedDrawing =>
@@ -68,7 +71,12 @@ public partial class ModelView
     internal double LevelFloor(string level) => LevelElevation(level);
     internal bool IsDrawingShown(long id) => _drawings.TryGetValue(id, out var d) && d.Quad is not null && _drawingGroup.Children.Contains(d.Quad);
 
-    private void InitDrawings() => DrawingRoot.Content = _drawingGroup;
+    private void InitDrawings()
+    {
+        DrawingRoot.Content = _drawingGroup;
+        Viewport.CameraChanged += (_, _) => OnCameraChanged();
+        Viewport.SizeChanged += (_, _) => OnCameraChanged();
+    }
 
     private void ClearDrawingScene()
     {
@@ -390,20 +398,12 @@ public partial class ModelView
         return lum > 0.8 ? Color.FromRgb(0x30, 0x30, 0x30) : Color.FromRgb(r, g, b);
     }
 
-    /// <summary>
-    /// Draws the visible layers as a vector brush on a quad in the scene. WPF rasterises the brush at the size the
-    /// plan has on screen (cached, redrawn when the zoom changes a lot), so thin lines stay visible at any zoom.
-    /// </summary>
+    /// <summary>Builds the lines of the visible layers (one geometry per colour) and draws the plan.</summary>
     private void RenderDrawing(LoadedDrawing d)
     {
         var data = d.Data;
-        double w = Math.Max(data.Width, 1e-9), h = Math.Max(data.Height, 1e-9);
         var hidden = d.Info.HiddenLayerSet;
-        var thickness = Math.Max(w, h) / 1500;
-
-        var group = new DrawingGroup();
-        // A transparent frame keeps the brush the size of the whole drawing even when layers are hidden.
-        group.Children.Add(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0, 0, w, h))));
+        d.Strokes.Clear();
         foreach (var lines in data.Lines.Where(l => !hidden.Contains(data.Layers[l.Layer].Name)).GroupBy(l => (l.R, l.G, l.B)))
         {
             var geo = new StreamGeometry();
@@ -418,12 +418,31 @@ public partial class ModelView
                 }
             }
             geo.Freeze();
-            var pen = new Pen(new SolidColorBrush(Visible(lines.Key.R, lines.Key.G, lines.Key.B)), thickness)
+            d.Strokes.Add((Visible(lines.Key.R, lines.Key.G, lines.Key.B), geo));
+        }
+        ApplyPens(d, LineThickness(d));
+    }
+
+    /// <summary>
+    /// Puts the plan on its quad as a vector brush with lines of the given width (in drawing units).
+    /// WPF rasterises the brush at the size the plan has on screen, so it stays sharp at any zoom.
+    /// </summary>
+    private void ApplyPens(LoadedDrawing d, double thickness)
+    {
+        var data = d.Data;
+        double w = Math.Max(data.Width, 1e-9), h = Math.Max(data.Height, 1e-9);
+        var group = new DrawingGroup();
+        // A transparent frame keeps the brush the size of the whole drawing even when layers are hidden.
+        group.Children.Add(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0, 0, w, h))));
+        foreach (var (color, geo) in d.Strokes)
+        {
+            var pen = new Pen(new SolidColorBrush(color), thickness)
             { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
             pen.Freeze();
             group.Children.Add(new GeometryDrawing(null, pen, geo));
         }
         group.Freeze();
+        d.Thickness = thickness;
 
         d.Brush = new DrawingBrush(group)
         {
@@ -440,13 +459,56 @@ public partial class ModelView
         {
             d.Quad = new GeometryModel3D { Material = mat, BackMaterial = mat };
             _drawingGroup.Children.Add(d.Quad);
+            PlaceQuad(d);
         }
         else
         {
             d.Quad.Material = mat;
             d.Quad.BackMaterial = mat;
         }
-        PlaceQuad(d);
+    }
+
+    /// <summary>Line width (in drawing units) that is about 1.3 pixels on screen at the current zoom.</summary>
+    private double LineThickness(LoadedDrawing d)
+    {
+        var fallback = Math.Max(d.Data.Width, d.Data.Height) / 1000;
+        if (Viewport.ActualWidth < 1 || d.Info.Scale <= 0) return fallback;
+        var t = d.Info.Transform;
+        var c = t.Apply((d.Data.MinX + d.Data.MaxX) / 2, (d.Data.MinY + d.Data.MaxY) / 2);
+        var at = new Point3D(c.X, c.Y, ShownElevation(d));
+        double metresPerPixel;
+        switch (Viewport.Camera)
+        {
+            case OrthographicCamera o:
+                metresPerPixel = o.Width / Viewport.ActualWidth;
+                break;
+            case PerspectiveCamera p:
+                var dist = Math.Max((at - p.Position).Length, 0.1);
+                metresPerPixel = 2 * dist * Math.Tan(p.FieldOfView * Math.PI / 360) / Viewport.ActualWidth;
+                break;
+            default:
+                return fallback;
+        }
+        var units = 1.3 * metresPerPixel / d.Info.Scale;
+        return double.IsFinite(units) && units > 0 ? units : fallback;
+    }
+
+    /// <summary>After zooming, redraws plans whose lines got too thin or too thick.</summary>
+    private void OnCameraChanged()
+    {
+        _penTimer ??= new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(150),
+            System.Windows.Threading.DispatcherPriority.Background, (_, _) =>
+            {
+                _penTimer!.Stop();
+                foreach (var d in _drawings.Values)
+                {
+                    var want = LineThickness(d);
+                    var ratio = want / d.Thickness;
+                    if (ratio < 0.75 || ratio > 1.33) ApplyPens(d, want);
+                }
+            }, Dispatcher);
+        _penTimer.Stop();
+        _penTimer.Start();
     }
 
     /// <summary>Positions the drawing's quad from its transform and height.</summary>
