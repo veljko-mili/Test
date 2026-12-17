@@ -25,10 +25,10 @@ public class IfcModelTests
         Skip.If(path is null, "Nema uzorka tests/data/AC20-FZK-Haus.ifc");
 
         using var model = IfcModel.Open(path!);
-        Assert.Equal(new[] { "Erdgeschoss", "Dachgeschoss" }, model.Tree.Where(s => s.Name != "Bez sprata").Select(s => s.Name));
+        Assert.Equal(new[] { "Erdgeschoss", "Dachgeschoss" }, model.Tree.Where(s => s.Name != IfcModel.NoLevel).Select(s => s.Name));
 
         var ground = model.Tree[0];
-        var walls = ground.Categories.Single(c => c.Name == "Zidovi");
+        var walls = ground.Categories.Single(c => c.Name == "Walls");
         Assert.True(walls.Elements.Count > 0);
         Assert.All(walls.Elements, e => Assert.Equal("Erdgeschoss", e.Storey));
         Assert.DoesNotContain(model.Elements.Values, e => e.IfcType == "IFCOPENINGELEMENT");
@@ -43,7 +43,7 @@ public class IfcModelTests
     [Fact]
     public void Category_names_fall_back_to_readable_ifc_name()
     {
-        Assert.Equal("Zidovi", Categories.Of("IFCWALLSTANDARDCASE"));
+        Assert.Equal("Walls", Categories.Of("IFCWALLSTANDARDCASE"));
         Assert.Equal("IfcTendon", Categories.Of("IFCTENDON"));
     }
 }
@@ -101,5 +101,36 @@ public class GeometryTests
         {
             SafeGeometryEngine.FaultInjector = null;
         }
+    }
+}
+
+public class ParameterIndexTests
+{
+    [SkippableFact]
+    public void Selects_elements_by_parameters()
+    {
+        var path = IfcModelTests.SamplePath();
+        Skip.If(path is null, "Sample tests/data/AC20-FZK-Haus.ifc is missing");
+        using var model = IfcModel.Open(path!);
+        var index = ParameterIndex.Build(model);
+
+        Assert.Equal(ParameterIndex.NameParam, index.Parameters[0]);
+        Assert.Contains("IsExternal", index.Parameters);
+        Assert.Contains("No", index.ValuesOf("IsExternal"));
+        Assert.Contains("Walls", index.ValuesOf(ParameterIndex.CategoryParam));
+
+        var walls = model.Elements.Values.Count(e => e.Category == "Walls");
+        var filter = new Fm.Core.ElementFilter
+        {
+            Conditions = { new() { Parameter = ParameterIndex.CategoryParam, Value = "walls" } },
+        };
+        Assert.Equal(walls, index.Select(filter).Count);
+
+        var firstWall = model.Elements.Values.First(e => e.Category == "Walls");
+        filter.Conditions.Add(new() { Parameter = ParameterIndex.GlobalIdParam, Value = firstWall.GlobalId });
+        Assert.Equal(new[] { firstWall.Label }, index.Select(filter));
+
+        filter.MatchAll = false;
+        Assert.True(index.Select(filter).Count >= walls);
     }
 }

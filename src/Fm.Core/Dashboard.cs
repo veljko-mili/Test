@@ -4,13 +4,16 @@ public sealed record DashboardStats(
     int OpenOrders,
     int UrgentOrders,
     int OverdueOrders,
-    int OverduePlans,
+    int DueThisWeek,
     int CompletedThisMonth,
     decimal CostThisMonth);
 
+/// <summary>Open and completed order counts for a company or a person.</summary>
+public sealed record WorkloadStats(int Open, int Overdue, int DoneThisMonth);
+
 public static class Dashboard
 {
-    public static DashboardStats Compute(IReadOnlyCollection<WorkOrder> orders, IReadOnlyCollection<MaintenancePlan> plans, DateTime today)
+    public static DashboardStats Compute(IReadOnlyCollection<WorkOrder> orders, DateTime today)
     {
         var open = orders.Where(o => o.IsOpen).ToList();
         var doneThisMonth = orders
@@ -20,12 +23,23 @@ public static class Dashboard
             OpenOrders: open.Count,
             UrgentOrders: open.Count(o => o.Priority == Priority.Urgent),
             OverdueOrders: open.Count(o => o.IsOverdue(today)),
-            OverduePlans: plans.Count(p => p.NextDue(today) < today.Date),
+            DueThisWeek: open.Count(o => o.DueDate is { } d && d.Date >= today.Date && d.Date <= today.Date.AddDays(7)),
             CompletedThisMonth: doneThisMonth.Count,
             CostThisMonth: doneThisMonth.Sum(o => o.Cost ?? 0m));
     }
 
-    /// <summary>Redosled: otvoreni pre završenih, zakasneli, pa po prioritetu, roku i broju.</summary>
+    public static WorkloadStats Workload(IEnumerable<WorkOrder> orders, DateTime today)
+    {
+        int open = 0, overdue = 0, done = 0;
+        foreach (var o in orders)
+        {
+            if (o.IsOpen) { open++; if (o.IsOverdue(today)) overdue++; }
+            else if (o.CompletedAt is { } c && c.Year == today.Year && c.Month == today.Month) done++;
+        }
+        return new WorkloadStats(open, overdue, done);
+    }
+
+    /// <summary>Order: open before done, overdue first, then by priority, due date and number.</summary>
     public static IEnumerable<WorkOrder> Sort(IEnumerable<WorkOrder> orders, DateTime today) => orders
         .OrderBy(o => o.IsOpen ? 0 : 1)
         .ThenBy(o => o.IsOverdue(today) ? 0 : 1)
@@ -36,18 +50,21 @@ public static class Dashboard
     public static IEnumerable<WorkOrder> UrgentOrOverdue(IEnumerable<WorkOrder> orders, DateTime today) =>
         Sort(orders.Where(o => o.IsOpen && (o.Priority == Priority.Urgent || o.IsOverdue(today))), today);
 
-    public static IEnumerable<MaintenancePlan> DueWithin(IEnumerable<MaintenancePlan> plans, DateTime today, int days) => plans
-        .Where(p => p.NextDue(today) <= today.Date.AddDays(days))
-        .OrderBy(p => p.NextDue(today));
+    /// <summary>Open recurring orders due within the given number of days (including overdue ones).</summary>
+    public static IEnumerable<WorkOrder> UpcomingRecurring(IEnumerable<WorkOrder> orders, DateTime today, int days) => orders
+        .Where(o => o.IsOpen && o.Recurrence.IsSet && o.DueDate is { } d && d.Date <= today.Date.AddDays(days))
+        .OrderBy(o => o.DueDate)
+        .ThenBy(o => o.Number);
 
-    /// <summary>Najviši prioritet otvorenog naloga po elementu modela (za bojenje u 3D).</summary>
+    /// <summary>Highest priority of an open order per model element (for colouring the 3D view).</summary>
     public static Dictionary<string, Priority> OpenPriorityByElement(IEnumerable<WorkOrder> orders)
     {
         var map = new Dictionary<string, Priority>(StringComparer.Ordinal);
         foreach (var o in orders)
         {
-            if (!o.IsOpen || string.IsNullOrEmpty(o.ElementGuid)) continue;
-            if (!map.TryGetValue(o.ElementGuid, out var cur) || o.Priority > cur) map[o.ElementGuid] = o.Priority;
+            if (!o.IsOpen) continue;
+            foreach (var e in o.Elements)
+                if (!map.TryGetValue(e.Guid, out var cur) || o.Priority > cur) map[e.Guid] = o.Priority;
         }
         return map;
     }
@@ -57,7 +74,8 @@ public static class Dashboard
         if (string.IsNullOrWhiteSpace(search)) return true;
         var q = search.Trim();
         return o.Number.ToString().Contains(q)
-            || new[] { o.Title, o.Description, o.Location, o.Equipment, o.Assignee, o.Note, o.ElementName }
+            || new[] { o.Title, o.Description, o.Location, o.Equipment, o.CompanyName, o.PersonName, o.Note }
+                .Concat(o.Elements.SelectMany(e => new[] { e.Name, e.FmCode }))
                 .Any(s => s?.Contains(q, StringComparison.CurrentCultureIgnoreCase) == true);
     }
 }

@@ -8,6 +8,9 @@
     <PackageReference Include="Xbim.ModelGeometry.Scene" Version="6.3.891-netcore" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\Fm.Core\Fm.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Fm.Ifc.Tests" />
   </ItemGroup>
 </Project>

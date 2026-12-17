@@ -5,7 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Fm.Ifc;
 
-/// <summary>Osnovni podaci o elementu modela.</summary>
+/// <summary>Basic data of a model element.</summary>
 public sealed class ElementInfo
 {
     public required int Label { get; init; }
@@ -38,11 +38,16 @@ public sealed record PropertyValue(string Name, string Value);
 public sealed record PropertyGroup(string Name, IReadOnlyList<PropertyValue> Properties);
 
 /// <summary>
-/// Učitan IFC model: stablo elemenata (sprat → kategorija → element) i svojstva.
-/// Radi na svim platformama; 3D geometriju pravi <see cref="GeometryBuilder"/>.
+/// A loaded IFC model: the element tree (level → category → element) and properties.
+/// Works on every platform; the 3D geometry is made by <see cref="GeometryBuilder"/>.
 /// </summary>
 public sealed class IfcModel : IDisposable
 {
+    /// <summary>Tree group for elements that are not on any level.</summary>
+    public const string NoLevel = "No level";
+    /// <summary>Added to the name of property sets that come from the element's type.</summary>
+    public const string TypeSuffix = " (type)";
+
     private static readonly object InitLock = new();
     private static bool _initialized;
 
@@ -64,7 +69,7 @@ public sealed class IfcModel : IDisposable
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
     }
 
-    /// <summary>Jednom po procesu podešava xBIM (memorijski model + geometrija).</summary>
+    /// <summary>Configures xBIM once per process (in-memory model + geometry).</summary>
     public static void EnsureInitialized()
     {
         lock (InitLock)
@@ -74,7 +79,7 @@ public sealed class IfcModel : IDisposable
                 XbimServices.Current.ConfigureServices(s => s.AddXbimToolkit(c =>
                 {
                     c.AddMemoryModel();
-                    // Geometrijski motor je nativna Windows biblioteka; čitanje stabla i svojstava radi svuda.
+                    // The geometry engine is a native Windows library; reading the tree and properties works everywhere.
                     if (OperatingSystem.IsWindows()) c.AddGeometryServices();
                 }));
             _initialized = true;
@@ -97,14 +102,14 @@ public sealed class IfcModel : IDisposable
         }
     }
 
-    /// <summary>Element po labeli; elementi van stabla (npr. bez sprata) se prave na zahtev.</summary>
+    /// <summary>Element by entity label; elements outside the tree are created on demand.</summary>
     public ElementInfo? Find(int label)
     {
         if (Elements.TryGetValue(label, out var e)) return e;
         return Store.Instances[label] is IIfcProduct p ? Info(p) : null;
     }
 
-    // ---------- Stablo ----------
+    // ---------- Tree ----------
     private static readonly HashSet<string> SkipTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         "IFCOPENINGELEMENT", "IFCANNOTATION", "IFCGRID", "IFCVIRTUALELEMENT",
@@ -132,12 +137,12 @@ public sealed class IfcModel : IDisposable
             CollectContained(s, items, placed, elements);
             var name = s.Name?.ToString();
             if (string.IsNullOrWhiteSpace(name)) name = s.LongName?.ToString();
-            if (string.IsNullOrWhiteSpace(name)) name = $"Sprat #{s.EntityLabel}";
+            if (string.IsNullOrWhiteSpace(name)) name = $"Level #{s.EntityLabel}";
             foreach (var e in items) e.Storey = name;
             storeys.Add((name, s.Elevation ?? 0, items));
         }
 
-        // Elementi bez sprata (npr. teren ili model bez prostorne strukture)
+        // Elements without a level (e.g. the site, or a model without a spatial structure)
         var rest = new List<ElementInfo>();
         foreach (var p in store.Instances.OfType<IIfcProduct>())
         {
@@ -153,7 +158,7 @@ public sealed class IfcModel : IDisposable
             .Select(s => MakeNode(s.Name, s.Elevation, s.Items))
             .Where(n => n.Count > 0)
             .ToList();
-        if (rest.Count > 0) tree.Add(MakeNode("Bez sprata", double.MaxValue, rest));
+        if (rest.Count > 0) tree.Add(MakeNode(NoLevel, double.MaxValue, rest));
         return (tree, elements);
     }
 
@@ -165,13 +170,13 @@ public sealed class IfcModel : IDisposable
             var info = Info(p);
             elements[info.Label] = info;
             items.Add(info);
-            // Delovi sklopova (npr. zid-zavesa, stepenice)
+            // Parts of assemblies (e.g. curtain walls, stairs)
             foreach (var part in p.IsDecomposedBy.SelectMany(r => r.RelatedObjects).OfType<IIfcProduct>()) Add(part);
         }
 
         foreach (var p in spatial.ContainsElements.SelectMany(r => r.RelatedElements)) Add(p);
 
-        // Prostorije i elementi u njima
+        // Rooms and the elements in them
         foreach (var child in spatial.IsDecomposedBy.SelectMany(r => r.RelatedObjects).OfType<IIfcSpatialElement>())
         {
             if (child is IIfcSpace space) Add(space);
@@ -191,7 +196,7 @@ public sealed class IfcModel : IDisposable
         return node;
     }
 
-    // ---------- Svojstva ----------
+    // ---------- Properties ----------
     public IReadOnlyList<PropertyGroup> GetProperties(int label)
     {
         var groups = new List<PropertyGroup>();
@@ -204,7 +209,7 @@ public sealed class IfcModel : IDisposable
 
         foreach (var type in obj.IsTypedBy.Select(r => r.RelatingType))
         {
-            foreach (var set in type.HasPropertySets) AddSet(groups, set, " (tip)");
+            foreach (var set in type.HasPropertySets) AddSet(groups, set, TypeSuffix);
         }
         return groups;
     }
@@ -229,7 +234,7 @@ public sealed class IfcModel : IDisposable
                 }
                 break;
         }
-        if (props.Count > 0) groups.Add(new PropertyGroup((set.Name?.ToString() ?? "Svojstva") + suffix, props));
+        if (props.Count > 0) groups.Add(new PropertyGroup((set.Name?.ToString() ?? "Properties") + suffix, props));
     }
 
     private static string ValueOf(IIfcProperty p) => p switch
@@ -255,17 +260,17 @@ public sealed class IfcModel : IDisposable
     private static string Format(object? v) => v switch
     {
         null => "",
-        bool b => b ? "Da" : "Ne",
+        bool b => b ? "Yes" : "No",
         double d => Math.Round(d, 3).ToString(System.Globalization.CultureInfo.CurrentCulture),
         float f => Math.Round(f, 3).ToString(System.Globalization.CultureInfo.CurrentCulture),
-        _ => v.ToString() switch { "T" or ".T." => "Da", "F" or ".F." => "Ne", var s => s ?? "" },
+        _ => v.ToString() switch { "T" or ".T." => "Yes", "F" or ".F." => "No", var s => s ?? "" },
     };
 
     public void Dispose() => Store.Dispose();
 }
 
-/// <summary>Poređenje koje "Zid 2" stavlja pre "Zid 10".</summary>
-internal sealed class NaturalComparer : IComparer<string>
+/// <summary>Comparison that puts "Wall 2" before "Wall 10".</summary>
+public sealed class NaturalComparer : IComparer<string>
 {
     public static readonly NaturalComparer Instance = new();
 

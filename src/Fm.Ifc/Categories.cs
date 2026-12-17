@@ -1,31 +1,31 @@
 namespace Fm.Ifc;
 
-/// <summary>Srpski nazivi za IFC tipove elemenata.</summary>
+/// <summary>Readable category names for IFC element types (close to Revit category names).</summary>
 public static class Categories
 {
     private static readonly Dictionary<string, string> Names = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["IFCWALL"] = "Zidovi", ["IFCWALLSTANDARDCASE"] = "Zidovi", ["IFCCURTAINWALL"] = "Fasade (zid-zavese)",
-        ["IFCSLAB"] = "Ploče", ["IFCROOF"] = "Krov", ["IFCDOOR"] = "Vrata", ["IFCWINDOW"] = "Prozori",
-        ["IFCCOLUMN"] = "Stubovi", ["IFCBEAM"] = "Grede", ["IFCMEMBER"] = "Profili", ["IFCPLATE"] = "Paneli",
-        ["IFCSTAIR"] = "Stepenice", ["IFCSTAIRFLIGHT"] = "Stepenišni krakovi", ["IFCRAMP"] = "Rampe",
-        ["IFCRAILING"] = "Ograde", ["IFCCOVERING"] = "Obloge / plafoni", ["IFCFOOTING"] = "Temelji", ["IFCPILE"] = "Šipovi",
-        ["IFCFURNISHINGELEMENT"] = "Nameštaj", ["IFCFURNITURE"] = "Nameštaj", ["IFCSPACE"] = "Prostorije",
-        ["IFCBUILDINGELEMENTPROXY"] = "Generički elementi", ["IFCSITE"] = "Teren",
-        ["IFCFLOWTERMINAL"] = "Terminali instalacija", ["IFCFLOWSEGMENT"] = "Segmenti instalacija",
-        ["IFCFLOWFITTING"] = "Fitinzi", ["IFCFLOWCONTROLLER"] = "Ventili / regulatori",
-        ["IFCFLOWMOVINGDEVICE"] = "Pumpe / ventilatori", ["IFCENERGYCONVERSIONDEVICE"] = "Uređaji (HVAC)",
-        ["IFCDISTRIBUTIONCONTROLELEMENT"] = "Senzori / kontrole",
-        ["IFCDUCTSEGMENT"] = "Kanali", ["IFCDUCTFITTING"] = "Fitinzi kanala", ["IFCAIRTERMINAL"] = "Anemostati / rešetke",
-        ["IFCPIPESEGMENT"] = "Cevi", ["IFCPIPEFITTING"] = "Fitinzi cevi", ["IFCVALVE"] = "Ventili",
-        ["IFCPUMP"] = "Pumpe", ["IFCFAN"] = "Ventilatori", ["IFCSANITARYTERMINAL"] = "Sanitarije",
-        ["IFCLIGHTFIXTURE"] = "Rasveta", ["IFCLAMP"] = "Rasveta",
-        ["IFCCABLECARRIERSEGMENT"] = "Kablovski regali", ["IFCCABLESEGMENT"] = "Kablovi",
-        ["IFCELECTRICAPPLIANCE"] = "Električni uređaji", ["IFCOUTLET"] = "Utičnice", ["IFCSWITCHINGDEVICE"] = "Prekidači",
-        ["IFCDISTRIBUTIONBOARD"] = "Razvodni ormani", ["IFCELECTRICDISTRIBUTIONBOARD"] = "Razvodni ormani",
-        ["IFCUNITARYEQUIPMENT"] = "HVAC jedinice", ["IFCCHILLER"] = "Čileri", ["IFCBOILER"] = "Kotlovi",
-        ["IFCAIRTOAIRHEATRECOVERY"] = "Rekuperatori", ["IFCTRANSPORTELEMENT"] = "Liftovi / transport",
-        ["IFCSHADINGDEVICE"] = "Senila",
+        ["IFCWALL"] = "Walls", ["IFCWALLSTANDARDCASE"] = "Walls", ["IFCCURTAINWALL"] = "Curtain walls",
+        ["IFCSLAB"] = "Floors / slabs", ["IFCROOF"] = "Roofs", ["IFCDOOR"] = "Doors", ["IFCWINDOW"] = "Windows",
+        ["IFCCOLUMN"] = "Columns", ["IFCBEAM"] = "Beams", ["IFCMEMBER"] = "Members", ["IFCPLATE"] = "Panels",
+        ["IFCSTAIR"] = "Stairs", ["IFCSTAIRFLIGHT"] = "Stair flights", ["IFCRAMP"] = "Ramps",
+        ["IFCRAILING"] = "Railings", ["IFCCOVERING"] = "Coverings / ceilings", ["IFCFOOTING"] = "Foundations", ["IFCPILE"] = "Piles",
+        ["IFCFURNISHINGELEMENT"] = "Furniture", ["IFCFURNITURE"] = "Furniture", ["IFCSPACE"] = "Rooms",
+        ["IFCBUILDINGELEMENTPROXY"] = "Generic models", ["IFCSITE"] = "Site",
+        ["IFCFLOWTERMINAL"] = "MEP terminals", ["IFCFLOWSEGMENT"] = "MEP segments",
+        ["IFCFLOWFITTING"] = "Fittings", ["IFCFLOWCONTROLLER"] = "Valves / controllers",
+        ["IFCFLOWMOVINGDEVICE"] = "Pumps / fans", ["IFCENERGYCONVERSIONDEVICE"] = "HVAC equipment",
+        ["IFCDISTRIBUTIONCONTROLELEMENT"] = "Sensors / controls",
+        ["IFCDUCTSEGMENT"] = "Ducts", ["IFCDUCTFITTING"] = "Duct fittings", ["IFCAIRTERMINAL"] = "Air terminals",
+        ["IFCPIPESEGMENT"] = "Pipes", ["IFCPIPEFITTING"] = "Pipe fittings", ["IFCVALVE"] = "Valves",
+        ["IFCPUMP"] = "Pumps", ["IFCFAN"] = "Fans", ["IFCSANITARYTERMINAL"] = "Plumbing fixtures",
+        ["IFCLIGHTFIXTURE"] = "Lighting fixtures", ["IFCLAMP"] = "Lighting fixtures",
+        ["IFCCABLECARRIERSEGMENT"] = "Cable trays", ["IFCCABLESEGMENT"] = "Cables",
+        ["IFCELECTRICAPPLIANCE"] = "Electrical equipment", ["IFCOUTLET"] = "Outlets", ["IFCSWITCHINGDEVICE"] = "Switches",
+        ["IFCDISTRIBUTIONBOARD"] = "Distribution boards", ["IFCELECTRICDISTRIBUTIONBOARD"] = "Distribution boards",
+        ["IFCUNITARYEQUIPMENT"] = "HVAC units", ["IFCCHILLER"] = "Chillers", ["IFCBOILER"] = "Boilers",
+        ["IFCAIRTOAIRHEATRECOVERY"] = "Heat recovery units", ["IFCTRANSPORTELEMENT"] = "Lifts / transport",
+        ["IFCSHADINGDEVICE"] = "Shading devices",
     };
 
     public static string Of(string ifcTypeUpper) =>

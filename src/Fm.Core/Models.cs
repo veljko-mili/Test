@@ -3,8 +3,72 @@ namespace Fm.Core;
 public enum WorkOrderType { Fault = 0, Preventive = 1, Other = 2 }
 public enum Priority { Low = 0, Medium = 1, High = 2, Urgent = 3 }
 public enum WorkOrderStatus { Reported = 0, InProgress = 1, Waiting = 2, Done = 3 }
+public enum RepeatUnit { None = 0, Days = 1, Weeks = 2, Months = 3 }
 
-/// <summary>Radni nalog / prijava kvara.</summary>
+/// <summary>How often a work order repeats. Months are calendar months (31 Jan + 1 month = 28/29 Feb).</summary>
+public readonly record struct Recurrence(RepeatUnit Unit, int Every)
+{
+    public static Recurrence None => new(RepeatUnit.None, 0);
+    public static Recurrence Weekly => new(RepeatUnit.Weeks, 1);
+    public static Recurrence Monthly => new(RepeatUnit.Months, 1);
+    public static Recurrence Quarterly => new(RepeatUnit.Months, 3);
+    public static Recurrence HalfYearly => new(RepeatUnit.Months, 6);
+    public static Recurrence Yearly => new(RepeatUnit.Months, 12);
+
+    /// <summary>The common choices offered in the order form (custom values are possible too).</summary>
+    public static IReadOnlyList<Recurrence> Presets { get; } = new[] { None, Weekly, Monthly, Quarterly, HalfYearly, Yearly };
+
+    public bool IsSet => Unit != RepeatUnit.None && Every > 0;
+
+    /// <summary>The date one period after <paramref name="from"/>.</summary>
+    public DateTime After(DateTime from) => Unit switch
+    {
+        RepeatUnit.Days => from.Date.AddDays(Every),
+        RepeatUnit.Weeks => from.Date.AddDays(7 * Every),
+        RepeatUnit.Months => from.Date.AddMonths(Every),
+        _ => from.Date,
+    };
+
+    /// <summary>Converts an old "every N days" interval into the closest natural recurrence.</summary>
+    public static Recurrence FromDays(int days) => days switch
+    {
+        <= 0 => None,
+        7 => Weekly,
+        14 => new(RepeatUnit.Weeks, 2),
+        30 or 31 => Monthly,
+        60 or 61 or 62 => new(RepeatUnit.Months, 2),
+        90 or 91 or 92 => Quarterly,
+        180 or 181 or 182 or 183 => HalfYearly,
+        365 or 366 => Yearly,
+        730 or 731 => new(RepeatUnit.Months, 24),
+        _ => new(RepeatUnit.Days, days),
+    };
+
+    public override string ToString()
+    {
+        if (!IsSet) return "Does not repeat";
+        if (this == Weekly) return "Weekly";
+        if (this == Monthly) return "Monthly";
+        if (this == Yearly) return "Yearly";
+        if (Unit == RepeatUnit.Months && Every % 12 == 0) return $"Every {Every / 12} years";
+        var unit = Unit switch { RepeatUnit.Days => "days", RepeatUnit.Weeks => "weeks", _ => "months" };
+        return Every == 1 ? $"Every {unit.TrimEnd('s')}" : $"Every {Every} {unit}";
+    }
+}
+
+/// <summary>A model element linked to a work order.</summary>
+public sealed class OrderElement
+{
+    /// <summary>IFC GlobalId (stays the same when Revit re-exports the model).</summary>
+    public string Guid { get; set; } = "";
+    public string? Name { get; set; }
+    /// <summary>Value of the FM code parameter (e.g. Mark), used to find the element again if its GlobalId changes.</summary>
+    public string? FmCode { get; set; }
+
+    public OrderElement Clone() => (OrderElement)MemberwiseClone();
+}
+
+/// <summary>A work order: a fault report, a preventive task or other work.</summary>
 public class WorkOrder
 {
     public long Id { get; set; }
@@ -16,67 +80,102 @@ public class WorkOrder
     public string? Location { get; set; }
     public string? Equipment { get; set; }
     public string? Description { get; set; }
-    public string? Assignee { get; set; }
     public string? Note { get; set; }
     public DateTime? DueDate { get; set; }
     public decimal? Cost { get; set; }
-    /// <summary>Datum kreiranja; za nov nalog ga postavlja <see cref="ProjectDatabase.SaveWorkOrder"/>.</summary>
+    /// <summary>Creation date; set by <see cref="ProjectDatabase.SaveWorkOrder"/> for a new order.</summary>
     public DateTime CreatedAt { get; set; }
     public DateTime? CompletedAt { get; set; }
 
-    /// <summary>IFC GlobalId elementa iz modela (ostaje isti pri novom eksportu iz Revita).</summary>
-    public string? ElementGuid { get; set; }
-    public string? ElementName { get; set; }
+    public RepeatUnit RepeatUnit { get; set; }
+    public int RepeatEvery { get; set; }
+    /// <summary>The order created automatically when this recurring order was completed.</summary>
+    public long? NextOrderId { get; set; }
+
+    public long? CompanyId { get; set; }
+    public long? PersonId { get; set; }
+    /// <summary>Filled when reading from the database (not saved).</summary>
+    public string? CompanyName { get; set; }
+    /// <summary>Filled when reading from the database (not saved).</summary>
+    public string? PersonName { get; set; }
+
+    public List<OrderElement> Elements { get; set; } = new();
+
+    public Recurrence Recurrence
+    {
+        get => new(RepeatUnit, RepeatEvery);
+        set { RepeatUnit = value.IsSet ? value.Unit : RepeatUnit.None; RepeatEvery = value.IsSet ? value.Every : 0; }
+    }
 
     public bool IsOpen => Status != WorkOrderStatus.Done;
     public bool IsOverdue(DateTime today) => IsOpen && DueDate is { } d && d.Date < today.Date;
+    public bool IsLinkedTo(string guid) => Elements.Any(e => e.Guid == guid);
 
-    public WorkOrder Clone() => (WorkOrder)MemberwiseClone();
+    /// <summary>"Person (Company)", or whichever of the two is set.</summary>
+    public string? AssigneeText =>
+        PersonName is null ? CompanyName : CompanyName is null ? PersonName : $"{PersonName} ({CompanyName})";
+
+    public WorkOrder Clone()
+    {
+        var c = (WorkOrder)MemberwiseClone();
+        c.Elements = Elements.Select(e => e.Clone()).ToList();
+        return c;
+    }
 }
 
-/// <summary>Plan preventivnog održavanja koji se ponavlja na svakih N dana.</summary>
-public class MaintenancePlan
+/// <summary>A company (own maintenance team, contractor, service provider) that orders are assigned to.</summary>
+public sealed class Company
 {
     public long Id { get; set; }
     public string Name { get; set; } = "";
-    public string? Location { get; set; }
-    public string? Equipment { get; set; }
-    public int IntervalDays { get; set; } = 30;
-    public DateTime? LastDone { get; set; }
+    public string? Phone { get; set; }
+    public string? Email { get; set; }
+    public string? Address { get; set; }
     public string? Note { get; set; }
-    public string? ElementGuid { get; set; }
-    public string? ElementName { get; set; }
 
-    /// <summary>Sledeći rok. Plan koji nikad nije izvršen dospeva odmah.</summary>
-    public DateTime NextDue(DateTime today) => LastDone is { } d ? d.Date.AddDays(IntervalDays) : today.Date;
-    public int DaysUntilDue(DateTime today) => (NextDue(today) - today.Date).Days;
-
-    public MaintenancePlan Clone() => (MaintenancePlan)MemberwiseClone();
+    public Company Clone() => (Company)MemberwiseClone();
+    public override string ToString() => Name;
 }
 
-/// <summary>Nazivi za prikaz u korisničkom interfejsu.</summary>
+/// <summary>A responsible person who belongs to a company.</summary>
+public sealed class Person
+{
+    public long Id { get; set; }
+    public long CompanyId { get; set; }
+    public string Name { get; set; } = "";
+    public string? Role { get; set; }
+    public string? Phone { get; set; }
+    public string? Email { get; set; }
+    public string? Note { get; set; }
+    public bool Active { get; set; } = true;
+
+    public Person Clone() => (Person)MemberwiseClone();
+    public override string ToString() => Name;
+}
+
+/// <summary>Display names for the user interface.</summary>
 public static class Labels
 {
     public static string Of(WorkOrderType t) => t switch
     {
-        WorkOrderType.Fault => "Kvar",
-        WorkOrderType.Preventive => "Preventiva",
-        _ => "Ostalo",
+        WorkOrderType.Fault => "Fault",
+        WorkOrderType.Preventive => "Preventive",
+        _ => "Other",
     };
 
     public static string Of(Priority p) => p switch
     {
-        Priority.Low => "Nizak",
-        Priority.Medium => "Srednji",
-        Priority.High => "Visok",
-        _ => "Hitan",
+        Priority.Low => "Low",
+        Priority.Medium => "Medium",
+        Priority.High => "High",
+        _ => "Urgent",
     };
 
     public static string Of(WorkOrderStatus s) => s switch
     {
-        WorkOrderStatus.Reported => "Prijavljeno",
-        WorkOrderStatus.InProgress => "U toku",
-        WorkOrderStatus.Waiting => "Čeka deo / izvođača",
-        _ => "Završeno",
+        WorkOrderStatus.Reported => "Reported",
+        WorkOrderStatus.InProgress => "In progress",
+        WorkOrderStatus.Waiting => "Waiting for parts / contractor",
+        _ => "Done",
     };
 }

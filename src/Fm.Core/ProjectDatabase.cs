@@ -5,14 +5,19 @@ using Microsoft.Data.Sqlite;
 namespace Fm.Core;
 
 /// <summary>
-/// Projekat je jedan SQLite fajl (.fmdb) sa nalozima, preventivnim planovima i podešavanjima.
+/// A project is one SQLite file (.fmdb) holding work orders, companies, people and settings.
+/// Several people can work on the same file on a shared drive.
 /// </summary>
 public sealed class ProjectDatabase : IDisposable
 {
     public const string FileExtension = ".fmdb";
-    private const int SchemaVersion = 1;
+    private const int SchemaVersion = 2;
+
+    /// <summary>Name of the company that old free-text assignees are moved into.</summary>
+    public const string MigratedCompanyName = "Internal team";
 
     private readonly SqliteConnection _conn;
+    private readonly DateTime _today;
     public string FilePath { get; }
 
     static ProjectDatabase()
@@ -22,22 +27,25 @@ public sealed class ProjectDatabase : IDisposable
         SqlMapper.AddTypeHandler(new DecimalHandler());
     }
 
-    private ProjectDatabase(string path)
+    private ProjectDatabase(string path, DateTime? today)
     {
+        _today = (today ?? DateTime.Today).Date;
         FilePath = Path.GetFullPath(path);
         _conn = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = FilePath,
             Mode = SqliteOpenMode.ReadWriteCreate,
             Pooling = false,
+            DefaultTimeout = 10,
         }.ToString());
         _conn.Open();
-        _conn.Execute("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
+        _conn.Execute("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000;");
         Migrate();
     }
 
-    /// <summary>Otvara postojeći ili pravi novi projekat.</summary>
-    public static ProjectDatabase Open(string path) => new(path);
+    /// <summary>Opens an existing project or creates a new one.</summary>
+    /// <param name="today">Only for tests: the date used when old preventive plans are migrated.</param>
+    public static ProjectDatabase Open(string path, DateTime? today = null) => new(path, today);
 
     public string ProjectName => Path.GetFileNameWithoutExtension(FilePath);
     public string ProjectFolder => Path.GetDirectoryName(FilePath)!;
@@ -45,51 +53,163 @@ public sealed class ProjectDatabase : IDisposable
     private void Migrate()
     {
         var version = _conn.ExecuteScalar<long>("PRAGMA user_version");
-        if (version >= SchemaVersion) return;
+        if (version > SchemaVersion)
+            throw new InvalidOperationException("This project was saved by a newer version of the program. Please update the program.");
+        if (version == SchemaVersion) return;
 
         using var tx = _conn.BeginTransaction();
-        _conn.Execute("""
-            CREATE TABLE IF NOT EXISTS settings (
-                key   TEXT PRIMARY KEY,
-                value TEXT
-            );
-            CREATE TABLE IF NOT EXISTS work_orders (
-                Id           INTEGER PRIMARY KEY AUTOINCREMENT,
-                Number       INTEGER NOT NULL UNIQUE,
-                Title        TEXT NOT NULL,
-                Type         INTEGER NOT NULL,
-                Priority     INTEGER NOT NULL,
-                Status       INTEGER NOT NULL,
-                Location     TEXT,
-                Equipment    TEXT,
-                Description  TEXT,
-                Assignee     TEXT,
-                Note         TEXT,
-                DueDate      TEXT,
-                Cost         TEXT,
-                CreatedAt    TEXT NOT NULL,
-                CompletedAt  TEXT,
-                ElementGuid  TEXT,
-                ElementName  TEXT
-            );
-            CREATE INDEX IF NOT EXISTS ix_work_orders_element ON work_orders(ElementGuid);
-            CREATE TABLE IF NOT EXISTS maintenance_plans (
-                Id           INTEGER PRIMARY KEY AUTOINCREMENT,
-                Name         TEXT NOT NULL,
-                Location     TEXT,
-                Equipment    TEXT,
-                IntervalDays INTEGER NOT NULL,
-                LastDone     TEXT,
-                Note         TEXT,
-                ElementGuid  TEXT,
-                ElementName  TEXT
-            );
-            """, transaction: tx);
+        if (version < 1) CreateV1(tx);
+        if (version < 2) MigrateToV2(tx);
         _conn.Execute($"PRAGMA user_version = {SchemaVersion}", transaction: tx);
         tx.Commit();
     }
 
-    // ---------- Podešavanja ----------
+    private void CreateV1(SqliteTransaction tx) => _conn.Execute("""
+        CREATE TABLE IF NOT EXISTS settings (
+            key   TEXT PRIMARY KEY,
+            value TEXT
+        );
+        CREATE TABLE IF NOT EXISTS work_orders (
+            Id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            Number       INTEGER NOT NULL UNIQUE,
+            Title        TEXT NOT NULL,
+            Type         INTEGER NOT NULL,
+            Priority     INTEGER NOT NULL,
+            Status       INTEGER NOT NULL,
+            Location     TEXT,
+            Equipment    TEXT,
+            Description  TEXT,
+            Assignee     TEXT,
+            Note         TEXT,
+            DueDate      TEXT,
+            Cost         TEXT,
+            CreatedAt    TEXT NOT NULL,
+            CompletedAt  TEXT,
+            ElementGuid  TEXT,
+            ElementName  TEXT
+        );
+        CREATE INDEX IF NOT EXISTS ix_work_orders_element ON work_orders(ElementGuid);
+        CREATE TABLE IF NOT EXISTS maintenance_plans (
+            Id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            Name         TEXT NOT NULL,
+            Location     TEXT,
+            Equipment    TEXT,
+            IntervalDays INTEGER NOT NULL,
+            LastDone     TEXT,
+            Note         TEXT,
+            ElementGuid  TEXT,
+            ElementName  TEXT
+        );
+        """, transaction: tx);
+
+    /// <summary>
+    /// v2: recurring orders replace preventive plans, companies and people replace the free-text assignee,
+    /// and an order can be linked to many model elements.
+    /// </summary>
+    private void MigrateToV2(SqliteTransaction tx)
+    {
+        _conn.Execute("""
+            CREATE TABLE companies (
+                Id       INTEGER PRIMARY KEY AUTOINCREMENT,
+                Name     TEXT NOT NULL,
+                Phone    TEXT,
+                Email    TEXT,
+                Address  TEXT,
+                Note     TEXT
+            );
+            CREATE TABLE people (
+                Id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                CompanyId  INTEGER NOT NULL REFERENCES companies(Id) ON DELETE CASCADE,
+                Name       TEXT NOT NULL,
+                Role       TEXT,
+                Phone      TEXT,
+                Email      TEXT,
+                Note       TEXT,
+                Active     INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE INDEX ix_people_company ON people(CompanyId);
+            CREATE TABLE order_elements (
+                OrderId  INTEGER NOT NULL REFERENCES work_orders(Id) ON DELETE CASCADE,
+                Guid     TEXT NOT NULL,
+                Name     TEXT,
+                FmCode   TEXT,
+                PRIMARY KEY (OrderId, Guid)
+            );
+            CREATE INDEX ix_order_elements_guid ON order_elements(Guid);
+            ALTER TABLE work_orders ADD COLUMN RepeatUnit INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE work_orders ADD COLUMN RepeatEvery INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE work_orders ADD COLUMN NextOrderId INTEGER;
+            ALTER TABLE work_orders ADD COLUMN CompanyId INTEGER REFERENCES companies(Id) ON DELETE SET NULL;
+            ALTER TABLE work_orders ADD COLUMN PersonId INTEGER REFERENCES people(Id) ON DELETE SET NULL;
+
+            INSERT INTO order_elements (OrderId, Guid, Name)
+                SELECT Id, ElementGuid, ElementName FROM work_orders WHERE IFNULL(ElementGuid, '') <> '';
+            """, transaction: tx);
+
+        // Free-text assignees become people of one company, so nothing is lost.
+        var names = _conn.Query<string>(
+            "SELECT DISTINCT TRIM(Assignee) FROM work_orders WHERE TRIM(IFNULL(Assignee, '')) <> ''", transaction: tx).ToList();
+        if (names.Count > 0)
+        {
+            var companyId = _conn.ExecuteScalar<long>(
+                "INSERT INTO companies (Name) VALUES (@MigratedCompanyName); SELECT last_insert_rowid();",
+                new { MigratedCompanyName }, tx);
+            foreach (var name in names.Distinct(StringComparer.CurrentCultureIgnoreCase))
+            {
+                var personId = _conn.ExecuteScalar<long>(
+                    "INSERT INTO people (CompanyId, Name) VALUES (@companyId, @name); SELECT last_insert_rowid();",
+                    new { companyId, name }, tx);
+                _conn.Execute("UPDATE work_orders SET CompanyId = @companyId, PersonId = @personId WHERE TRIM(Assignee) = @name COLLATE NOCASE",
+                    new { companyId, personId, name }, tx);
+            }
+        }
+
+        // Each preventive plan becomes an open recurring order due on the plan's next date.
+        var plans = _conn.Query<V1Plan>("SELECT * FROM maintenance_plans ORDER BY Name", transaction: tx).ToList();
+        int number = _conn.ExecuteScalar<int>("SELECT IFNULL(MAX(Number), 0) FROM work_orders", transaction: tx);
+        foreach (var p in plans)
+        {
+            var r = Recurrence.FromDays(p.IntervalDays);
+            var due = p.LastDone is { } last ? last.Date.AddDays(p.IntervalDays) : _today;
+            var id = _conn.ExecuteScalar<long>("""
+                INSERT INTO work_orders (Number, Title, Type, Priority, Status, Location, Equipment, Description,
+                    DueDate, CreatedAt, RepeatUnit, RepeatEvery)
+                VALUES (@Number, @Title, @Type, @Priority, @Status, @Location, @Equipment, @Description,
+                    @DueDate, @CreatedAt, @RepeatUnit, @RepeatEvery);
+                SELECT last_insert_rowid();
+                """, new
+            {
+                Number = ++number, Title = p.Name, Type = (int)WorkOrderType.Preventive, Priority = (int)Priority.Medium,
+                Status = (int)WorkOrderStatus.Reported, p.Location, p.Equipment, Description = p.Note,
+                DueDate = due, CreatedAt = _today, RepeatUnit = (int)r.Unit, RepeatEvery = r.Every,
+            }, tx);
+            if (!string.IsNullOrEmpty(p.ElementGuid))
+                _conn.Execute("INSERT INTO order_elements (OrderId, Guid, Name) VALUES (@id, @ElementGuid, @ElementName)",
+                    new { id, p.ElementGuid, p.ElementName }, tx);
+        }
+
+        _conn.Execute("""
+            DROP INDEX IF EXISTS ix_work_orders_element;
+            ALTER TABLE work_orders DROP COLUMN ElementGuid;
+            ALTER TABLE work_orders DROP COLUMN ElementName;
+            ALTER TABLE work_orders DROP COLUMN Assignee;
+            DROP TABLE maintenance_plans;
+            """, transaction: tx);
+    }
+
+    private sealed class V1Plan
+    {
+        public string Name { get; set; } = "";
+        public string? Location { get; set; }
+        public string? Equipment { get; set; }
+        public int IntervalDays { get; set; }
+        public DateTime? LastDone { get; set; }
+        public string? Note { get; set; }
+        public string? ElementGuid { get; set; }
+        public string? ElementName { get; set; }
+    }
+
+    // ---------- Settings ----------
     public string? GetSetting(string key) =>
         _conn.ExecuteScalar<string?>("SELECT value FROM settings WHERE key = @key", new { key });
 
@@ -101,83 +221,216 @@ public sealed class ProjectDatabase : IDisposable
             _conn.Execute("INSERT INTO settings(key, value) VALUES(@key, @value) ON CONFLICT(key) DO UPDATE SET value = excluded.value", new { key, value });
     }
 
-    // ---------- Radni nalozi ----------
-    public List<WorkOrder> GetWorkOrders() =>
-        _conn.Query<WorkOrder>("SELECT * FROM work_orders ORDER BY Number").ToList();
+    // ---------- Work orders ----------
+    private const string OrderSelect = """
+        SELECT w.*, c.Name AS CompanyName, p.Name AS PersonName
+        FROM work_orders w
+        LEFT JOIN companies c ON c.Id = w.CompanyId
+        LEFT JOIN people p ON p.Id = w.PersonId
+        """;
 
-    public WorkOrder? GetWorkOrder(long id) =>
-        _conn.QuerySingleOrDefault<WorkOrder>("SELECT * FROM work_orders WHERE Id = @id", new { id });
+    public List<WorkOrder> GetWorkOrders()
+    {
+        var orders = _conn.Query<WorkOrder>(OrderSelect + " ORDER BY w.Number").ToList();
+        var byId = orders.ToDictionary(o => o.Id);
+        foreach (var e in _conn.Query<(long OrderId, string Guid, string? Name, string? FmCode)>(
+                     "SELECT OrderId, Guid, Name, FmCode FROM order_elements ORDER BY OrderId, rowid"))
+        {
+            if (byId.TryGetValue(e.OrderId, out var o))
+                o.Elements.Add(new OrderElement { Guid = e.Guid, Name = e.Name, FmCode = e.FmCode });
+        }
+        return orders;
+    }
 
-    /// <summary>Čuva nalog: novi dobija sledeći broj, a datum završetka se postavlja/briše prema statusu.</summary>
+    public WorkOrder? GetWorkOrder(long id)
+    {
+        var o = _conn.QuerySingleOrDefault<WorkOrder>(OrderSelect + " WHERE w.Id = @id", new { id });
+        if (o is not null)
+            o.Elements = _conn.Query<OrderElement>("SELECT Guid, Name, FmCode FROM order_elements WHERE OrderId = @id ORDER BY rowid", new { id }).ToList();
+        return o;
+    }
+
+    /// <summary>
+    /// Saves an order. A new order gets the next number; the completion date follows the status.
+    /// When a recurring order is completed for the first time, the next order of the series is created
+    /// and its id is stored in <see cref="WorkOrder.NextOrderId"/>.
+    /// </summary>
     public WorkOrder SaveWorkOrder(WorkOrder order, DateTime? today = null)
     {
         var day = (today ?? DateTime.Today).Date;
         order.Title = order.Title.Trim();
-        if (order.Title.Length == 0) throw new ArgumentException("Naslov naloga je obavezan.");
+        if (order.Title.Length == 0) throw new ArgumentException("The order title is required.");
+        if (order.RepeatUnit != RepeatUnit.None && order.RepeatEvery < 1)
+            throw new ArgumentException("The repeat interval must be at least 1.");
+        if (order.PersonId is { } pid)
+        {
+            var personCompany = _conn.ExecuteScalar<long?>("SELECT CompanyId FROM people WHERE Id = @pid", new { pid });
+            if (personCompany is null) order.PersonId = null;
+            else order.CompanyId = personCompany;
+        }
 
         if (order.Status == WorkOrderStatus.Done) order.CompletedAt ??= day;
         else order.CompletedAt = null;
 
+        using var tx = _conn.BeginTransaction();
         if (order.Id == 0)
-        {
-            using var tx = _conn.BeginTransaction();
-            order.Number = _conn.ExecuteScalar<int>("SELECT IFNULL(MAX(Number), 0) + 1 FROM work_orders", transaction: tx);
-            order.CreatedAt = order.CreatedAt == default ? day : order.CreatedAt.Date;
-            order.Id = _conn.ExecuteScalar<long>("""
-                INSERT INTO work_orders (Number, Title, Type, Priority, Status, Location, Equipment, Description,
-                    Assignee, Note, DueDate, Cost, CreatedAt, CompletedAt, ElementGuid, ElementName)
-                VALUES (@Number, @Title, @Type, @Priority, @Status, @Location, @Equipment, @Description,
-                    @Assignee, @Note, @DueDate, @Cost, @CreatedAt, @CompletedAt, @ElementGuid, @ElementName);
-                SELECT last_insert_rowid();
-                """, order, tx);
-            tx.Commit();
-        }
+            Insert(order, day, tx);
         else
         {
             _conn.Execute("""
                 UPDATE work_orders SET Title=@Title, Type=@Type, Priority=@Priority, Status=@Status,
-                    Location=@Location, Equipment=@Equipment, Description=@Description, Assignee=@Assignee,
+                    Location=@Location, Equipment=@Equipment, Description=@Description,
                     Note=@Note, DueDate=@DueDate, Cost=@Cost, CompletedAt=@CompletedAt,
-                    ElementGuid=@ElementGuid, ElementName=@ElementName
+                    RepeatUnit=@RepeatUnit, RepeatEvery=@RepeatEvery, NextOrderId=@NextOrderId,
+                    CompanyId=@CompanyId, PersonId=@PersonId
                 WHERE Id=@Id
-                """, order);
+                """, order, tx);
+            WriteElements(order, tx);
         }
+
+        if (order.Status == WorkOrderStatus.Done && order.Recurrence.IsSet && order.NextOrderId is null)
+        {
+            var next = NextInSeries(order, day);
+            Insert(next, day, tx);
+            order.NextOrderId = next.Id;
+            _conn.Execute("UPDATE work_orders SET NextOrderId = @NextOrderId WHERE Id = @Id", order, tx);
+        }
+        tx.Commit();
         return order;
     }
 
-    public void DeleteWorkOrder(long id) => _conn.Execute("DELETE FROM work_orders WHERE Id = @id", new { id });
-
-    // ---------- Preventivni planovi ----------
-    public List<MaintenancePlan> GetPlans() =>
-        _conn.Query<MaintenancePlan>("SELECT * FROM maintenance_plans ORDER BY Name").ToList();
-
-    public MaintenancePlan SavePlan(MaintenancePlan plan)
+    private void Insert(WorkOrder order, DateTime day, SqliteTransaction tx)
     {
-        plan.Name = plan.Name.Trim();
-        if (plan.Name.Length == 0) throw new ArgumentException("Naziv plana je obavezan.");
-        if (plan.IntervalDays < 1) throw new ArgumentException("Interval mora biti bar 1 dan.");
-
-        if (plan.Id == 0)
-        {
-            plan.Id = _conn.ExecuteScalar<long>("""
-                INSERT INTO maintenance_plans (Name, Location, Equipment, IntervalDays, LastDone, Note, ElementGuid, ElementName)
-                VALUES (@Name, @Location, @Equipment, @IntervalDays, @LastDone, @Note, @ElementGuid, @ElementName);
-                SELECT last_insert_rowid();
-                """, plan);
-        }
-        else
-        {
-            _conn.Execute("""
-                UPDATE maintenance_plans SET Name=@Name, Location=@Location, Equipment=@Equipment,
-                    IntervalDays=@IntervalDays, LastDone=@LastDone, Note=@Note,
-                    ElementGuid=@ElementGuid, ElementName=@ElementName
-                WHERE Id=@Id
-                """, plan);
-        }
-        return plan;
+        order.Number = _conn.ExecuteScalar<int>("SELECT IFNULL(MAX(Number), 0) + 1 FROM work_orders", transaction: tx);
+        order.CreatedAt = order.CreatedAt == default ? day : order.CreatedAt.Date;
+        order.Id = _conn.ExecuteScalar<long>("""
+            INSERT INTO work_orders (Number, Title, Type, Priority, Status, Location, Equipment, Description,
+                Note, DueDate, Cost, CreatedAt, CompletedAt, RepeatUnit, RepeatEvery, NextOrderId, CompanyId, PersonId)
+            VALUES (@Number, @Title, @Type, @Priority, @Status, @Location, @Equipment, @Description,
+                @Note, @DueDate, @Cost, @CreatedAt, @CompletedAt, @RepeatUnit, @RepeatEvery, @NextOrderId, @CompanyId, @PersonId);
+            SELECT last_insert_rowid();
+            """, order, tx);
+        WriteElements(order, tx);
     }
 
-    public void DeletePlan(long id) => _conn.Execute("DELETE FROM maintenance_plans WHERE Id = @id", new { id });
+    /// <summary>
+    /// The next order of a recurring series. It keeps the schedule (due date + one period); if the work
+    /// was finished so late that this date has already passed, it counts from the completion date instead.
+    /// </summary>
+    public static WorkOrder NextInSeries(WorkOrder done, DateTime today)
+    {
+        var r = done.Recurrence;
+        var completed = done.CompletedAt ?? today;
+        var due = r.After(done.DueDate ?? completed);
+        if (due <= completed.Date) due = r.After(completed);
+
+        var next = done.Clone();
+        next.Id = 0;
+        next.Number = 0;
+        next.Status = WorkOrderStatus.Reported;
+        next.CreatedAt = default;
+        next.CompletedAt = null;
+        next.Cost = null;
+        next.Note = null;
+        next.NextOrderId = null;
+        next.DueDate = due;
+        return next;
+    }
+
+    private void WriteElements(WorkOrder order, SqliteTransaction tx)
+    {
+        _conn.Execute("DELETE FROM order_elements WHERE OrderId = @Id", order, tx);
+        foreach (var e in order.Elements.Where(e => !string.IsNullOrEmpty(e.Guid)).DistinctBy(e => e.Guid))
+            _conn.Execute("INSERT INTO order_elements (OrderId, Guid, Name, FmCode) VALUES (@OrderId, @Guid, @Name, @FmCode)",
+                new { OrderId = order.Id, e.Guid, e.Name, e.FmCode }, tx);
+    }
+
+    /// <summary>Adds elements to an existing order (already linked ones are kept). Returns how many were new.</summary>
+    public int LinkElements(long orderId, IEnumerable<OrderElement> elements)
+    {
+        using var tx = _conn.BeginTransaction();
+        int added = 0;
+        foreach (var e in elements.Where(e => !string.IsNullOrEmpty(e.Guid)))
+            added += _conn.Execute("INSERT OR IGNORE INTO order_elements (OrderId, Guid, Name, FmCode) VALUES (@orderId, @Guid, @Name, @FmCode)",
+                new { orderId, e.Guid, e.Name, e.FmCode }, tx);
+        tx.Commit();
+        return added;
+    }
+
+    /// <summary>
+    /// After a model is re-exported, an element may get a new GlobalId. Links whose GlobalId is no longer
+    /// in the model are moved to the element with the same FM code. Returns how many links were updated.
+    /// </summary>
+    public int RelinkByFmCode(IReadOnlySet<string> modelGuids, IReadOnlyDictionary<string, string> guidByFmCode)
+    {
+        var stale = _conn.Query<(long OrderId, string Guid, string FmCode)>(
+            "SELECT OrderId, Guid, FmCode FROM order_elements WHERE IFNULL(FmCode, '') <> ''").ToList();
+        using var tx = _conn.BeginTransaction();
+        int n = 0;
+        foreach (var (orderId, guid, code) in stale)
+        {
+            if (modelGuids.Contains(guid) || !guidByFmCode.TryGetValue(code, out var newGuid) || newGuid == guid) continue;
+            n += _conn.Execute("UPDATE OR IGNORE order_elements SET Guid = @newGuid WHERE OrderId = @orderId AND Guid = @guid",
+                new { newGuid, orderId, guid }, tx);
+        }
+        tx.Commit();
+        return n;
+    }
+
+    public void DeleteWorkOrder(long id)
+    {
+        _conn.Execute("UPDATE work_orders SET NextOrderId = NULL WHERE NextOrderId = @id", new { id });
+        _conn.Execute("DELETE FROM work_orders WHERE Id = @id", new { id });
+    }
+
+    // ---------- Companies and people ----------
+    public List<Company> GetCompanies() =>
+        _conn.Query<Company>("SELECT * FROM companies ORDER BY Name COLLATE NOCASE").ToList();
+
+    public List<Person> GetPeople() =>
+        _conn.Query<Person>("SELECT * FROM people ORDER BY Name COLLATE NOCASE").ToList();
+
+    public Company SaveCompany(Company c)
+    {
+        c.Name = c.Name.Trim();
+        if (c.Name.Length == 0) throw new ArgumentException("The company name is required.");
+        if (c.Id == 0)
+            c.Id = _conn.ExecuteScalar<long>("""
+                INSERT INTO companies (Name, Phone, Email, Address, Note) VALUES (@Name, @Phone, @Email, @Address, @Note);
+                SELECT last_insert_rowid();
+                """, c);
+        else
+            _conn.Execute("UPDATE companies SET Name=@Name, Phone=@Phone, Email=@Email, Address=@Address, Note=@Note WHERE Id=@Id", c);
+        return c;
+    }
+
+    /// <summary>Deletes a company and its people; their orders stay, but become unassigned.</summary>
+    public void DeleteCompany(long id) => _conn.Execute("DELETE FROM companies WHERE Id = @id", new { id });
+
+    public Person SavePerson(Person p)
+    {
+        p.Name = p.Name.Trim();
+        if (p.Name.Length == 0) throw new ArgumentException("The person's name is required.");
+        if (p.CompanyId == 0) throw new ArgumentException("A person must belong to a company.");
+        if (p.Id == 0)
+            p.Id = _conn.ExecuteScalar<long>("""
+                INSERT INTO people (CompanyId, Name, Role, Phone, Email, Note, Active)
+                VALUES (@CompanyId, @Name, @Role, @Phone, @Email, @Note, @Active);
+                SELECT last_insert_rowid();
+                """, p);
+        else
+        {
+            using var tx = _conn.BeginTransaction();
+            _conn.Execute("UPDATE people SET CompanyId=@CompanyId, Name=@Name, Role=@Role, Phone=@Phone, Email=@Email, Note=@Note, Active=@Active WHERE Id=@Id", p, tx);
+            // Orders follow the person if they move to another company.
+            _conn.Execute("UPDATE work_orders SET CompanyId = @CompanyId WHERE PersonId = @Id", p, tx);
+            tx.Commit();
+        }
+        return p;
+    }
+
+    /// <summary>Deletes a person; their orders stay assigned to the company.</summary>
+    public void DeletePerson(long id) => _conn.Execute("DELETE FROM people WHERE Id = @id", new { id });
 
     public void Dispose()
     {
@@ -185,7 +438,7 @@ public sealed class ProjectDatabase : IDisposable
         SqliteConnection.ClearAllPools();
     }
 
-    // ---------- Konverzije (datumi kao ISO tekst, iznosi kao invariant tekst) ----------
+    // ---------- Conversions (dates as ISO text, amounts as invariant text) ----------
     private sealed class DateTimeHandler : SqlMapper.TypeHandler<DateTime>
     {
         public override void SetValue(System.Data.IDbDataParameter p, DateTime v) => p.Value = v.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
