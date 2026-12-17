@@ -249,6 +249,7 @@ public class MainWindowTests
             w.ModelView.PlanViewButton.IsChecked = true;
             Pump(800);
             Assert.True(w.ModelView.IsDrawingShown(drawing.Id));
+            Console.WriteLine($"Plan: floor {w.ModelView.LevelFloor(level):0.###} m, shown at {w.ModelView.ShownElevationOf(drawing.Id):0.###} m, level bounds {b}");
             Screenshot((FrameworkElement)w.Content, "09-plan-view");
             w.ModelView.PlanViewButton.IsChecked = false;
             Pump(300);

@@ -1,8 +1,8 @@
 using Fm.Ifc;
 
 /// <summary>
-/// Testovi koriste javni uzorak AC20-FZK-Haus.ifc (KIT). Fajl se ne čuva u repou:
-/// CI ga preuzima u tests/data, a lokalno ga možeš staviti tamo ručno. Bez fajla se testovi preskaču.
+/// The tests use the public sample AC20-FZK-Haus.ifc (KIT). The file is not kept in the repo:
+/// CI downloads it into tests/data; locally you can put it there by hand. Without the file the tests are skipped.
 /// </summary>
 public class IfcModelTests
 {
@@ -22,7 +22,7 @@ public class IfcModelTests
     public void Builds_storey_tree_with_categories_and_properties()
     {
         var path = SamplePath();
-        Skip.If(path is null, "Nema uzorka tests/data/AC20-FZK-Haus.ifc");
+        Skip.If(path is null, "No sample tests/data/AC20-FZK-Haus.ifc");
 
         using var model = IfcModel.Open(path!);
         Assert.Equal(new[] { "Erdgeschoss", "Dachgeschoss" }, model.Tree.Where(s => s.Name != IfcModel.NoLevel).Select(s => s.Name));
@@ -53,20 +53,20 @@ public class GeometryTests
     [SkippableFact]
     public void Builds_meshes_on_windows()
     {
-        Skip.IfNot(OperatingSystem.IsWindows(), "xBIM geometrijski motor radi samo na Windows-u");
+        Skip.IfNot(OperatingSystem.IsWindows(), "The xBIM geometry engine only runs on Windows");
         var path = IfcModelTests.SamplePath();
-        Skip.If(path is null, "Nema uzorka tests/data/AC20-FZK-Haus.ifc");
+        Skip.If(path is null, "No sample tests/data/AC20-FZK-Haus.ifc");
 
         using var model = IfcModel.Open(path!);
         var geo = GeometryBuilder.Build(model);
-        Assert.True(geo.Meshes.Count > 50, $"Premalo mesh-eva: {geo.Meshes.Count}");
+        Assert.True(geo.Meshes.Count > 50, $"Too few meshes: {geo.Meshes.Count}");
         Assert.All(geo.Meshes, m =>
         {
             Assert.Equal(m.Positions.Length, m.Normals.Length);
             Assert.Equal(0, m.Indices.Length % 3);
             Assert.True(m.Indices.Max() < m.Positions.Length / 3);
         });
-        // Kuća je ~12 x 10 m: sve koordinate treba da budu u metrima, blizu nule
+        // The house is ~12 x 10 m: all coordinates should be in metres, near zero
         var maxAbs = geo.Meshes.SelectMany(m => m.Positions).Max(Math.Abs);
         Assert.InRange(maxAbs, 5, 100);
         Assert.Contains(geo.Meshes, m => model.Elements.ContainsKey(m.Label));

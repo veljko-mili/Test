@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Fm.App;
 
-/// <summary>Poruke korisniku. U automatskim testovima se ne prikazuju (da test ne bi stao), već bacaju izuzetak.</summary>
+/// <summary>Messages to the user. In automated tests they are not shown (so the test does not hang); they throw instead.</summary>
 internal static class Ui
 {
     internal static bool TestMode { get; set; }

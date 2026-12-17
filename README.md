@@ -1,37 +1,53 @@
-# FM Održavanje
+# FM Maintenance
 
-Desktop program (Windows) za praćenje održavanja objekata (facility management) sa BIM modelom iz Revita.
+A Windows desktop program for facility-management maintenance tracking, with the BIM model exported from Revit.
 
-## Funkcije
-- **Projekat** – jedan `.fmdb` fajl (SQLite baza) sa nalozima i planovima; IFC model se kopira u folder `Modeli` pored njega.
-- **Pregled** – otvoreni, hitni i zakasneli nalozi, preventiva koja kasni ili dolazi u narednih 7 dana, trošak tekućeg meseca.
-- **Nalozi / prijave kvarova** – tip, prioritet, status, lokacija, oprema, rok, izvršilac, trošak; pretraga i filter; izvoz u Excel (CSV).
-- **Preventivno održavanje** – planovi sa intervalom u danima, sledeći rok, „Izvršeno danas", nalog iz plana.
-- **3D model (IFC)** – stablo elemenata po spratu i kategoriji, svojstva elementa (Revit parametri), prijava kvara sa elementa, elementi sa otvorenim nalozima obojeni po prioritetu, „Prikaži u modelu" iz naloga.
+## What it does
+- **Project**: one `.fmdb` file (a SQLite database) holds the orders, companies, people and drawings. The IFC model is copied into a `Models` folder next to it, and DWG/DXF plans into `Drawings`. Several people can work on the same project file on a shared drive.
+- **Overview**: open, urgent and overdue orders, recurring work due in the next 7 days, and the cost for the current month.
+- **Work orders**: one place for everything (repairs, inspections, preventive work). Each order has a type, priority, status, location, due date, company and person, cost and notes. You can search, filter, and export to Excel (CSV).
+- **Recurring orders**: weekly, monthly, every 3 or 6 months, yearly, or every N days, weeks or months. When an order is marked Done, the next one is created automatically.
+- **People**: a card for each company with its own people. A company that takes over the facility can add and change its own people. Orders are assigned to a company and, optionally, a person.
+- **3D model (IFC)**:
+  - an element tree by level and category, and element properties (Revit parameters);
+  - elements with open orders are coloured by priority;
+  - "Show in model" from an order.
+- **Linking orders to elements**: one order can have many elements. You can link them in several ways:
+  - Ctrl+click in 3D;
+  - tree checkboxes;
+  - selecting by parameters (conditions with AND/OR; filters can be saved);
+  - "Link elements…" from the order form.
+- **Floor plans (DWG/DXF)**:
+  - load a plan onto a level and align it with the model by 2 points (as in Dalux);
+  - plan view from above;
+  - layers on/off and opacity.
 
-Nalog je vezan za element preko IFC GlobalId, pa veza ostaje i kad ponovo eksportuješ model iz Revita.
+An order is linked to an element by its IFC GlobalId. If the GlobalId changes after a new export, the link is restored using the FM code parameter (default `Mark`).
 
-## Preuzimanje
-GitHub → **Actions** → poslednji uspešan „Build" → *Artifacts* → `FmOdrzavanje-win-x64` (zip).
-Raspakuj i pokreni `FmOdrzavanje.exe` (.NET je uključen, ništa ne treba instalirati).
-Za verzije sa tagom (`v0.1.0`…) zip je i na stranici **Releases**.
+## Download
+**Releases** → the latest version → `FmMaintenance-win-x64.zip`. Unzip it and run `FmMaintenance.exe`. .NET is included and nothing needs to be installed. To remove the program, delete the folder.
 
-## Eksport iz Revita
-File → Export → IFC. Preporuka: IFC 2x3 Coordination View 2.0 ili IFC4 Reference View, uključi
-„Export Revit property sets" i „Export base quantities".
+## Exporting from Revit
+File → Export → IFC. Recommended: IFC 2x3 Coordination View 2.0 or IFC4 Reference View, with
+"Export Revit property sets" and "Export base quantities" turned on.
 
-## Struktura
-| Projekat | Opis |
+## Structure
+| Project | Description |
 |---|---|
-| `src/Fm.Core` | Modeli, SQLite baza, logika pregleda (bez UI-ja) |
-| `src/Fm.Ifc` | Čitanje IFC-a (xBIM): stablo, svojstva, 3D geometrija |
-| `src/Fm.App` | WPF program (Helix Toolkit za 3D) |
-| `tests/*` | xUnit testovi |
+| `src/Fm.Core` | Models, SQLite database, overview logic, filters (no UI) |
+| `src/Fm.Ifc` | Reading IFC files with xBIM: the tree, properties, parameter index and 3D geometry |
+| `src/Fm.Drawings` | Reading DWG/DXF files (ACadSharp) |
+| `src/Fm.App` | The WPF program (Helix Toolkit for 3D) |
+| `tests/*` | xUnit tests |
 
-## Razvoj
-- .NET 8 SDK, Windows (Visual Studio 2022 ili `dotnet build`).
-- Testovi za IFC koriste javni uzorak `AC20-FZK-Haus.ifc` u `tests/data/` (nije u repou; CI ga preuzima).
+## Development
+- .NET 8 SDK on Windows (Visual Studio 2022 or `dotnet build FmMaintenance.sln`).
+- The IFC tests use the public sample `AC20-FZK-Haus.ifc` in `tests/data/`. It is not in the repo; CI downloads it.
 
-## Biblioteke
-[xBIM](https://github.com/xBimTeam) (CDDL), [Helix Toolkit](https://github.com/helix-toolkit/helix-toolkit) (MIT),
-[CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet) (MIT), Microsoft.Data.Sqlite (MIT), Dapper (Apache-2.0).
+## Libraries
+- [xBIM](https://github.com/xBimTeam) (CDDL)
+- [Helix Toolkit](https://github.com/helix-toolkit/helix-toolkit) (MIT)
+- [ACadSharp](https://github.com/DomCR/ACadSharp) (MIT)
+- [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet) (MIT)
+- Microsoft.Data.Sqlite (MIT)
+- Dapper (Apache-2.0)

@@ -37,7 +37,7 @@ public sealed class LayerRow
 /// <summary>DWG/DXF floor plans shown in the model view, aligned with the model like in Dalux.</summary>
 public partial class ModelView
 {
-    private const int MaxTexturePixels = 4096;
+    private const int MaxTexturePixels = 3072;
     private const double SnapPixels = 14;
 
     /// <summary>A drawing that has been read from its file and placed in the scene.</summary>
@@ -65,6 +65,8 @@ public partial class ModelView
 
     // For tests
     internal int DrawingCount => _drawings.Count;
+    internal double? ShownElevationOf(long id) => _drawings.TryGetValue(id, out var d) ? ShownElevation(d) : null;
+    internal double LevelFloor(string level) => LevelElevation(level);
     internal bool IsDrawingShown(long id) => _drawings.TryGetValue(id, out var d) && d.Quad is not null && _drawingGroup.Children.Contains(d.Quad);
 
     private void InitDrawings() => DrawingRoot.Content = _drawingGroup;
@@ -338,6 +340,20 @@ public partial class ModelView
         return list[list.Count / 4];
     }
 
+    /// <summary>
+    /// Height the plan is drawn at. In plan view it lies just above the level's elements, so it is seen over the
+    /// model (as in Dalux) and not hidden by the walls; in 3D it lies on the floor of its level.
+    /// </summary>
+    private double ShownElevation(LoadedDrawing d)
+    {
+        if (PlanLevel is not { } level || d.Info.Level != level) return d.Info.Elevation;
+        var top = double.NegativeInfinity;
+        foreach (var (label, parts) in _parts)
+            if (_model?.Elements.TryGetValue(label, out var el) == true && el.Storey == level)
+                foreach (var (m, _) in parts) top = Math.Max(top, m.Bounds.Z + m.Bounds.SizeZ);
+        return double.IsInfinity(top) ? d.Info.Elevation : Math.Max(top, d.Info.Elevation) + 0.05;
+    }
+
     /// <summary>Bounds (x, y) of a level's elements, or of the whole model.</summary>
     internal Rect LevelBounds(string? level)
     {
@@ -400,7 +416,9 @@ public partial class ModelView
                     }
                 }
                 geo.Freeze();
-                var pen = new Pen(new SolidColorBrush(Visible(group.Key.R, group.Key.G, group.Key.B)), 1.6);
+                // Lines must stay visible when the texture is shown much smaller than its size.
+                var pen = new Pen(new SolidColorBrush(Visible(group.Key.R, group.Key.G, group.Key.B)), Math.Max(pw, ph) / 500.0)
+                { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
                 pen.Freeze();
                 dc.DrawGeometry(null, pen, geo);
             }
@@ -430,7 +448,7 @@ public partial class ModelView
         if (d.Quad is null) return;
         var data = d.Data;
         var t = d.Info.Transform;
-        var z = d.Info.Elevation;
+        var z = ShownElevation(d);
         Point3D P(double x, double y) { var m = t.Apply(x, y); return new Point3D(m.X, m.Y, z); }
         d.Quad.Geometry = new MeshGeometry3D
         {
@@ -439,6 +457,12 @@ public partial class ModelView
             TriangleIndices = new Int32Collection { 0, 1, 2, 0, 2, 3 },
             Normals = new Vector3DCollection { new(0, 0, 1), new(0, 0, 1), new(0, 0, 1), new(0, 0, 1) },
         };
+        UpdateDrawingVisibility();
+    }
+
+    private void PlaceAllQuads()
+    {
+        foreach (var d in _drawings.Values) PlaceQuad(d);
         UpdateDrawingVisibility();
     }
 
@@ -549,21 +573,22 @@ public partial class ModelView
 
         if (onDrawing)
         {
-            var hit = vp.UnProject(p, new Point3D(0, 0, d.Info.Elevation), new Vector3D(0, 0, 1));
-            var near = vp.UnProject(new Point(p.X + SnapPixels, p.Y), new Point3D(0, 0, d.Info.Elevation), new Vector3D(0, 0, 1));
+            var z = ShownElevation(d);
+            var hit = vp.UnProject(p, new Point3D(0, 0, z), new Vector3D(0, 0, 1));
+            var near = vp.UnProject(new Point(p.X + SnapPixels, p.Y), new Point3D(0, 0, z), new Vector3D(0, 0, 1));
             if (hit is not { } w) return null;
             double radius = near is { } n ? (n - w).Length : 0.2;
             var local = t.Inverse(w.X, w.Y);
             var snapped = d.Snap.Nearest(local.X, local.Y, radius / t.Scale) ?? local;
             var back = t.Apply(snapped.X, snapped.Y);
-            return (new Point3D(back.X, back.Y, d.Info.Elevation), snapped, radius / 2);
+            return (new Point3D(back.X, back.Y, z), snapped, radius / 2);
         }
         else
         {
             var model = ModelPointAt(p);
             Point3D w;
             if (model is { } m) w = m;
-            else if (vp.UnProject(p, new Point3D(0, 0, d.Info.Elevation), new Vector3D(0, 0, 1)) is { } onPlane) w = onPlane;
+            else if (vp.UnProject(p, new Point3D(0, 0, ShownElevation(d)), new Vector3D(0, 0, 1)) is { } onPlane) w = onPlane;
             else return null;
             var near = vp.UnProject(new Point(p.X + SnapPixels, p.Y), w, new Vector3D(0, 0, 1));
             double radius = near is { } n ? (n - w).Length : 0.2;
@@ -668,7 +693,7 @@ public partial class ModelView
         Viewport.Orthographic = plan;
         Viewport.IsRotationEnabled = !plan;
         Recolor();
-        UpdateDrawingVisibility();
+        PlaceAllQuads();
         if (plan) LookFromAbove();
         else
         {
@@ -681,7 +706,7 @@ public partial class ModelView
     {
         if (PlanViewButton.IsChecked != true) return;
         Recolor();
-        UpdateDrawingVisibility();
+        PlaceAllQuads();
         LookFromAbove();
     }
 

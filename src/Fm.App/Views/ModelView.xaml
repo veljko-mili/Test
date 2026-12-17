@@ -108,7 +108,7 @@
                                 Margin="0,0,0,8" Click="AddDrawing_Click"/>
                         <TextBlock x:Name="NoDrawingsText" DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8"
                                    Text="Add a floor plan from AutoCAD, assign it to a level and align it with the model by clicking two matching points (e.g. two building corners)."/>
-                        <ListBox x:Name="DrawingList" DockPanel.Dock="Top" MaxHeight="140" HorizontalContentAlignment="Stretch"
+                        <ListBox x:Name="DrawingList" DockPanel.Dock="Top" MaxHeight="140" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                  SelectionChanged="DrawingList_SelectionChanged">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
