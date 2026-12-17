@@ -50,7 +50,6 @@ public partial class ModelView : UserControl
     private readonly Dictionary<(byte, byte, byte, byte), Material> _materials = new();
 
     private static readonly Material SelectedMaterial = Solid(Color.FromRgb(0x2F, 0x80, 0xFF));
-    private static readonly Material HiddenMaterial = Solid(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF));
     private static readonly Dictionary<Priority, Material> AlarmMaterials = new()
     {
         [Priority.Urgent] = Solid(Color.FromRgb(0xD3, 0x2F, 0x2F)),
@@ -399,7 +398,7 @@ public partial class ModelView : UserControl
         VisualTreeHelper.HitTest(Viewport.Viewport, null, r =>
         {
             if (r is RayMeshGeometry3DHitTestResult rm && rm.ModelHit is GeometryModel3D gm && _labelByModel.TryGetValue(gm, out var label)
-                && !ReferenceEquals(gm.Material, HiddenMaterial))
+                && gm.Material is not null)
             {
                 found = label;
                 return HitTestResultBehavior.Stop;
@@ -499,12 +498,14 @@ public partial class ModelView : UserControl
         {
             Material? overrideMat = null;
             _model.Elements.TryGetValue(label, out var el);
-            if (level is not null && el?.Storey != level) overrideMat = HiddenMaterial;
-            else if (_selection.Contains(label)) overrideMat = SelectedMaterial;
+            // Elements of other levels get no material: WPF does not draw them at all. (A transparent material
+            // would still hide what is behind it, e.g. the plan under the roof.)
+            bool hidden = level is not null && el?.Storey != level;
+            if (_selection.Contains(label)) overrideMat = SelectedMaterial;
             else if (el is not null && alarms.TryGetValue(el.GlobalId, out var pr)) overrideMat = AlarmMaterials[pr];
             foreach (var (m, baseMat) in parts)
             {
-                var mat = overrideMat ?? baseMat;
+                var mat = hidden ? null : overrideMat ?? baseMat;
                 if (!ReferenceEquals(m.Material, mat)) { m.Material = mat; m.BackMaterial = mat; }
             }
         }
