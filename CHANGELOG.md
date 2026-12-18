@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.5 (in progress)
+
+### Faster opening of large models
+- The 3D geometry is computed only the first time a model is opened, and then saved next to it (`Models/<model>.ifc.geom`). Every next opening (also after closing the program or restarting the computer) reads the saved geometry instead of computing it again. Measured on a 70 MB Revit model with 11,300 elements: **26 s → 5 s**.
+- The saved geometry belongs to one exact IFC file (size, date and content). After **Update**, or when someone replaces the `.ifc` file by hand, it is made again automatically. The saved geometry of earlier versions is deleted.
+- The progress bar shows the phase and the percentage ("Reading …", "Creating 3D geometry…", "Preparing the view…").
+- The status line shows how long opening took; hover over it to see each phase.
+
 ## v0.1.4
 
 ### New – Documentation tab
