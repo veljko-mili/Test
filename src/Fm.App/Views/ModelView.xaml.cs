@@ -203,7 +203,8 @@ public partial class ModelView : UserControl
             Recolor();
             ShowGridsBox.IsEnabled = _grids.Children.Count > 0;
             ShowGrids_Changed(this, new RoutedEventArgs());
-            Viewport.ZoomExtents(0);
+            if (_root.Bounds is { IsEmpty: false } mb) Viewport.ZoomExtents(mb, 0); // the model, not the plans
+            else Viewport.ZoomExtents(0);
             UpdateRotationPoint();
 
             StatusText.Text = $"{Path.GetFileName(path)} · {model.Elements.Count} elements · {sw.Elapsed.TotalSeconds:0.0} s";
@@ -222,6 +223,7 @@ public partial class ModelView : UserControl
             ReloadDrawings();
             _ = RelinkStaleElementsAsync();
             _ = SummarizeModelAsync(model);
+            Dispatcher.BeginInvoke(SaveThumbnail, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
             if (_pendingGuids is { } pending)
             {

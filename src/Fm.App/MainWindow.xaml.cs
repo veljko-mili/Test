@@ -22,7 +22,7 @@ public partial class MainWindow : Window
         ModelView.Attach(_vm);
         ModelView.OpenOrderRequested += o => EditOrder(o);
         ModelView.NewOrderRequested += o => EditOrder(o);
-        Loaded += (_, _) => ReopenLastProject();
+        Loaded += (_, _) => RefreshStartScreen();
         Closed += (_, _) => _vm.CloseProject();
         PreviewKeyDown += Window_PreviewKeyDown;
     }
@@ -41,15 +41,63 @@ public partial class MainWindow : Window
 
     internal MainViewModel ViewModel => _vm;
 
-    private void ReopenLastProject()
+    // ---------- Start screen ----------
+    internal IReadOnlyList<ProjectCard> StartCards { get; private set; } = Array.Empty<ProjectCard>();
+
+    /// <summary>Shows the project cards; the numbers and pictures are read in the background.</summary>
+    internal void RefreshStartScreen()
     {
-        var last = AppSettings.LastProject;
-        if (string.IsNullOrEmpty(last) || !File.Exists(last)) return;
-        try { _vm.OpenProject(last); }
-        catch (Exception ex)
+        var cards = AppSettings.RecentProjects.Items.Select(p => new ProjectCard(p)).ToList();
+        StartCards = cards;
+        ProjectCards.ItemsSource = cards;
+        NoProjectsText.Visibility = cards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var today = MainViewModel.Today;
+        foreach (var card in cards)
+            _ = Task.Run(() => card.LoadDetails(today, a => Dispatcher.BeginInvoke(a)));
+    }
+
+    private void ProjectCard_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject d && FindParent<ButtonBase>(d) is not null) return; // the star
+        if (sender is not FrameworkElement { Tag: ProjectCard card }) return;
+        if (card.Missing)
         {
-            Ui.Show(this, $"The last project could not be opened:\n{ex.Message}", "Project", MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (Ui.Show(this, $"The project file was not found:\n{card.Path}\n\nRemove it from the list?", "Project",
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
+            {
+                AppSettings.RecentProjects.Remove(card.Path);
+                RefreshStartScreen();
+            }
+            return;
         }
+        OpenProject(card.Path);
+    }
+
+    private static T? FindParent<T>(DependencyObject? d) where T : DependencyObject
+    {
+        while (d is not null and not T) d = d is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D ? System.Windows.Media.VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+        return d as T;
+    }
+
+    private void ProjectPin_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: ProjectCard card }) return;
+        AppSettings.RecentProjects.SetPinned(card.Path, !card.Pinned);
+        RefreshStartScreen();
+        e.Handled = true;
+    }
+
+    private void ProjectFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: ProjectCard card } && Directory.Exists(card.Folder))
+            Process.Start(new ProcessStartInfo("explorer.exe", card.Folder) { UseShellExecute = true });
+    }
+
+    private void ProjectRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: ProjectCard card }) return;
+        AppSettings.RecentProjects.Remove(card.Path);
+        RefreshStartScreen();
     }
 
     // ---------- File menu ----------
@@ -93,7 +141,7 @@ public partial class MainWindow : Window
     private async void CloseProject_Click(object sender, RoutedEventArgs e)
     {
         _vm.CloseProject();
-        AppSettings.LastProject = null;
+        RefreshStartScreen();
         await ModelView.EnsureLoadedAsync();
     }
 

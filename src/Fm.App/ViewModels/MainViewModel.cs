@@ -112,6 +112,7 @@ public partial class MainViewModel : ObservableObject
         HasProject = true;
         WindowTitle = $"{db.ProjectName} – {AppName}";
         AppSettings.LastProject = db.FilePath;
+        AppSettings.RecentProjects.Touch(db.FilePath);
         Refresh();
     }
 
@@ -394,11 +395,32 @@ public partial class MainViewModel : ObservableObject
     }
 }
 
-/// <summary>Program settings (last opened project).</summary>
+/// <summary>Program settings (last opened project, the projects on the start screen).</summary>
 public static class AppSettings
 {
+    private static RecentProjectList? _recent;
+
+    /// <summary>Only for tests: where the settings are kept (null = the user's AppData).</summary>
+    public static string? FolderOverride { get; set; }
+
+    /// <summary>The projects on the start screen. The first time, it starts with the last opened project.</summary>
+    public static RecentProjectList RecentProjects
+    {
+        get
+        {
+            var file = Path.Combine(Folder, "recent-projects.json");
+            if (_recent is not null && _recentFile == file) return _recent;
+            bool fresh = !File.Exists(file);
+            _recent = new RecentProjectList(file);
+            _recentFile = file;
+            if (fresh && LastProject is { Length: > 0 } last && File.Exists(last)) _recent.Touch(last);
+            return _recent;
+        }
+    }
+    private static string? _recentFile;
+
     private static string Root => Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-    private static string Folder => Path.Combine(Root, "FmMaintenance");
+    private static string Folder => FolderOverride ?? Path.Combine(Root, "FmMaintenance");
     private static string LastProjectFile => Path.Combine(Folder, "last-project.txt");
     /// <summary>Where v0.1.0 kept the setting.</summary>
     private static string OldLastProjectFile => Path.Combine(Root, "FmOdrzavanje", "last-project.txt");

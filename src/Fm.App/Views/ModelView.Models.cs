@@ -83,7 +83,7 @@ public partial class ModelView
         if (_model is null) lines.Add(_loadCts is { IsCancellationRequested: false } && Progress.Visibility == Visibility.Visible ? "Loading…" : "Not loaded.");
         else if (_summary is { } s)
         {
-            lines.Add($"{s.Schema} · {(string.IsNullOrWhiteSpace(s.Application) ? "unknown application" : s.Application)}");
+            lines.Add($"{s.Schema.ToUpperInvariant()} · {(string.IsNullOrWhiteSpace(s.Application) ? "unknown application" : s.Application)}");
             lines.Add($"{Plural(s.Elements, "element")} · {Plural(s.Levels, "level")}");
         }
         else lines.Add($"{Plural(_model.Elements.Count, "element")}");
@@ -127,6 +127,34 @@ public partial class ModelView
         try { Process.Start(new ProcessStartInfo(log) { UseShellExecute = true }); }
         catch (Exception ex) { Ui.Show(Owner, ex.Message, "3D log", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
+
+    /// <summary>Saves a picture of the model for the project card on the start screen.</summary>
+    private void SaveThumbnail()
+    {
+        if (_vm?.Db is not { } db || _model is null || Viewport.ActualWidth < 50 || Viewport.ActualHeight < 50) return;
+        try
+        {
+            const double scale = 0.5;
+            int w = (int)(Viewport.ActualWidth * scale), h = (int)(Viewport.ActualHeight * scale);
+            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            var visual = new DrawingVisual();
+            using (var dc = visual.RenderOpen())
+            {
+                dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, Viewport.ActualWidth, Viewport.ActualHeight));
+                dc.DrawRectangle(new VisualBrush(Viewport.Viewport), null, new Rect(0, 0, Viewport.ActualWidth, Viewport.ActualHeight));
+            }
+            rtb.Render(visual);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+            var file = ProjectCardThumbnail(db.FilePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            using var fs = File.Create(file);
+            enc.Save(fs);
+        }
+        catch (Exception) { /* only a picture */ }
+    }
+
+    private static string ProjectCardThumbnail(string projectFile) => ViewModels.ProjectCard.ThumbnailPath(projectFile);
 
     // ---------- Show / hide, reload, remove ----------
 

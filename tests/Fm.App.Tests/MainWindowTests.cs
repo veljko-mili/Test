@@ -161,6 +161,7 @@ public class MainWindowTests
         var folder = Path.Combine(Path.GetTempPath(), "fm-ui-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         var project = Path.Combine(folder, "Test project.fmdb");
+        AppSettings.FolderOverride = Path.Combine(folder, "settings"); // the start screen list of this test only
         AppSettings.LastProject = null;
 
         var w = new MainWindow { Width = 1400, Height = 860, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0 };
@@ -404,10 +405,30 @@ public class MainWindowTests
             Pump(300);
             Screenshot((FrameworkElement)w.Content, "13-models-versions");
             File.Delete(export2);
+            Assert.True(File.Exists(ProjectCard.ThumbnailPath(project)), "No picture of the model for the start screen");
         }
+
+        // Start screen: the project is a card with its numbers; a moved project shows a warning
+        AppSettings.RecentProjects.Touch(Path.Combine(folder, "Moved project.fmdb"), DateTime.Now.AddDays(-3));
+        vm.CloseProject();
+        w.RefreshStartScreen();
+        PumpUntil(() => w.StartCards.Where(c => c.Exists).All(c => c.Loaded), TimeSpan.FromSeconds(30));
+        Pump(300);
+        Assert.Equal(2, w.StartCards.Count);
+        var card = w.StartCards.First(c => c.Exists);
+        Assert.Equal("Test project", card.Name);
+        Assert.Contains("open order", card.OrdersText);
+        Assert.True(w.StartCards.Single(c => !c.Exists).Missing);
+        AppSettings.RecentProjects.SetPinned(project, true);
+        w.RefreshStartScreen();
+        PumpUntil(() => w.StartCards.Where(c => c.Exists).All(c => c.Loaded), TimeSpan.FromSeconds(30));
+        Pump(300);
+        Assert.True(w.StartCards[0].Pinned);
+        Screenshot((FrameworkElement)w.Content, "14-start-projects");
 
         w.Close();
         vm.CloseProject();
         AppSettings.LastProject = null;
+        AppSettings.FolderOverride = null;
     });
 }

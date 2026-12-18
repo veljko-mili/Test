@@ -41,7 +41,7 @@
             <MenuItem Header="_File">
                 <MenuItem Header="_New project…" Click="NewProject_Click"/>
                 <MenuItem Header="_Open project…" Click="OpenProject_Click"/>
-                <MenuItem Header="_Close project" Click="CloseProject_Click" IsEnabled="{Binding HasProject}"/>
+                <MenuItem Header="_Projects (start screen)" Click="CloseProject_Click" IsEnabled="{Binding HasProject}"/>
                 <Separator/>
                 <MenuItem Header="Export orders to _Excel (CSV)…" Click="ExportCsv_Click" IsEnabled="{Binding HasProject}"/>
                 <MenuItem Header="Open project folder" Click="OpenFolder_Click" IsEnabled="{Binding HasProject}"/>
@@ -63,14 +63,89 @@
                         </Style.Triggers>
                     </Style>
                 </Border.Style>
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Width="420">
-                    <TextBlock Text="FM Maintenance" FontSize="30" FontWeight="SemiBold" Foreground="{StaticResource PrimaryBrush}"/>
-                    <TextBlock Text="Building maintenance tracking with a BIM model" Foreground="{StaticResource MutedBrush}" Margin="0,4,0,24"/>
-                    <Button Content="New project…" Style="{StaticResource PrimaryButton}" Padding="12,10" Margin="0,0,0,8" Click="NewProject_Click"/>
-                    <Button Content="Open an existing project…" Padding="12,10" Margin="0" Click="OpenProject_Click"/>
-                    <TextBlock Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,20,0,0"
+                <DockPanel Margin="40,28,40,20">
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,18">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="+ New project" Style="{StaticResource PrimaryButton}" Padding="14,8" Click="NewProject_Click"/>
+                            <Button Content="Open project…" Padding="14,8" Click="OpenProject_Click"/>
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Text="FM Maintenance" FontSize="28" FontWeight="SemiBold" Foreground="{StaticResource PrimaryBrush}"/>
+                            <TextBlock Text="Building maintenance tracking with a BIM model · choose a project" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <TextBlock DockPanel.Dock="Bottom" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,12,0,0" FontSize="11"
                                Text="A project is one .fmdb file (orders, companies, people). The IFC model and drawings are copied into folders next to it. Several people can open the same project from a shared drive."/>
-                </StackPanel>
+                    <Grid>
+                        <TextBlock x:Name="NoProjectsText" Visibility="Collapsed" Foreground="{StaticResource MutedBrush}" FontSize="14"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Text="No projects yet. Create a new one, or open an existing .fmdb file."/>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="ProjectCards">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Width="280" Margin="0,0,14,14" Background="White" CornerRadius="8" BorderThickness="1"
+                                                BorderBrush="{StaticResource BorderBrush}" Cursor="Hand" Tag="{Binding}"
+                                                MouseLeftButtonUp="ProjectCard_Click" ToolTip="{Binding Path}">
+                                            <Border.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="Pin / unpin" Click="ProjectPin_Click" Tag="{Binding}"/>
+                                                    <MenuItem Header="Open folder" Click="ProjectFolder_Click" Tag="{Binding}"/>
+                                                    <MenuItem Header="Remove from list" Click="ProjectRemove_Click" Tag="{Binding}"/>
+                                                </ContextMenu>
+                                            </Border.ContextMenu>
+                                            <StackPanel>
+                                                <Border Height="130" CornerRadius="8,8,0,0" Background="#E9EDF2" ClipToBounds="True">
+                                                    <Grid>
+                                                        <TextBlock Text="🏢" FontSize="44" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.35"/>
+                                                        <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                                                        <Button Content="{Binding PinGlyph}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4"
+                                                                MinWidth="0" Padding="6,0" FontSize="16" Background="#CCFFFFFF" BorderThickness="0"
+                                                                Foreground="#D4A106" Click="ProjectPin_Click" Tag="{Binding}" ToolTip="Pin to the top"/>
+                                                    </Grid>
+                                                </Border>
+                                                <StackPanel Margin="12,10,12,12">
+                                                    <TextBlock Text="{Binding Name}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="{Binding Folder}" Foreground="{StaticResource MutedBrush}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="{Binding LastOpenedText}" Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,2,0,6"/>
+                                                    <TextBlock Foreground="{StaticResource RedBrush}" TextWrapping="Wrap"
+                                                               Visibility="{Binding Missing, Converter={StaticResource BoolToVis}}"
+                                                               Text="⚠ The file is missing (moved, renamed or on a drive that is not connected)."/>
+                                                    <WrapPanel Visibility="{Binding Exists, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="{Binding OrdersText}" Margin="0,0,10,0"/>
+                                                        <TextBlock Foreground="{StaticResource RedBrush}" FontWeight="SemiBold" Margin="0,0,10,0"
+                                                                   Text="{Binding Urgent, StringFormat={}{0} urgent}">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding Urgent}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                        <TextBlock Foreground="{StaticResource OrangeBrush}" FontWeight="SemiBold"
+                                                                   Text="{Binding Overdue, StringFormat={}{0} overdue}">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding Overdue}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </WrapPanel>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </DockPanel>
             </Border>
 
             <TabControl x:Name="Tabs" Margin="8" SelectionChanged="Tabs_SelectionChanged">
