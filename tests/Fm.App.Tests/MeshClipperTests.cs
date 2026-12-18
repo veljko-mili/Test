@@ -67,4 +67,44 @@ public class MeshClipperTests
         Assert.Equal(0.5, slab.Bounds.SizeZ, 9);
         Assert.Null(MeshClipper.Clip(Cube(), new[] { new ClipPlane(new Vector3D(0, 1, 0), -0.1) }));
     }
+
+    [Fact]
+    public void Cube_has_12_edges_not_the_face_diagonals()
+    {
+        var edges = EdgeFinder.Find(Cube());
+        Assert.Equal(24, edges.Length); // 12 edges, 2 points each
+        // No diagonal: every edge is parallel to an axis
+        for (int i = 0; i < edges.Length; i += 2)
+        {
+            var d = edges[i + 1] - edges[i];
+            int axes = (Math.Abs(d.X) > 1e-9 ? 1 : 0) + (Math.Abs(d.Y) > 1e-9 ? 1 : 0) + (Math.Abs(d.Z) > 1e-9 ? 1 : 0);
+            Assert.Equal(1, axes);
+        }
+    }
+
+    [Fact]
+    public void Edges_are_cut_by_planes()
+    {
+        var edges = EdgeFinder.Find(Cube());
+        var pts = new Point3DCollection();
+        EdgeFinder.ClipInto(edges, new[] { new ClipPlane(new Vector3D(1, 0, 0), 0.5) }, pts);
+        Assert.All(pts, p => Assert.True(p.X <= 0.5 + 1e-9));
+        // 4 edges along X are halved, the 4 at x = 0 stay, the 4 at x = 1 are gone
+        Assert.Equal(16, pts.Count);
+    }
+
+    [Fact]
+    public void Section_outline_of_an_oblique_plane_stays_in_the_box()
+    {
+        var box = new Rect3D(0, 0, 0, 10, 8, 3);
+        var n = new Vector3D(1, 1, 1); n.Normalize();
+        var outline = ModelView.PlaneOutline(new Point3D(5, 4, 1.5), n, box);
+        Assert.InRange(outline.Length, 3, 6);
+        foreach (var p in outline)
+        {
+            Assert.InRange(Vector3D.DotProduct(n, p - new Point3D(5, 4, 1.5)), -1e-6, 1e-6); // on the plane
+            Assert.InRange(p.X, -1, 11);
+            Assert.InRange(p.Z, -1, 4);
+        }
+    }
 }

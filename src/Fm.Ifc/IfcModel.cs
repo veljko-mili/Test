@@ -197,6 +197,34 @@ public sealed class IfcModel : IDisposable
         return node;
     }
 
+    // ---------- Types ----------
+    /// <summary>
+    /// The Revit type ("Family and Type") of an element: its IFC type object, or else its ObjectType text
+    /// (Revit writes "Family:Type" there). Null when the element has neither.
+    /// </summary>
+    public (string Key, string Name)? RevitType(int label)
+    {
+        if (Store.Instances[label] is not IIfcObject obj) return null;
+        var type = obj.IsTypedBy.Select(r => r.RelatingType).FirstOrDefault();
+        if (type is not null)
+        {
+            var name = type.Name?.ToString();
+            if (string.IsNullOrWhiteSpace(name)) name = obj.ObjectType?.ToString();
+            return ($"type#{type.EntityLabel}", string.IsNullOrWhiteSpace(name) ? type.ExpressType.Name : name!);
+        }
+        var objectType = obj.ObjectType?.ToString();
+        if (string.IsNullOrWhiteSpace(objectType)) return null;
+        return ($"{obj.ExpressType.ExpressNameUpper}|{objectType}", objectType!);
+    }
+
+    /// <summary>Elements of the same Revit type as any of the given ones.</summary>
+    public List<int> SameType(IEnumerable<int> labels)
+    {
+        var keys = labels.Select(RevitType).OfType<(string Key, string Name)>().Select(t => t.Key).ToHashSet(StringComparer.Ordinal);
+        if (keys.Count == 0) return new();
+        return Elements.Keys.Where(l => RevitType(l) is { } t && keys.Contains(t.Key)).ToList();
+    }
+
     // ---------- Properties ----------
     public IReadOnlyList<PropertyGroup> GetProperties(int label)
     {

@@ -79,6 +79,9 @@ public partial class ModelView : UserControl
         SceneRoot.Content = _root;
         InitDrawings();
         Viewport.Children.Add(_sectionVisual);
+        InitSections();
+        InitMouse();
+        InitEdges();
     }
 
     public void Attach(MainViewModel vm)
@@ -203,6 +206,7 @@ public partial class ModelView : UserControl
             Recolor();
             ShowGridsBox.IsEnabled = _grids.Children.Count > 0;
             ShowGrids_Changed(this, new RoutedEventArgs());
+            StartEdges(model.Elements.Count);
             if (_root.Bounds is { IsEmpty: false } mb) Viewport.ZoomExtents(mb, 0); // the model, not the plans
             else Viewport.ZoomExtents(0);
             UpdateRotationPoint();
@@ -295,6 +299,8 @@ public partial class ModelView : UserControl
         _loadedPath = null;
         EmptyText.Visibility = Visibility.Visible;
         ClearDrawingScene();
+        ClearHidden();
+        ClearEdges();
         _summary = null;
         SetModelVisible(true);
         ShowSelection();
@@ -400,16 +406,17 @@ public partial class ModelView : UserControl
     private void Viewport_MouseDown(object sender, MouseButtonEventArgs e)
     {
         _downPos = e.GetPosition(Viewport);
-        if (SectionMouseDown(e) || DrawingMouseDown(e)) _downPos = null;
+        if (SectionMouseDown(e) || BoxMouseDown(e) || DrawingMouseDown(e)) _downPos = null;
     }
 
     private void Viewport_MouseUp(object sender, MouseButtonEventArgs e)
     {
-        if (SectionMouseUp()) { _downPos = null; return; }
+        if (SectionMouseUp() || BoxMouseUp(e)) { _downPos = null; return; }
         if (_downPos is not { } down) return;
         _downPos = null;
         var up = e.GetPosition(Viewport);
         if ((up - down).Length > 4) return; // it was a rotation, not a click
+        if (SectionClick(e.GetPosition(Viewport.Viewport))) return;
         var hit = HitTest(e.GetPosition(Viewport.Viewport));
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) || IsPicking)
         {
@@ -562,23 +569,35 @@ public partial class ModelView : UserControl
     private void Recolor()
     {
         if (_model is null) return;
-        var alarms = Dashboard.OpenPriorityByElement(_vm?.AllOrders ?? Array.Empty<WorkOrder>());
-        foreach (var (label, parts) in _parts)
+        _alarms = Dashboard.OpenPriorityByElement(_vm?.AllOrders ?? Array.Empty<WorkOrder>());
+        foreach (var (label, parts) in _parts) ColorElement(label, parts);
+    }
+
+    private Dictionary<string, Priority> _alarms = new();
+
+    private void ColorElement(int label)
+    {
+        if (_model is not null && _parts.TryGetValue(label, out var parts)) ColorElement(label, parts);
+    }
+
+    private void ColorElement(int label, List<(GeometryModel3D Model, Material Base)> parts)
+    {
+        Material? overrideMat = null;
+        _model!.Elements.TryGetValue(label, out var el);
+        if (_selection.Contains(label)) overrideMat = SelectedMaterial;
+        else if (el is not null && _alarms.TryGetValue(el.GlobalId, out var pr)) overrideMat = AlarmMaterials[pr];
+        bool hidden = _hidden.Contains(label);
+        bool hover = _hoverLabel == label;
+        foreach (var (m, baseMat) in parts)
         {
-            Material? overrideMat = null;
-            _model.Elements.TryGetValue(label, out var el);
-            if (_selection.Contains(label)) overrideMat = SelectedMaterial;
-            else if (el is not null && alarms.TryGetValue(el.GlobalId, out var pr)) overrideMat = AlarmMaterials[pr];
-            foreach (var (m, baseMat) in parts)
-            {
-                // Parts removed by a section or the plan view's view range get no material: WPF does not draw them at
-                // all (a transparent material would still hide what is behind it). Cut parts show their inside dark,
-                // like a cut in Revit.
-                var mat = _clippedOut.Contains(m) ? null : overrideMat ?? baseMat;
-                var back = mat is not null && _cutModels.Contains(m) ? CutMaterial : mat;
-                if (!ReferenceEquals(m.Material, mat)) m.Material = mat;
-                if (!ReferenceEquals(m.BackMaterial, back)) m.BackMaterial = back;
-            }
+            // Parts removed by a section or the plan view's view range get no material: WPF does not draw them at
+            // all (a transparent material would still hide what is behind it). Cut parts show their inside dark,
+            // like a cut in Revit.
+            var mat = _clippedOut.Contains(m) || hidden ? null : overrideMat ?? baseMat;
+            if (mat is not null && hover) mat = Highlighted(mat);
+            var back = mat is not null && _cutModels.Contains(m) ? CutMaterial : mat;
+            if (!ReferenceEquals(m.Material, mat)) m.Material = mat;
+            if (!ReferenceEquals(m.BackMaterial, back)) m.BackMaterial = back;
         }
     }
 
@@ -746,6 +765,7 @@ public partial class ModelView : UserControl
             if (!_root.Children.Contains(_spaces)) _root.Children.Add(_spaces);
         }
         else _root.Children.Remove(_spaces);
+        RefreshEdges();
     }
 
     // ---------- FM code ----------

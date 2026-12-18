@@ -18,17 +18,8 @@
                 <Button x:Name="DrawingsButton" DockPanel.Dock="Left" Content="📐 Drawings" Click="Drawings_Click"
                         ToolTip="DWG / DXF floor plans aligned with the model"/>
                 <ToggleButton x:Name="SectionButton" DockPanel.Dock="Left" Content="✂ Section" Padding="10,5" Margin="0,0,6,0"
-                              Checked="Section_Changed" Unchecked="Section_Changed" ToolTip="Cut the model with a plane you can move"/>
-                <StackPanel x:Name="SectionBar" DockPanel.Dock="Left" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,6,0">
-                    <ComboBox x:Name="SectionAxisBox" Width="130" SelectedIndex="0" SelectionChanged="SectionAxis_Changed" ToolTip="Direction of the cut">
-                        <ComboBoxItem Content="X (left – right)"/>
-                        <ComboBoxItem Content="Y (front – back)"/>
-                        <ComboBoxItem Content="Z (horizontal)"/>
-                    </ComboBox>
-                    <Slider x:Name="SectionSlider" Width="160" Margin="6,0" VerticalAlignment="Center" ValueChanged="SectionSlider_Changed"
-                            ToolTip="Move the cut (or drag the blue arrows in the view)"/>
-                    <Button Content="⇄" MinWidth="0" Padding="8,4" Click="SectionFlip_Click" ToolTip="Show the other side"/>
-                </StackPanel>
+                              Checked="SectionButton_Changed" Unchecked="SectionButton_Changed"
+                              ToolTip="Click a surface in the model to place a section there (also a sloped one)"/>
                 <ToggleButton x:Name="PlanViewButton" DockPanel.Dock="Left" Content="⬒ Plan view" Padding="10,5" Margin="0,0,6,0"
                               Checked="PlanView_Changed" Unchecked="PlanView_Changed" ToolTip="Look at one level from above, cut like a Revit floor plan"/>
                 <StackPanel x:Name="PlanBar" DockPanel.Dock="Left" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,6,0">
@@ -40,6 +31,8 @@
                 </StackPanel>
                 <CheckBox x:Name="ShowGridsBox" DockPanel.Dock="Right" Content="Grid" VerticalAlignment="Center" Margin="6,0,0,0" IsChecked="True"
                           Checked="ShowGrids_Changed" Unchecked="ShowGrids_Changed" ToolTip="Show the grid lines (axes) from Revit"/>
+                <CheckBox x:Name="ShowEdgesBox" DockPanel.Dock="Right" Content="Edges" VerticalAlignment="Center" Margin="6,0,0,0" IsChecked="True"
+                          Checked="ShowEdges_Changed" Unchecked="ShowEdges_Changed" ToolTip="Thin lines on the edges of the elements"/>
                 <CheckBox x:Name="ShowSpacesBox" DockPanel.Dock="Right" Content="Rooms" VerticalAlignment="Center" Margin="6,0,6,0"
                           Checked="ShowSpaces_Changed" Unchecked="ShowSpaces_Changed" ToolTip="Show rooms (IfcSpace)"/>
                 <Border/>
@@ -100,6 +93,8 @@
             <Border DockPanel.Dock="Bottom" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="8,3">
                 <DockPanel>
                     <ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="160" Height="12" Visibility="Collapsed"/>
+                    <TextBlock x:Name="HiddenStatus" DockPanel.Dock="Right" Visibility="Collapsed" Margin="10,0" FontSize="11" VerticalAlignment="Center"
+                               Foreground="{StaticResource OrangeBrush}"><Run x:Name="HiddenRun"/> · <Hyperlink Click="ShowAll_Click">Show all</Hyperlink></TextBlock>
                     <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" FontSize="11" TextTrimming="CharacterEllipsis"/>
                 </DockPanel>
             </Border>
@@ -117,7 +112,10 @@
                            Foreground="{StaticResource MutedBrush}" FontSize="14" IsHitTestVisible="False"
                            Text="Load an IFC model exported from Revit&#x0a;(Revit: File → Export → IFC)"/>
                 <TextBlock x:Name="HintText" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" Foreground="{StaticResource MutedBrush}" FontSize="11"
-                           IsHitTestVisible="False" Text="Left button: rotate · Right: pan · Wheel: zoom · Click: select · Ctrl+click: add · Space: zoom to selection"/>
+                           IsHitTestVisible="False" Text="Left drag: rotate · Right drag: pan · Shift+right drag: rotate · Wheel: zoom · Click: select (Ctrl: add) · Shift+drag: box select · Right click: menu · Space: fit"/>
+                <Canvas x:Name="SelectOverlay" IsHitTestVisible="False">
+                    <Rectangle x:Name="SelectBox" Visibility="Collapsed" Stroke="#2F80FF" StrokeThickness="1" Fill="#1A2F80FF"/>
+                </Canvas>
             </Grid>
             </DockPanel>
             <GridSplitter Grid.Column="3" HorizontalAlignment="Stretch" Background="{StaticResource BorderBrush}"/>
@@ -283,6 +281,34 @@
                             </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
+                </TabItem>
+
+                <TabItem x:Name="SectionsTab" Header="Sections">
+                    <DockPanel Margin="12">
+                        <TextBlock DockPanel.Dock="Top" Text="SECTIONS" Style="{StaticResource SectionTitle}" Margin="0,4,0,6"/>
+                        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <Button Content="✂ Add section" Style="{StaticResource PrimaryButton}" Click="AddSection_Click"
+                                    ToolTip="Then click a surface in the model"/>
+                            <Button Content="Remove all" Click="RemoveAllSections_Click"/>
+                        </WrapPanel>
+                        <TextBlock DockPanel.Dock="Bottom" FontSize="11" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,8,0,0"
+                                   Text="Click a section's outline (or its row) to select it, then drag its arrows. With several sections only what is inside all of them is shown. Sections are not saved with the project."/>
+                        <TextBlock x:Name="NoSectionsText" DockPanel.Dock="Top" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
+                                   Text="No sections. Click &quot;Add section&quot; and then a surface in the model: a wall, a floor or a sloped roof."/>
+                        <ListBox x:Name="SectionList" BorderThickness="0" HorizontalContentAlignment="Stretch" SelectionChanged="SectionList_SelectionChanged">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Margin="0,2">
+                                        <Button DockPanel.Dock="Right" Content="🗑" MinWidth="0" Padding="6,1" Margin="3,0,0,0" Click="DeleteSection_Click" Tag="{Binding}" ToolTip="Delete"/>
+                                        <Button DockPanel.Dock="Right" Content="⇄" MinWidth="0" Padding="6,1" Margin="3,0,0,0" Click="FlipSection_Click" Tag="{Binding}" ToolTip="Show the other side"/>
+                                        <CheckBox DockPanel.Dock="Left" IsChecked="{Binding IsOn}" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="On / off"/>
+                                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Background="Transparent"
+                                                   MouseLeftButtonDown="SectionName_MouseDown" Tag="{Binding}" ToolTip="Double-click to rename"/>
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
                 </TabItem>
 
                 <TabItem x:Name="DrawingsTab" Header="Drawings">

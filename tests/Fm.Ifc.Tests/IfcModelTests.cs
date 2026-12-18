@@ -40,6 +40,20 @@ public class IfcModelTests
         Assert.All(props, g => Assert.NotEmpty(g.Properties));
     }
 
+    [SkippableFact]
+    public void Select_similar_finds_elements_of_the_same_type()
+    {
+        var path = SamplePath();
+        Skip.If(path is null, "No sample tests/data/AC20-FZK-Haus.ifc");
+        using var model = IfcModel.Open(path!);
+        var typed = model.Elements.Values.Where(e => model.RevitType(e.Label) is not null).ToList();
+        Assert.NotEmpty(typed);
+        var first = typed.GroupBy(e => model.RevitType(e.Label)!.Value.Key).OrderByDescending(g => g.Count()).First();
+        var similar = model.SameType(new[] { first.First().Label });
+        Assert.Equal(first.Select(e => e.Label).OrderBy(l => l), similar.OrderBy(l => l));
+        Console.WriteLine($"Type {model.RevitType(first.First().Label)!.Value.Name}: {similar.Count} elements");
+    }
+
     [Fact]
     public void Category_names_fall_back_to_readable_ifc_name()
     {

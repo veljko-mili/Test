@@ -30,12 +30,18 @@ public partial class MainWindow : Window
     /// <summary>Space in the model tab zooms to the selection (or shows the whole model), unless you are typing.</summary>
     private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        if (e.Key != System.Windows.Input.Key.Space || System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.None) return;
+        if (e.Key == System.Windows.Input.Key.Escape && ReferenceEquals(Tabs.SelectedItem, ModelTab) && ModelView.HandleEscape())
+        {
+            e.Handled = true;
+            return;
+        }
+        if (System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.None) return;
         if (!ReferenceEquals(Tabs.SelectedItem, ModelTab)) return;
         if (System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase
             or System.Windows.Controls.PasswordBox
             or System.Windows.Controls.ComboBox { IsEditable: true }) return;
-        ModelView.FitSmart();
+        if (e.Key == System.Windows.Input.Key.Space) ModelView.FitSmart();
+        else if (!ModelView.HandleKey(e.Key)) return;
         e.Handled = true;
     }
 

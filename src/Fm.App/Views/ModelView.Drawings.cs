@@ -79,7 +79,7 @@ public partial class ModelView
 
     /// <summary>Hit tests look only at the model, not at the plans' many line strips or the markers.</summary>
     private HitTestFilterBehavior ModelOnly(DependencyObject o) =>
-        ReferenceEquals(o, DrawingRoot) || ReferenceEquals(o, MarkerRoot) || ReferenceEquals(o, _sectionVisual)
+        ReferenceEquals(o, DrawingRoot) || ReferenceEquals(o, MarkerRoot) || ReferenceEquals(o, _sectionVisual) || ReferenceEquals(o, _edgeLines)
             ? HitTestFilterBehavior.ContinueSkipSelfAndChildren
             : HitTestFilterBehavior.Continue;
 
@@ -612,7 +612,8 @@ public partial class ModelView
 
     private void Viewport_MouseMove(object sender, MouseEventArgs e)
     {
-        if (SectionMouseMove(e)) return;
+        if (SectionMouseMove(e) || BoxMouseMove(e)) return;
+        HoverMouseMove(e);
         if (_alignStep == AlignStep.None || SelectedDrawing is not { } d) return;
         var pick = PickAlignPoint(d, e.GetPosition(Viewport.Viewport));
         if (pick is not { } pt) return;

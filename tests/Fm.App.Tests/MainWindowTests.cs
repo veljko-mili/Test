@@ -367,13 +367,102 @@ public class MainWindowTests
             w.ModelView.FitSmart();
             Pump(800);
             Screenshot((FrameworkElement)w.Content, "11-section");
-            w.ModelView.SectionButton.IsChecked = false;
+            w.ModelView.ClearSections();
             PumpUntil(() => !w.ModelView.IsClipping, TimeSpan.FromMinutes(1));
             Pump(300);
             Assert.Equal(allParts, w.ModelView.VisiblePartCount);
             Assert.Equal(0, w.ModelView.CutPartCount);
             w.ModelView.PlanViewButton.IsChecked = false;
             Pump(300);
+
+            // ---- v0.1.3: the model alone (without the test plans) for the 3D checks ----
+            var mv = w.ModelView;
+            mv.Viewport.Children.Remove(mv.DrawingRoot);
+            mv.ClearSelection_ForTests();
+            mv.Viewport.SetView(new System.Windows.Media.Media3D.Point3D(25, -20, 15), new System.Windows.Media.Media3D.Vector3D(-25, 20, -15),
+                new System.Windows.Media.Media3D.Vector3D(0, 0, 1));
+            mv.FitSmart();
+            Pump(800);
+
+            // Edges
+            PumpUntil(() => !mv.IsBuildingEdges && mv.EdgeSegmentCount > 0, TimeSpan.FromMinutes(1));
+            Console.WriteLine($"Edges: {mv.EdgeSegmentCount} segments");
+            Assert.True(mv.EdgeSegmentCount > 100);
+            mv.ShowEdgesBox.IsChecked = false;
+            Pump(100);
+            Assert.Equal(0, mv.EdgeSegmentCount);
+            mv.ShowEdgesBox.IsChecked = true;
+            PumpUntil(() => mv.EdgeSegmentCount > 0, TimeSpan.FromSeconds(30));
+
+            // Box selection: a window around the whole view takes everything shown; a small crossing box in the middle some
+            var view = new Rect(0, 0, mv.Viewport.Viewport.ActualWidth, mv.Viewport.Viewport.ActualHeight);
+            var all = mv.ElementsInBox(view, crossing: false);
+            var middle = new Rect(view.Width / 2 - 20, view.Height / 2 - 20, 40, 40);
+            var crossing = mv.ElementsInBox(middle, crossing: true);
+            var window = mv.ElementsInBox(middle, crossing: false);
+            Console.WriteLine($"Box: {all.Count} in the view, {crossing.Count} crossing the middle, {window.Count} inside the middle");
+            Assert.True(all.Count > 30);
+            Assert.NotEmpty(crossing);
+            Assert.True(window.Count < crossing.Count);
+
+            // Select similar, hide, isolate, show all
+            var aWall = model.Elements.Values.First(e => e.IfcType.StartsWith("IFCWALL") && model.RevitType(e.Label) is not null);
+            mv.SetSelection(new[] { aWall.Label });
+            mv.SelectSimilar();
+            Console.WriteLine($"Similar to {aWall.Name}: {mv.Selection.Count}");
+            Assert.Contains(aWall.Label, mv.Selection);
+            var menu = mv.BuildContextMenu();
+            Assert.True(menu.Items.OfType<System.Windows.Controls.MenuItem>().All(i => i.IsEnabled || ((string)i.Header).StartsWith("Show all")));
+            var shownBefore = mv.VisiblePartCount;
+            mv.HideSelected();
+            Assert.True(mv.VisiblePartCount < shownBefore);
+            Assert.Empty(mv.Selection);
+            Assert.Equal(Visibility.Visible, mv.HiddenStatus.Visibility);
+            mv.SetSelection(new[] { roof.Label });
+            mv.IsolateSelected();
+            Assert.Equal(mv.PartCountOf(roof.Label), mv.VisiblePartCount);
+            Pump(300);
+            Screenshot((FrameworkElement)w.Content, "15-isolate");
+            mv.ShowAllElements();
+            Assert.Equal(shownBefore, mv.VisiblePartCount);
+            Assert.Equal(Visibility.Collapsed, mv.HiddenStatus.Visibility);
+            mv.ClearSelection_ForTests();
+
+            // Sections: one placed by a click on the house, one across Y; the selected one is blue, arrows keep their size
+            mv.FitSmart();
+            Pump(500);
+            var placed = mv.PlaceSectionAt(new Point(view.Width / 2, view.Height / 2));
+            Assert.NotNull(placed);
+            Assert.False(mv.IsPlacingSection);
+            var second = mv.SetSection(1, 0.6);
+            PumpUntil(() => !mv.IsClipping, TimeSpan.FromMinutes(1));
+            Assert.Equal(2, mv.Sections.Count);
+            Assert.Same(second, mv.ActiveSection);
+            Assert.True(mv.CutPartCount > 0);
+            Pump(300);
+            var arrowNear = mv.ArrowPixelLength();
+            var rb = mv.BoundsOfElement(roof.Label);
+            var far = new System.Windows.Media.Media3D.Rect3D(rb.X - 2 * rb.SizeX, rb.Y - 2 * rb.SizeY, rb.Z - 2 * rb.SizeZ, 5 * rb.SizeX, 5 * rb.SizeY, 5 * rb.SizeZ);
+            mv.Viewport.ZoomExtents(far, 0); // zoom out
+            Pump(300);
+            var arrowFar = mv.ArrowPixelLength();
+            Console.WriteLine($"Arrow on screen: {arrowNear:0.0} px, after zooming out {arrowFar:0.0} px; placed normal {placed!.Normal}");
+            Assert.InRange(arrowNear, 25, 45);
+            Assert.InRange(arrowFar, 25, 45);
+            mv.FitSmart();
+            Pump(500);
+            mv.RightTabs.SelectedItem = mv.SectionsTab;
+            mv.SetHover(aWall.Label);
+            Pump(300);
+            Screenshot((FrameworkElement)w.Content, "16-sections");
+            mv.SetHover(null);
+            second.IsOn = false;
+            PumpUntil(() => !mv.IsClipping, TimeSpan.FromMinutes(1));
+            Assert.Null(mv.ActiveSection);
+            mv.ClearSections();
+            PumpUntil(() => !mv.IsClipping, TimeSpan.FromMinutes(1));
+            Assert.Equal(allParts, mv.VisiblePartCount);
+            mv.Viewport.Children.Add(mv.DrawingRoot);
 
             // Models tab: what is loaded, then an update to a new export and back to the earlier version
             w.ModelView.RightTabs.SelectedItem = w.ModelView.ModelsTab;
