@@ -18,31 +18,59 @@
             <ColumnDefinition Width="300"/>
         </Grid.ColumnDefinitions>
 
-        <!-- Folders -->
+        <!-- Folders (a tree, as in Explorer) -->
         <DockPanel Grid.Column="0">
             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
-                <Button DockPanel.Dock="Right" Content="+" ToolTip="New folder" MinWidth="0" Padding="8,2" Margin="0" Click="NewFolder_Click"/>
+                <Button DockPanel.Dock="Right" Content="+" ToolTip="New folder (inside the selected folder)" MinWidth="0" Padding="8,2" Margin="0" Click="NewFolder_Click"/>
                 <TextBlock Text="FOLDERS" Style="{StaticResource SectionTitle}" Margin="2,0,0,0" VerticalAlignment="Center"/>
             </DockPanel>
-            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,6,0,0">
-                <Button x:Name="RenameFolderButton" Content="Rename" Click="RenameFolder_Click"/>
-                <Button x:Name="DeleteFolderButton" Content="Delete" Click="DeleteFolder_Click"/>
-            </StackPanel>
-            <ListBox x:Name="FolderList" ItemsSource="{Binding Folders}" SelectedItem="{Binding SelectedFolder}"
-                     HorizontalContentAlignment="Stretch" BorderBrush="{StaticResource BorderBrush}"
-                     AllowDrop="True" DragOver="Files_DragOver" Drop="FolderList_Drop" SelectionChanged="FolderList_SelectionChanged"
-                     MouseDoubleClick="FolderList_DoubleClick">
-                <ListBox.ItemTemplate>
-                    <DataTemplate>
-                        <DockPanel Margin="2,4">
-                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="{StaticResource MutedBrush}"/>
-                            <TextBlock TextTrimming="CharacterEllipsis">
-                                <Run Text="📁 "/><Run Text="{Binding Name, Mode=OneWay}"/>
-                            </TextBlock>
-                        </DockPanel>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
+            <TextBlock DockPanel.Dock="Bottom" Margin="2,6,0,0" FontSize="11" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"
+                       Text="Right-click a folder for more (F2 renames). Drag files, documents or folders onto a folder to put them there."/>
+            <TreeView x:Name="FolderTree" ItemsSource="{Binding FolderTree}" BorderBrush="{StaticResource BorderBrush}" Padding="0,4"
+                      AllowDrop="True" DragOver="FolderTree_DragOver" DragLeave="FolderTree_DragLeave" Drop="FolderTree_Drop"
+                      SelectedItemChanged="FolderTree_SelectedItemChanged"
+                      PreviewMouseLeftButtonDown="FolderTree_PreviewMouseLeftButtonDown" PreviewMouseMove="FolderTree_PreviewMouseMove"
+                      PreviewMouseRightButtonDown="FolderTree_PreviewMouseRightButtonDown" KeyDown="FolderTree_KeyDown">
+                <TreeView.ContextMenu>
+                    <ContextMenu Opened="FolderMenu_Opened">
+                        <MenuItem x:Name="NewFolderItem" Header="New folder" Click="NewFolder_Click"/>
+                        <MenuItem x:Name="RenameFolderItem" Header="Rename" Click="RenameFolder_Click"/>
+                        <Separator/>
+                        <MenuItem x:Name="DeleteFolderItem" Header="Delete" Click="DeleteFolder_Click"/>
+                    </ContextMenu>
+                </TreeView.ContextMenu>
+                <TreeView.ItemContainerStyle>
+                    <Style TargetType="TreeViewItem">
+                        <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
+                        <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}"/>
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        <Setter Property="Padding" Value="2,2"/>
+                    </Style>
+                </TreeView.ItemContainerStyle>
+                <TreeView.ItemTemplate>
+                    <HierarchicalDataTemplate ItemsSource="{Binding Children}">
+                        <Border x:Name="NodeBorder" CornerRadius="3" Padding="2,1" BorderThickness="1" BorderBrush="Transparent">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="NodeIcon" Text="📁" Margin="0,0,4,0"/>
+                                <TextBlock Text="{Binding Name}"/>
+                                <TextBlock Text="{Binding CountText}" Foreground="{StaticResource MutedBrush}" Margin="6,0,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <HierarchicalDataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsAll}" Value="True">
+                                <Setter TargetName="NodeIcon" Property="Text" Value="🗂"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsExpanded}" Value="True">
+                                <Setter TargetName="NodeIcon" Property="Text" Value="📂"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsDropTarget}" Value="True">
+                                <Setter TargetName="NodeBorder" Property="Background" Value="#DCEBFF"/>
+                                <Setter TargetName="NodeBorder" Property="BorderBrush" Value="#2F80FF"/>
+                            </DataTrigger>
+                        </HierarchicalDataTemplate.Triggers>
+                    </HierarchicalDataTemplate>
+                </TreeView.ItemTemplate>
+            </TreeView>
         </DockPanel>
 
         <!-- Documents -->
@@ -58,7 +86,9 @@
             <Grid>
                 <DataGrid x:Name="DocumentsGrid" ItemsSource="{Binding Documents}" SelectedItem="{Binding SelectedDocument}"
                           AllowDrop="True" DragOver="Files_DragOver" Drop="Grid_Drop" MouseDoubleClick="Grid_DoubleClick"
-                          SelectionChanged="DocumentsGrid_SelectionChanged" SelectionMode="Single">
+                          SelectionChanged="DocumentsGrid_SelectionChanged" SelectionMode="Extended"
+                          PreviewMouseLeftButtonDown="Grid_PreviewMouseLeftButtonDown" PreviewMouseMove="Grid_PreviewMouseMove"
+                          PreviewMouseLeftButtonUp="Grid_PreviewMouseLeftButtonUp">
                     <DataGrid.Columns>
                         <DataGridTemplateColumn Header="Name" Width="*" MinWidth="120" SortMemberPath="Name">
                             <DataGridTemplateColumn.CellTemplate>
@@ -110,7 +140,11 @@
                         </WrapPanel>
 
                         <TextBlock Style="{StaticResource FieldLabel}" Text="Folder"/>
-                        <ComboBox x:Name="DetailFolder" DisplayMemberPath="Name" SelectionChanged="DetailFolder_Changed"/>
+                        <ComboBox x:Name="DetailFolder" SelectionChanged="DetailFolder_Changed">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate><TextBlock Text="{Binding Indented}" xml:space="preserve"/></DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
 
                         <TextBlock Style="{StaticResource FieldLabel}" Text="Expires (optional)"/>
                         <DockPanel>

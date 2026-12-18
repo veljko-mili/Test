@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.1.5 (in progress)
+## v0.1.5
 
 ### Faster opening of large models
 - The 3D geometry is computed only the first time a model is opened, and then saved next to it (`Models/<model>.ifc.geom`). Every next opening (also after closing the program or restarting the computer) reads the saved geometry instead of computing it again. Measured on a 70 MB Revit model with 11,300 elements: **26 s → 5 s**.
@@ -12,6 +12,20 @@
 - The model is drawn as a few hundred merged pieces instead of one object per element (12,600 on the 70 MB test model). Selecting, hovering, hiding, isolating and sections still work per element; only the piece that changed is merged again (selecting one element: about 20 ms).
 - With very many edges (over 100,000 lines) the edges are left out while the view turns and come back as soon as it stops.
 - Measured on the 70 MB test model on a computer without a graphics card: turning went from 0.5 to 3.6 frames per second (about 7×). With a graphics card it is much more.
+
+### New – folder tree on the Documentation tab
+- The folders are a **tree, as in Windows Explorer**: folders inside folders, opened and closed with ▸ / ▾. The same tree is made on the disk in the project's `Documents` folder.
+- **Right-click a folder**: **New folder** (inside it), **Rename** (or F2), **Delete** (or the Delete key). Right-click "All documents" → New folder makes a top-level folder. The **+** button makes a folder inside the selected one.
+- **Drag files from Windows Explorer** onto any folder of the tree (onto "All documents" they go to Other).
+- **Drag documents** from the list onto a folder to move them there; several at once with Ctrl / Shift. A document with the same name already there asks **"Replace?"**.
+- **Drag a folder** onto another folder to move it there with everything inside it, or onto "All documents" to move it to the top. A folder cannot be moved into its own sub-folder.
+- Clicking a folder shows only its own documents; "All documents" shows all of them. **Search always looks in all folders.** The Folder column shows the path, e.g. "Designs / HVAC".
+- **Delete** of a folder deletes its sub-folders too; all their documents move to **Other** (nothing is deleted from the disk).
+- **Other** cannot be renamed, moved or deleted. **Work orders** can be renamed or moved; order attachments keep going to it.
+
+### Note
+- The project file is updated to a new format (version 5) when it is opened. A project opened in v0.1.5 cannot be opened in v0.1.4 or older.
+- The saved 3D geometry (`.ifc.geom`) can be deleted at any time; it is made again on the next opening.
 
 ## v0.1.4
 

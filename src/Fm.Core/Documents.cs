@@ -4,6 +4,8 @@ namespace Fm.Core;
 public sealed class DocumentFolder
 {
     public long Id { get; set; }
+    /// <summary>The folder it is in; null for a top-level folder.</summary>
+    public long? ParentId { get; set; }
     public string Name { get; set; } = "";
     public int SortOrder { get; set; }
 
@@ -14,7 +16,36 @@ public sealed class DocumentFolder
     public const string Other = "Other";
     public const string WorkOrders = "Work orders";
 
-    public bool IsOther => string.Equals(Name, Other, StringComparison.OrdinalIgnoreCase);
+    /// <summary>The top-level "Other" folder (it cannot be moved, renamed or deleted).</summary>
+    public bool IsOther => ParentId is null && string.Equals(Name, Other, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>"Designs / HVAC": the folder's names from the top.</summary>
+    public static string PathOf(DocumentFolder f, IReadOnlyCollection<DocumentFolder> all, string separator = " / ")
+    {
+        var names = new List<string>();
+        var byId = all.ToDictionary(x => x.Id);
+        for (DocumentFolder? x = f; x is not null && names.Count < 64; x = x.ParentId is { } p && byId.TryGetValue(p, out var up) ? up : null)
+            names.Add(x.Name);
+        names.Reverse();
+        return string.Join(separator, names);
+    }
+
+    /// <summary>The folders in tree order (each folder followed by its sub-folders), with their depth.</summary>
+    public static List<(DocumentFolder Folder, int Depth)> TreeOrder(IReadOnlyCollection<DocumentFolder> all)
+    {
+        var result = new List<(DocumentFolder, int)>();
+        var children = all.ToLookup(f => f.ParentId ?? 0);
+        void Add(long parent, int depth)
+        {
+            foreach (var f in children[parent].OrderBy(f => f.SortOrder).ThenBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
+            {
+                result.Add((f, depth));
+                if (depth < 64) Add(f.Id, depth + 1);
+            }
+        }
+        Add(0, 0);
+        return result;
+    }
 }
 
 /// <summary>A file of the object: a manual, warranty, certificate, design, contract, photo…</summary>

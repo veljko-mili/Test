@@ -32,19 +32,44 @@ public sealed class DocumentRow
     public string OrdersText => string.Join(", ", Orders.Select(o => $"#{o.Number}"));
 }
 
-/// <summary>A folder in the folder list ("All documents" has no folder).</summary>
-public sealed class FolderRow
+/// <summary>A folder in the folder tree ("All documents" has no folder).</summary>
+public sealed partial class FolderNode : ObservableObject
 {
-    public FolderRow(DocumentFolder? f, int count)
+    public FolderNode(DocumentFolder? f, int count, string path)
     {
         Folder = f;
         Count = count;
+        Path = path;
     }
 
     public DocumentFolder? Folder { get; }
+    /// <summary>Documents directly in this folder.</summary>
     public int Count { get; }
     public string Name => Folder?.Name ?? "All documents";
+    /// <summary>"Designs / HVAC".</summary>
+    public string Path { get; }
     public bool IsAll => Folder is null;
+    public string CountText => Count == 0 ? "" : Count.ToString(System.Globalization.CultureInfo.CurrentCulture);
+    public FolderNode? Parent { get; set; }
+    public ObservableCollection<FolderNode> Children { get; } = new();
+
+    [ObservableProperty] private bool _isExpanded;
+    [ObservableProperty] private bool _isSelected;
+    [ObservableProperty] private bool _isDropTarget;
+
+    /// <summary>True for this folder and every folder inside it.</summary>
+    public bool Contains(FolderNode other)
+    {
+        for (var n = other; n is not null; n = n.Parent) if (ReferenceEquals(n, this)) return true;
+        return false;
+    }
+}
+
+/// <summary>A folder in a drop-down: its path, indented.</summary>
+public sealed record FolderOption(DocumentFolder Folder, string Path, int Depth)
+{
+    public string Indented => new string(' ', Depth * 4) + Folder.Name;
+    public override string ToString() => Path;
 }
 
 public partial class DocumentsViewModel : ObservableObject
@@ -59,12 +84,19 @@ public partial class DocumentsViewModel : ObservableObject
 
     public MainViewModel Main => _main;
 
-    public ObservableCollection<FolderRow> Folders { get; } = new();
+    /// <summary>All folders in tree order, "All documents" first (flat, for lookups).</summary>
+    public ObservableCollection<FolderNode> Folders { get; } = new();
+    /// <summary>The top of the tree: "All documents" and the top-level folders.</summary>
+    public ObservableCollection<FolderNode> FolderTree { get; } = new();
+    /// <summary>The folders in tree order, for drop-downs.</summary>
+    public IReadOnlyList<FolderOption> FolderOptions { get; private set; } = Array.Empty<FolderOption>();
+    private readonly HashSet<long> _expanded = new();
+    private readonly Dictionary<long, string> _pathById = new();
     public ObservableCollection<DocumentRow> Documents { get; } = new();
     /// <summary>Expired documents and those expiring in the next 30 days (for the Overview).</summary>
     public ObservableCollection<DocumentRow> Expiring { get; } = new();
 
-    [ObservableProperty] private FolderRow? _selectedFolder;
+    [ObservableProperty] private FolderNode? _selectedFolder;
     [ObservableProperty] private DocumentRow? _selectedDocument;
     [ObservableProperty] private string _search = "";
     [ObservableProperty] private bool _expiringOnly;
@@ -74,7 +106,17 @@ public partial class DocumentsViewModel : ObservableObject
     public IReadOnlyList<DocumentInfo> AllDocuments => _all;
     public DocumentLibrary? Library => _main.Db is { } db ? new DocumentLibrary(db) : null;
 
-    partial void OnSelectedFolderChanged(FolderRow? value) { if (!_refreshing) ApplyFilter(); }
+    partial void OnSelectedFolderChanged(FolderNode? value)
+    {
+        if (value is not null)
+        {
+            value.IsSelected = true;
+            for (var p = value.Parent; p is not null; p = p.Parent) p.IsExpanded = true;
+        }
+        if (!_refreshing) ApplyFilter();
+    }
+
+    public string PathOf(long folderId) => _pathById.TryGetValue(folderId, out var p) ? p : "";
     partial void OnSearchChanged(string value) => ApplyFilter();
     partial void OnExpiringOnlyChanged(bool value) => ApplyFilter();
 
@@ -89,15 +131,39 @@ public partial class DocumentsViewModel : ObservableObject
 
         var keepFolder = SelectedFolder?.Folder?.Id;
         var keepAll = SelectedFolder?.IsAll ?? true;
-        var rows = new List<FolderRow> { new(null, _all.Count) };
-        rows.AddRange(AllFolders.Select(f => new FolderRow(f, _all.Count(d => d.FolderId == f.Id))));
+        foreach (var n in Folders.Where(n => n.Folder is not null))
+            if (n.IsExpanded) _expanded.Add(n.Folder!.Id); else _expanded.Remove(n.Folder!.Id);
+
+        _pathById.Clear();
+        foreach (var f in AllFolders) _pathById[f.Id] = DocumentFolder.PathOf(f, AllFolders);
+        var order = DocumentFolder.TreeOrder(AllFolders);
+        FolderOptions = order.Select(x => new FolderOption(x.Folder, _pathById[x.Folder.Id], x.Depth)).ToList();
+
+        var all = new FolderNode(null, _all.Count, "All documents");
+        var flat = new List<FolderNode> { all };
+        var nodes = new Dictionary<long, FolderNode>();
+        var top = new List<FolderNode> { all };
+        foreach (var (f, _) in order)
+        {
+            var node = new FolderNode(f, _all.Count(d => d.FolderId == f.Id), _pathById[f.Id]) { IsExpanded = _expanded.Contains(f.Id) };
+            nodes[f.Id] = node;
+            flat.Add(node);
+            if (f.ParentId is { } pid && nodes.TryGetValue(pid, out var parent))
+            {
+                node.Parent = parent;
+                parent.Children.Add(node);
+            }
+            else top.Add(node);
+        }
         _refreshing = true;
         try
         {
-            MainViewModel.Reset(Folders, rows);
-            SelectedFolder = keepAll ? rows[0] : rows.FirstOrDefault(r => r.Folder?.Id == keepFolder) ?? rows[0];
+            MainViewModel.Reset(Folders, flat);
+            MainViewModel.Reset(FolderTree, top);
+            SelectedFolder = keepAll || keepFolder is null || !nodes.TryGetValue(keepFolder.Value, out var kept) ? all : kept;
         }
         finally { _refreshing = false; }
+        OnPropertyChanged(nameof(FolderOptions));
 
         var today = MainViewModel.Today;
         var expiring = _all.Where(d => d.IsExpired(today) || d.ExpiresSoon(today)).OrderBy(d => d.ExpiresAt).Select(Row).ToList();
@@ -112,7 +178,8 @@ public partial class DocumentsViewModel : ObservableObject
         var today = MainViewModel.Today;
         var q = Search.Trim();
         IEnumerable<DocumentInfo> docs = _all;
-        if (SelectedFolder?.Folder is { } f) docs = docs.Where(d => d.FolderId == f.Id);
+        // A folder shows only its own documents (as in Explorer); a search looks in all folders
+        if (SelectedFolder?.Folder is { } f && q.Length == 0) docs = docs.Where(d => d.FolderId == f.Id);
         if (ExpiringOnly) docs = docs.Where(d => d.IsExpired(today) || d.ExpiresSoon(today));
         var rows = docs.Select(Row).Where(r => q.Length == 0
             || r.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase)
@@ -126,7 +193,7 @@ public partial class DocumentsViewModel : ObservableObject
 
     public DocumentRow Row(DocumentInfo d)
     {
-        var folder = AllFolders.FirstOrDefault(f => f.Id == d.FolderId)?.Name ?? "";
+        var folder = PathOf(d.FolderId);
         var orders = _ordersByDoc.TryGetValue(d.Id, out var ids)
             ? ids.Select(id => _main.AllOrders.FirstOrDefault(o => o.Id == id)).OfType<WorkOrder>().ToList()
             : new List<WorkOrder>();

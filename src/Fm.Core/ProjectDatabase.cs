@@ -11,7 +11,7 @@ namespace Fm.Core;
 public sealed class ProjectDatabase : IDisposable
 {
     public const string FileExtension = ".fmdb";
-    private const int SchemaVersion = 4;
+    private const int SchemaVersion = 5;
 
     /// <summary>Name of the company that old free-text assignees are moved into.</summary>
     public const string MigratedCompanyName = "Internal team";
@@ -66,11 +66,22 @@ public sealed class ProjectDatabase : IDisposable
             throw new InvalidOperationException("This project was saved by a newer version of the program. Please update the program.");
         if (version == SchemaVersion) return;
 
+        // Rebuilding a table that others reference needs foreign keys off (SQLite: they cannot change inside a transaction)
+        _conn.Execute("PRAGMA foreign_keys = OFF");
+        try { MigrateSteps(version); }
+        finally { _conn.Execute("PRAGMA foreign_keys = ON"); }
+        if (_conn.Query("PRAGMA foreign_key_check").Any())
+            throw new InvalidOperationException("The project file is damaged (broken links between tables).");
+    }
+
+    private void MigrateSteps(long version)
+    {
         using var tx = _conn.BeginTransaction();
         if (version < 1) CreateV1(tx);
         if (version < 2) MigrateToV2(tx);
         if (version < 3) MigrateToV3(tx);
         if (version < 4) MigrateToV4(tx);
+        if (version < 5) MigrateToV5(tx);
         _conn.Execute($"PRAGMA user_version = {SchemaVersion}", transaction: tx);
         tx.Commit();
     }
@@ -185,6 +196,21 @@ public sealed class ProjectDatabase : IDisposable
         foreach (var name in DocumentFolder.Defaults)
             _conn.Execute("INSERT INTO document_folders (Name, SortOrder) VALUES (@name, @i)", new { name, i = i++ }, tx);
     }
+
+    /// <summary>v5: document folders can have sub-folders; a name must be unique only within its parent folder.</summary>
+    private void MigrateToV5(SqliteTransaction tx) => _conn.Execute("""
+        CREATE TABLE document_folders_v5 (
+            Id        INTEGER PRIMARY KEY AUTOINCREMENT,
+            ParentId  INTEGER REFERENCES document_folders(Id),
+            Name      TEXT NOT NULL COLLATE NOCASE,
+            SortOrder INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT INTO document_folders_v5 (Id, ParentId, Name, SortOrder) SELECT Id, NULL, Name, SortOrder FROM document_folders;
+        DROP TABLE document_folders;
+        ALTER TABLE document_folders_v5 RENAME TO document_folders;
+        CREATE UNIQUE INDEX ux_document_folders_name ON document_folders(IFNULL(ParentId, 0), Name COLLATE NOCASE);
+        CREATE INDEX ix_document_folders_parent ON document_folders(ParentId);
+        """, transaction: tx);
 
     private static string ModelName(string path) => Path.GetFileNameWithoutExtension(path.Replace('\\', '/'));
 
@@ -492,24 +518,36 @@ public sealed class ProjectDatabase : IDisposable
         if (f.Name.Length == 0) throw new ArgumentException("The folder name is required.");
         if (f.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || f.Name is "." or "..")
             throw new ArgumentException("The folder name cannot contain \\ / : * ? \" < > |");
-        var clash = _conn.ExecuteScalar<long?>("SELECT Id FROM document_folders WHERE Name = @Name COLLATE NOCASE AND Id <> @Id", f);
-        if (clash is not null) throw new ArgumentException($"A folder \"{f.Name}\" already exists.");
+        if (f.ParentId is { } parent && f.Id != 0 && SubtreeIds(f.Id).Contains(parent))
+            throw new ArgumentException("A folder cannot be moved into itself or one of its own sub-folders.");
+        var clash = _conn.ExecuteScalar<long?>(
+            "SELECT Id FROM document_folders WHERE IFNULL(ParentId, 0) = IFNULL(@ParentId, 0) AND Name = @Name COLLATE NOCASE AND Id <> @Id", f);
+        if (clash is not null) throw new ArgumentException($"A folder \"{f.Name}\" already exists there.");
         if (f.Id == 0)
         {
             f.SortOrder = f.SortOrder != 0 ? f.SortOrder : _conn.ExecuteScalar<int>("SELECT IFNULL(MAX(SortOrder), 0) + 1 FROM document_folders");
-            f.Id = _conn.ExecuteScalar<long>("INSERT INTO document_folders (Name, SortOrder) VALUES (@Name, @SortOrder); SELECT last_insert_rowid();", f);
+            f.Id = _conn.ExecuteScalar<long>(
+                "INSERT INTO document_folders (ParentId, Name, SortOrder) VALUES (@ParentId, @Name, @SortOrder); SELECT last_insert_rowid();", f);
         }
-        else _conn.Execute("UPDATE document_folders SET Name=@Name, SortOrder=@SortOrder WHERE Id=@Id", f);
+        else _conn.Execute("UPDATE document_folders SET ParentId=@ParentId, Name=@Name, SortOrder=@SortOrder WHERE Id=@Id", f);
         return f;
     }
 
-    /// <summary>Deletes a folder; its documents move to <paramref name="moveToId"/>.</summary>
+    /// <summary>The folder and all folders inside it (at any depth).</summary>
+    public List<long> SubtreeIds(long id) => _conn.Query<long>("""
+        WITH RECURSIVE t(Id) AS (SELECT @id UNION ALL SELECT f.Id FROM document_folders f JOIN t ON f.ParentId = t.Id)
+        SELECT Id FROM t
+        """, new { id }).ToList();
+
+    /// <summary>Deletes a folder with its sub-folders; their documents move to <paramref name="moveToId"/>.</summary>
     public void DeleteDocumentFolder(long id, long moveToId)
     {
-        if (id == moveToId) throw new ArgumentException("The documents must move to another folder.");
+        var ids = SubtreeIds(id);
+        if (ids.Contains(moveToId)) throw new ArgumentException("The documents must move to another folder.");
         using var tx = _conn.BeginTransaction();
-        _conn.Execute("UPDATE documents SET FolderId = @moveToId WHERE FolderId = @id", new { id, moveToId }, tx);
-        _conn.Execute("DELETE FROM document_folders WHERE Id = @id", new { id }, tx);
+        _conn.Execute("UPDATE documents SET FolderId = @moveToId WHERE FolderId IN @ids", new { ids, moveToId }, tx);
+        foreach (var f in ids.AsEnumerable().Reverse()) // the deepest first
+            _conn.Execute("DELETE FROM document_folders WHERE Id = @f", new { f }, tx);
         tx.Commit();
     }
 

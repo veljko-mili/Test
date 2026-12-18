@@ -43,31 +43,57 @@ public partial class DocumentsView : UserControl
     }
 
     // ---------- Folders ----------
-    private DocumentFolder? SelectedFolder => Vm?.SelectedFolder?.Folder;
+    private FolderNode? SelectedNode => Vm?.SelectedFolder;
+    private DocumentFolder? SelectedFolder => SelectedNode?.Folder;
 
-    private void FolderList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void FolderTree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
-        RenameFolderButton.IsEnabled = SelectedFolder is { IsOther: false };
-        DeleteFolderButton.IsEnabled = SelectedFolder is { IsOther: false };
+        if (e.NewValue is FolderNode n && Vm is { } vm && !ReferenceEquals(vm.SelectedFolder, n)) vm.SelectedFolder = n;
         UpdateHint();
+    }
+
+    /// <summary>A right click selects the folder under the mouse first, as in Explorer.</summary>
+    private void FolderTree_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (NodeAt(e.OriginalSource) is { } n && Vm is { } vm) vm.SelectedFolder = n;
+    }
+
+    private void FolderMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        var f = SelectedFolder;
+        NewFolderItem.Header = f is null ? "New folder" : $"New folder in \"{f.Name}\"";
+        RenameFolderItem.IsEnabled = f is { IsOther: false };
+        DeleteFolderItem.IsEnabled = f is { IsOther: false };
+    }
+
+    /// <summary>F2 renames and Delete deletes the selected folder, as in Explorer.</summary>
+    private void FolderTree_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.F2) { RenameFolder_Click(sender, e); e.Handled = true; }
+        else if (e.Key == Key.Delete) { DeleteFolder_Click(sender, e); e.Handled = true; }
     }
 
     private void NewFolder_Click(object sender, RoutedEventArgs e)
     {
-        if (Main?.Db is not { } db) return;
-        var dlg = new TextPromptDialog("New folder", "Folder name", "") { Owner = Owner };
+        if (Main?.Db is null || Vm?.Library is null) return;
+        var parent = SelectedFolder;
+        var dlg = new TextPromptDialog("New folder", parent is null ? "Folder name" : $"New folder in \"{parent.Name}\"", "") { Owner = Owner };
         if (dlg.ShowDialog() != true) return;
-        Try(() =>
-        {
-            var f = db.SaveDocumentFolder(new DocumentFolder { Name = dlg.Value });
-            Main.NotifyChanged();
-            Vm!.SelectedFolder = Vm.Folders.FirstOrDefault(r => r.Folder?.Id == f.Id);
-        });
+        Try(() => CreateFolder(dlg.Value, parent));
+    }
+
+    internal DocumentFolder CreateFolder(string name, DocumentFolder? parent)
+    {
+        if (parent is not null && Vm!.Folders.FirstOrDefault(n => n.Folder?.Id == parent.Id) is { } pn) pn.IsExpanded = true;
+        var f = Vm!.Library!.CreateFolder(name, parent);
+        Main!.NotifyChanged();
+        Vm.SelectedFolder = Vm.Folders.FirstOrDefault(r => r.Folder?.Id == f.Id);
+        return f;
     }
 
     private void RenameFolder_Click(object sender, RoutedEventArgs e)
     {
-        if (SelectedFolder is not { IsOther: false } f || Vm?.Library is not { } lib) return;
+        if (SelectedFolder is not { IsOther: false } f || Vm?.Library is null) return;
         var dlg = new TextPromptDialog("Rename folder", "Folder name", f.Name) { Owner = Owner };
         if (dlg.ShowDialog() != true || dlg.Value == f.Name) return;
         Try(() => RenameFolder(f, dlg.Value));
@@ -79,14 +105,14 @@ public partial class DocumentsView : UserControl
         Main!.NotifyChanged();
     }
 
-    private void FolderList_DoubleClick(object sender, MouseButtonEventArgs e) => RenameFolder_Click(sender, e);
-
     private void DeleteFolder_Click(object sender, RoutedEventArgs e)
     {
-        if (SelectedFolder is not { IsOther: false } f) return;
-        var count = Vm!.AllDocuments.Count(d => d.FolderId == f.Id);
-        var text = count == 0 ? $"Delete the folder \"{f.Name}\"?"
-            : $"Delete the folder \"{f.Name}\"?\n\nIts {count} document(s) will be moved to \"{DocumentFolder.Other}\".";
+        if (SelectedFolder is not { IsOther: false } f || Main?.Db is not { } db) return;
+        var ids = db.SubtreeIds(f.Id).ToHashSet();
+        var count = Vm!.AllDocuments.Count(d => ids.Contains(d.FolderId));
+        var subs = ids.Count - 1;
+        var text = $"Delete the folder \"{f.Name}\"" + (subs > 0 ? $" and its {subs} sub-folder(s)" : "") + "?"
+                   + (count > 0 ? $"\n\nTheir {count} document(s) will be moved to \"{DocumentFolder.Other}\"." : "");
         if (Ui.Show(Owner, text, "Delete folder", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         Try(() => DeleteFolder(f));
     }
@@ -96,6 +122,170 @@ public partial class DocumentsView : UserControl
         Vm!.Library!.DeleteFolder(f);
         Vm.SelectedFolder = Vm.Folders.FirstOrDefault();
         Main!.NotifyChanged();
+    }
+
+    /// <summary>Moves a folder into another one (or to the top when <paramref name="parent"/> is null).</summary>
+    internal void MoveFolder(DocumentFolder f, DocumentFolder? parent)
+    {
+        Vm!.Library!.MoveFolder(f, parent);
+        if (parent is not null && Vm.Folders.FirstOrDefault(n => n.Folder?.Id == parent.Id) is { } pn) pn.IsExpanded = true;
+        Main!.NotifyChanged();
+        Vm.SelectedFolder = Vm.Folders.FirstOrDefault(n => n.Folder?.Id == f.Id);
+    }
+
+    /// <summary>Moves documents into a folder; for a name already there it asks whether to replace it.</summary>
+    internal int MoveDocuments(IEnumerable<long> ids, DocumentFolder to)
+    {
+        if (Vm?.Library is not { } lib) return 0;
+        var toMove = Vm.AllDocuments.Where(d => ids.Contains(d.Id) && d.FolderId != to.Id).ToList();
+        int moved = 0;
+        var errors = new List<string>();
+        foreach (var d in toMove)
+        {
+            try
+            {
+                if (lib.MoveDocument(d, to, existing => Ui.Show(Owner,
+                        $"\"{existing.Name}\" is already in the folder {Vm.PathOf(to.Id)}.\n\nReplace it with the one you are moving?",
+                        "Replace document", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes))
+                    moved++;
+            }
+            catch (Exception ex) { errors.Add($"{d.Name}: {ex.Message}"); }
+        }
+        Main!.NotifyChanged();
+        if (errors.Count > 0)
+            Ui.Show(Owner, "Some documents were not moved:\n\n" + string.Join("\n", errors), "Documents", MessageBoxButton.OK, MessageBoxImage.Warning);
+        return moved;
+    }
+
+    // ---------- Dragging ----------
+    private const string DocumentsFormat = "FmMaintenance.Documents";
+    private const string FolderFormat = "FmMaintenance.Folder";
+    private Point? _dragStart;
+    private FolderNode? _dragNode;
+    private DataGridRow? _pendingRow;
+    private FolderNode? _dropNode;
+
+    private static FolderNode? NodeAt(object source)
+    {
+        var d = source as DependencyObject;
+        while (d is not null and not TreeViewItem)
+            d = d is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D ? System.Windows.Media.VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+        return (d as TreeViewItem)?.DataContext as FolderNode;
+    }
+
+    private static bool Moved(Point start, Point now) =>
+        Math.Abs(now.X - start.X) >= SystemParameters.MinimumHorizontalDragDistance
+        || Math.Abs(now.Y - start.Y) >= SystemParameters.MinimumVerticalDragDistance;
+
+    private void FolderTree_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _dragStart = e.GetPosition(FolderTree);
+        _dragNode = NodeAt(e.OriginalSource);
+    }
+
+    private void FolderTree_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || _dragStart is not { } start || _dragNode is not { Folder: { IsOther: false } f }) return;
+        if (!Moved(start, e.GetPosition(FolderTree))) return;
+        _dragStart = null;
+        DragDrop.DoDragDrop(FolderTree, new DataObject(FolderFormat, f.Id), DragDropEffects.Move);
+        SetDropNode(null);
+    }
+
+    /// <summary>Several selected rows can be dragged: a press on one of them must not select only that row yet.</summary>
+    private void Grid_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _dragStart = e.GetPosition(DocumentsGrid);
+        _pendingRow = null;
+        var row = RowAt(e.OriginalSource);
+        if (row is { IsSelected: true } && DocumentsGrid.SelectedItems.Count > 1 && Keyboard.Modifiers == ModifierKeys.None && e.ClickCount == 1)
+        {
+            _pendingRow = row;
+            e.Handled = true;
+        }
+    }
+
+    private void Grid_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || _dragStart is not { } start || !Moved(start, e.GetPosition(DocumentsGrid))) return;
+        if (RowAt(e.OriginalSource) is null && _pendingRow is null) return;
+        var ids = DocumentsGrid.SelectedItems.OfType<DocumentRow>().Select(r => r.Document.Id).ToArray();
+        if (ids.Length == 0) return;
+        _dragStart = null;
+        _pendingRow = null;
+        DragDrop.DoDragDrop(DocumentsGrid, new DataObject(DocumentsFormat, ids), DragDropEffects.Move);
+        SetDropNode(null);
+    }
+
+    private void Grid_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        // Pressed on one of several selected rows and released without dragging: now select only that row
+        if (_pendingRow is { DataContext: DocumentRow r })
+        {
+            DocumentsGrid.SelectedItems.Clear();
+            DocumentsGrid.SelectedItem = r;
+        }
+        _pendingRow = null;
+        _dragStart = null;
+    }
+
+    private static DataGridRow? RowAt(object source)
+    {
+        var d = source as DependencyObject;
+        while (d is not null and not DataGridRow)
+            d = d is System.Windows.Media.Visual ? System.Windows.Media.VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+        return d as DataGridRow;
+    }
+
+    /// <summary>What a drop on a folder of the tree would do (None when it is not allowed).</summary>
+    private DragDropEffects DropEffect(IDataObject data, FolderNode? node)
+    {
+        if (node is null || Main?.Db is null) return DragDropEffects.None;
+        if (data.GetDataPresent(DataFormats.FileDrop)) return DragDropEffects.Copy;
+        if (data.GetData(DocumentsFormat) is long[]) return node.IsAll ? DragDropEffects.None : DragDropEffects.Move;
+        if (data.GetData(FolderFormat) is long id)
+        {
+            var dragged = Vm!.Folders.FirstOrDefault(n => n.Folder?.Id == id);
+            if (dragged is null || dragged.Contains(node)) return DragDropEffects.None; // not into itself or its own sub-folder
+            if (dragged.Folder!.ParentId == node.Folder?.Id) return DragDropEffects.None; // already there
+            return DragDropEffects.Move;
+        }
+        return DragDropEffects.None;
+    }
+
+    private void SetDropNode(FolderNode? node)
+    {
+        if (ReferenceEquals(_dropNode, node)) return;
+        if (_dropNode is not null) _dropNode.IsDropTarget = false;
+        _dropNode = node;
+        if (node is not null) node.IsDropTarget = true;
+    }
+
+    private void FolderTree_DragOver(object sender, DragEventArgs e)
+    {
+        var node = NodeAt(e.OriginalSource);
+        e.Effects = DropEffect(e.Data, node);
+        SetDropNode(e.Effects == DragDropEffects.None ? null : node);
+        e.Handled = true;
+    }
+
+    private void FolderTree_DragLeave(object sender, DragEventArgs e) => SetDropNode(null);
+
+    private void FolderTree_Drop(object sender, DragEventArgs e)
+    {
+        var node = NodeAt(e.OriginalSource);
+        SetDropNode(null);
+        e.Handled = true;
+        if (node is null || DropEffect(e.Data, node) == DragDropEffects.None) return;
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
+        {
+            // Dropped on "All documents": they go to Other, as with no folder chosen
+            var to = node.Folder ?? Vm!.Library!.OtherFolder();
+            AddFiles(files, to);
+        }
+        else if (e.Data.GetData(DocumentsFormat) is long[] ids && node.Folder is { } to) MoveDocuments(ids, to);
+        else if (e.Data.GetData(FolderFormat) is long id && Vm!.AllFolders.FirstOrDefault(f => f.Id == id) is { } f)
+            Try(() => MoveFolder(f, node.Folder));
     }
 
     // ---------- Adding files ----------
@@ -112,10 +302,14 @@ public partial class DocumentsView : UserControl
     internal List<DocumentInfo> AddFiles(IEnumerable<string> files, DocumentFolder? folder = null)
     {
         if (Main?.Db is null) return new();
-        var added = DocumentUi.AddFiles(Owner, Main, files, TargetFolder(folder));
+        var target = TargetFolder(folder);
+        var added = DocumentUi.AddFiles(Owner, Main, files, target);
         if (added.Count > 0)
         {
-            Vm!.Search = "";
+            // Show the folder they went to (unless all documents are shown)
+            if (Vm!.SelectedFolder is { IsAll: false } sel && sel.Folder!.Id != target.Id
+                && Vm.Folders.FirstOrDefault(n => n.Folder?.Id == target.Id) is { } tn) Vm.SelectedFolder = tn;
+            Vm.Search = "";
             Vm.ExpiringOnly = false;
             Vm.SelectedDocument = Vm.Documents.FirstOrDefault(r => r.Document.Id == added[^1].Id);
             if (Vm.SelectedDocument is { } row) DocumentsGrid.ScrollIntoView(row);
@@ -132,18 +326,6 @@ public partial class DocumentsView : UserControl
     private void Grid_Drop(object sender, DragEventArgs e)
     {
         if (e.Data.GetData(DataFormats.FileDrop) is string[] files) AddFiles(files);
-        e.Handled = true;
-    }
-
-    private void FolderList_Drop(object sender, DragEventArgs e)
-    {
-        if (e.Data.GetData(DataFormats.FileDrop) is not string[] files) return;
-        // The folder under the mouse, or the selected one
-        var d = e.OriginalSource as DependencyObject;
-        while (d is not null and not ListBoxItem) d = System.Windows.Media.VisualTreeHelper.GetParent(d);
-        var folder = (d as ListBoxItem)?.DataContext is FolderRow { Folder: { } f } ? f : null;
-        if (folder is not null) Vm!.SelectedFolder = Vm.Folders.FirstOrDefault(r => r.Folder?.Id == folder.Id);
-        AddFiles(files, folder);
         e.Handled = true;
     }
 
@@ -200,8 +382,8 @@ public partial class DocumentsView : UserControl
             var path = Vm.FullPath(d);
             var size = path is not null && File.Exists(path) ? SizeText(new FileInfo(path).Length) : "file missing";
             DetailInfo.Text = $"Added {d.AddedAt:d} · {size}\n{d.Path}";
-            DetailFolder.ItemsSource = Vm.AllFolders;
-            DetailFolder.SelectedItem = Vm.AllFolders.FirstOrDefault(f => f.Id == d.FolderId);
+            DetailFolder.ItemsSource = Vm.FolderOptions;
+            DetailFolder.SelectedItem = Vm.FolderOptions.FirstOrDefault(o => o.Folder.Id == d.FolderId);
             DetailExpires.SelectedDate = d.ExpiresAt;
             DetailStatus.Text = r.IsExpired ? $"⚠ Expired on {d.ExpiresAt:d}" : r.ExpiresSoon ? $"⚠ {r.StatusText} ({d.ExpiresAt:d})" : "";
             DetailStatus.Foreground = (System.Windows.Media.Brush)FindResource(r.IsExpired ? "RedBrush" : "OrangeBrush");
@@ -224,15 +406,12 @@ public partial class DocumentsView : UserControl
 
     private void DetailFolder_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (_loading || Selected is not { } r || DetailFolder.SelectedItem is not DocumentFolder f || f.Id == r.Document.FolderId) return;
-        Try(() => MoveTo(r.Document, f));
+        if (_loading || Selected is not { } r || DetailFolder.SelectedItem is not FolderOption o || o.Folder.Id == r.Document.FolderId) return;
+        MoveDocuments(new[] { r.Document.Id }, o.Folder);
+        ShowDetails(); // shows the old folder again when the move was not done
     }
 
-    internal void MoveTo(DocumentInfo d, DocumentFolder f)
-    {
-        Vm!.Library!.Move(d, f);
-        Main!.NotifyChanged();
-    }
+    internal void MoveTo(DocumentInfo d, DocumentFolder f) => MoveDocuments(new[] { d.Id }, f);
 
     private void DetailExpires_Changed(object? sender, SelectionChangedEventArgs e)
     {

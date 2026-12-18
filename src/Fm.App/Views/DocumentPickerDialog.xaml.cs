@@ -33,7 +33,7 @@ public partial class DocumentPickerDialog : Window
         HeaderText.Text = header;
         OkButton.Content = okText;
         FolderBox.ItemsSource = new[] { new FolderChoice("All folders", null) }
-            .Concat(vm.Documents.AllFolders.Select(f => new FolderChoice(f.Name, f.Id))).ToList();
+            .Concat(vm.Documents.FolderOptions.Select(o => new FolderChoice(o.Indented, o.Folder.Id))).ToList();
         FolderBox.SelectedIndex = 0;
         Apply();
     }
@@ -48,7 +48,7 @@ public partial class DocumentPickerDialog : Window
             var today = MainViewModel.Today;
             var rows = _vm.Documents.AllDocuments
                 .Where(d => !_exclude.Contains(d.Id) && (folder is null || d.FolderId == folder))
-                .Select(d => new DocumentRow(d, _vm.Documents.AllFolders.FirstOrDefault(f => f.Id == d.FolderId)?.Name ?? "", Array.Empty<WorkOrder>(), today))
+                .Select(d => new DocumentRow(d, _vm.Documents.PathOf(d.FolderId), Array.Empty<WorkOrder>(), today))
                 .Where(r => q.Length == 0 || r.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase)
                                           || r.FolderName.Contains(q, StringComparison.CurrentCultureIgnoreCase))
                 .OrderByDescending(r => r.AddedAt).ThenBy(r => r.Name, StringComparer.CurrentCultureIgnoreCase)

@@ -136,4 +136,111 @@ public sealed class DocumentTests : IDisposable
         Assert.Single(_db.GetDocuments());
         Assert.Empty(_db.GetDocumentOrderIds(invoice.Id));
     }
+
+    [Fact]
+    public void Folders_form_a_tree_on_disk_too()
+    {
+        var designs = F("Designs");
+        var hvac = _lib.CreateFolder("HVAC", designs);
+        var pumps = _lib.CreateFolder("Pumps", hvac);
+        // The same name is allowed in another folder, not twice in the same one
+        var manualsHvac = _lib.CreateFolder("HVAC", F("Manuals"));
+        Assert.NotEqual(hvac.Id, manualsHvac.Id);
+        Assert.Throws<ArgumentException>(() => _lib.CreateFolder("hvac", designs));
+        Assert.Equal("Designs / HVAC / Pumps", DocumentFolder.PathOf(pumps, _db.GetDocumentFolders()));
+
+        var doc = _lib.Add(Source("P-1 datasheet.pdf"), pumps, _ => true).Document!;
+        Assert.True(File.Exists(Path.Combine(_dir, "Documents", "Designs", "HVAC", "Pumps", "P-1 datasheet.pdf")));
+
+        var order = DocumentFolder.TreeOrder(_db.GetDocumentFolders());
+        var i = order.FindIndex(x => x.Folder.Id == designs.Id);
+        Assert.Equal(("HVAC", 1), (order[i + 1].Folder.Name, order[i + 1].Depth));
+        Assert.Equal(("Pumps", 2), (order[i + 2].Folder.Name, order[i + 2].Depth));
+
+        // Renaming a folder moves everything inside it
+        _lib.RenameFolder(_db.GetDocumentFolders().Single(f => f.Id == hvac.Id), "Mechanical");
+        doc = _db.GetDocuments().Single(d => d.Id == doc.Id);
+        Assert.True(File.Exists(Path.Combine(_dir, "Documents", "Designs", "Mechanical", "Pumps", "P-1 datasheet.pdf")));
+        Assert.True(File.Exists(_lib.FullPath(doc)));
+
+        // Moving a folder into another one; not into itself or its own sub-folder
+        var mech = _db.GetDocumentFolders().Single(f => f.Id == hvac.Id);
+        Assert.Throws<ArgumentException>(() => _lib.MoveFolder(mech, _db.GetDocumentFolders().Single(f => f.Id == pumps.Id)));
+        Assert.Throws<ArgumentException>(() => _lib.MoveFolder(mech, mech));
+        _lib.MoveFolder(mech, F("Contracts"));
+        doc = _db.GetDocuments().Single(d => d.Id == doc.Id);
+        Assert.True(File.Exists(Path.Combine(_dir, "Documents", "Contracts", "Mechanical", "Pumps", "P-1 datasheet.pdf")));
+        Assert.Equal(pumps.Id, doc.FolderId);
+        _lib.MoveFolder(_db.GetDocumentFolders().Single(f => f.Id == hvac.Id), null); // to the top
+        Assert.Null(_db.GetDocumentFolders().Single(f => f.Id == hvac.Id).ParentId);
+        Assert.True(File.Exists(_lib.FullPath(_db.GetDocuments().Single(d => d.Id == doc.Id))));
+        Assert.Throws<InvalidOperationException>(() => _lib.MoveFolder(F("Other"), designs));
+
+        // Deleting a folder deletes its sub-folders; all their documents go to Other
+        _lib.DeleteFolder(_db.GetDocumentFolders().Single(f => f.Id == hvac.Id));
+        Assert.DoesNotContain(_db.GetDocumentFolders(), f => f.Id == hvac.Id || f.Id == pumps.Id);
+        doc = _db.GetDocuments().Single(d => d.Id == doc.Id);
+        Assert.Equal(F("Other").Id, doc.FolderId);
+        Assert.True(File.Exists(_lib.FullPath(doc)));
+        Assert.False(Directory.Exists(Path.Combine(_dir, "Documents", "Mechanical")));
+    }
+
+    [Fact]
+    public void Moving_a_document_onto_the_same_name_asks_to_replace()
+    {
+        var a = _lib.Add(Source("Plan.pdf", "new"), F("Designs"), _ => true).Document!;
+        var b = _lib.Add(Source("Plan.pdf", "old"), F("Contracts"), _ => true).Document!;
+        Assert.False(_lib.MoveDocument(a, F("Contracts"), _ => false)); // No: nothing changes
+        Assert.Equal(2, _db.GetDocuments().Count);
+        Assert.Equal(F("Designs").Id, _db.GetDocuments().Single(d => d.Id == a.Id).FolderId);
+
+        Assert.True(_lib.MoveDocument(a, F("Contracts"), _ => true)); // Yes: the old one is replaced
+        var docs = _db.GetDocuments();
+        Assert.Single(docs);
+        Assert.Equal(a.Id, docs[0].Id);
+        Assert.Equal("Plan.pdf", docs[0].Name);
+        Assert.Equal("new", File.ReadAllText(_lib.FullPath(docs[0])));
+    }
+
+    [Fact]
+    public void Work_order_attachments_follow_their_folder_when_it_is_renamed()
+    {
+        var wo = _lib.WorkOrdersFolder();
+        _lib.RenameFolder(wo, "Service reports");
+        _lib.MoveFolder(_db.GetDocumentFolders().Single(f => f.Id == wo.Id), F("Contracts"));
+        Assert.Equal(wo.Id, _lib.WorkOrdersFolder().Id);
+        Assert.DoesNotContain(_db.GetDocumentFolders(), f => f.Name == DocumentFolder.WorkOrders);
+    }
+
+    [Fact]
+    public void A_v4_project_is_upgraded_keeping_its_folders_and_documents()
+    {
+        var doc = _lib.Add(Source("Old.pdf"), F("Manuals"), _ => true).Document!;
+        var manualsId = F("Manuals").Id;
+        var path = _db.FilePath;
+        _db.Dispose();
+        SqliteConnection.ClearAllPools();
+        // Turn the file back into v4: folders without ParentId and with globally unique names
+        using (var c = new SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = """
+                PRAGMA foreign_keys = OFF;
+                CREATE TABLE f4 (Id INTEGER PRIMARY KEY AUTOINCREMENT, Name TEXT NOT NULL UNIQUE COLLATE NOCASE, SortOrder INTEGER NOT NULL DEFAULT 0);
+                INSERT INTO f4 SELECT Id, Name, SortOrder FROM document_folders;
+                DROP TABLE document_folders;
+                ALTER TABLE f4 RENAME TO document_folders;
+                PRAGMA user_version = 4;
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        using var db = ProjectDatabase.Open(path);
+        var lib = new DocumentLibrary(db);
+        Assert.Equal(DocumentFolder.Defaults.Length, db.GetDocumentFolders().Count);
+        Assert.Equal(manualsId, db.GetDocumentFolders().Single(f => f.Name == "Manuals").Id);
+        Assert.Equal(manualsId, db.GetDocuments().Single(d => d.Id == doc.Id).FolderId);
+        var sub = lib.CreateFolder("Manuals", db.GetDocumentFolders().Single(f => f.Name == "Designs")); // same name, other parent
+        Assert.NotEqual(manualsId, sub.Id);
+    }
 }
