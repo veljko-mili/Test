@@ -8,6 +8,11 @@
 - The progress bar shows the phase and the percentage ("Reading …", "Creating 3D geometry…", "Preparing the view…").
 - The status line shows how long opening took; hover over it to see each phase.
 
+### Smoother 3D view of large models
+- The model is drawn as a few hundred merged pieces instead of one object per element (12,600 on the 70 MB test model). Selecting, hovering, hiding, isolating and sections still work per element; only the piece that changed is merged again (selecting one element: about 20 ms).
+- With very many edges (over 100,000 lines) the edges are left out while the view turns and come back as soon as it stops.
+- Measured on the 70 MB test model on a computer without a graphics card: turning went from 0.5 to 3.6 frames per second (about 7×). With a graphics card it is much more.
+
 ## v0.1.4
 
 ### New – Documentation tab
