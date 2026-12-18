@@ -19,7 +19,7 @@
 - **Drag files from Windows Explorer** onto any folder of the tree (onto "All documents" they go to Other).
 - **Drag documents** from the list onto a folder to move them there; several at once with Ctrl / Shift. A document with the same name already there asks **"Replace?"**.
 - **Drag a folder** onto another folder to move it there with everything inside it, or onto "All documents" to move it to the top. A folder cannot be moved into its own sub-folder.
-- Clicking a folder shows only its own documents; "All documents" shows all of them. **Search always looks in all folders.** The Folder column shows the path, e.g. "Designs / HVAC".
+- Clicking a folder shows only its own documents; "All documents" shows all of them. **Search always looks in all folders.** The Folder column shows the folder's name; hover over it (or look at the Folder box on the right) for its whole path, e.g. "Designs / HVAC".
 - **Delete** of a folder deletes its sub-folders too; all their documents move to **Other** (nothing is deleted from the disk).
 - **Other** cannot be renamed, moved or deleted. **Work orders** can be renamed or moved; order attachments keep going to it.
 
