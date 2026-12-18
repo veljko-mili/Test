@@ -105,7 +105,7 @@ public partial class ModelView : UserControl
         if (path is null)
         {
             Clear();
-            StatusText.Text = _vm?.HasProject == true ? "The project has no model yet." : "";
+            StatusText.Text = _vm?.HasProject == true ? "The project has no model yet. Add it in the Models tab." : "";
             ReloadDrawings();
             return;
         }
@@ -149,6 +149,7 @@ public partial class ModelView : UserControl
         StatusText.Text = $"Loading {Path.GetFileName(path)}…";
         Progress.Value = 0;
         Progress.Visibility = Visibility.Visible;
+        RefreshModelPanel();
         // Progress is reported from a background thread, so the bar is updated through the Dispatcher
         IProgress<int> report = new DispatcherProgress(p => Progress.Value = p, Dispatcher);
         var sw = Stopwatch.StartNew();
@@ -207,7 +208,7 @@ public partial class ModelView : UserControl
 
             StatusText.Text = $"{Path.GetFileName(path)} · {model.Elements.Count} elements · {sw.Elapsed.TotalSeconds:0.0} s";
             if (geometry is { SkippedShapes: > 0 } g)
-                StatusText.Text += $" · 3D: {g.SkippedShapes} shapes skipped (see {Path.GetFileName(logPath)})";
+                StatusText.Text += $" · 3D: {Plural(g.SkippedShapes, "shape")} skipped (see the Models tab)";
             if (geometryError is not null)
             {
                 StatusText.Text += " · 3D not available";
@@ -217,8 +218,10 @@ public partial class ModelView : UserControl
                     "Model", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
 
+            RefreshModelPanel();
             ReloadDrawings();
             _ = RelinkStaleElementsAsync();
+            _ = SummarizeModelAsync(model);
 
             if (_pendingGuids is { } pending)
             {
@@ -235,7 +238,11 @@ public partial class ModelView : UserControl
         }
         finally
         {
-            if (ReferenceEquals(_loadCts, cts)) Progress.Visibility = Visibility.Collapsed;
+            if (ReferenceEquals(_loadCts, cts))
+            {
+                Progress.Visibility = Visibility.Collapsed;
+                RefreshModelPanel();
+            }
         }
     }
 
@@ -286,7 +293,10 @@ public partial class ModelView : UserControl
         _loadedPath = null;
         EmptyText.Visibility = Visibility.Visible;
         ClearDrawingScene();
+        _summary = null;
+        SetModelVisible(true);
         ShowSelection();
+        RefreshModelPanel();
     }
 
     // ---------- Element tree ----------
@@ -318,6 +328,7 @@ public partial class ModelView : UserControl
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) || IsPicking) Toggle(label);
         else SelectOnly(label);
         ZoomTo(new[] { label });
+        if (!IsAligning) RightTabs.SelectedItem = PropertiesTab;
     }
 
     /// <summary>Updates the tree check boxes from the selection.</summary>
@@ -404,6 +415,7 @@ public partial class ModelView : UserControl
         }
         else if (hit is { } label) SelectOnly(label);
         else ClearSelection();
+        if (hit is not null && !IsAligning) RightTabs.SelectedItem = PropertiesTab;
     }
 
     private int? HitTest(Point p)
@@ -595,6 +607,7 @@ public partial class ModelView : UserControl
             NoSelectionText.Visibility = _selection.Count > 1 ? Visibility.Collapsed : Visibility.Visible;
             SelectionPanel.Visibility = Visibility.Collapsed;
             PropertyGroups.ItemsSource = null;
+            _shownGroups = Array.Empty<PropertyGroup>();
             OrdersList.ItemsSource = null;
             return;
         }
@@ -619,11 +632,13 @@ public partial class ModelView : UserControl
         try
         {
             var groups = _model.GetProperties(el.Label);
-            PropertyGroups.ItemsSource = groups;
+            _shownGroups = groups;
+            PropertyGroups.ItemsSource = FilterGroups(groups, PropSearch.Text);
             IdFmCode.Text = FmCodeFrom(groups, fmParam) ?? "";
         }
         catch (Exception)
         {
+            _shownGroups = Array.Empty<PropertyGroup>();
             PropertyGroups.ItemsSource = null;
             IdFmCode.Text = "";
         }

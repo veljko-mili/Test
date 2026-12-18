@@ -210,7 +210,10 @@ public sealed class ProjectDatabaseTests : IDisposable
         }
 
         using var db = ProjectDatabase.Open(_path, Today);
-        Assert.Equal("Modeli\\house.ifc", db.GetSetting("model_path"));
+        Assert.Null(db.GetSetting("model_path")); // moved to the models table (v3)
+        var model = Assert.Single(db.GetModels());
+        Assert.Equal("Modeli\\house.ifc", model.Path);
+        Assert.Equal("house", model.Name);
         var orders = db.GetWorkOrders();
         Assert.Equal(6, orders.Count);
 
@@ -306,5 +309,45 @@ public sealed class DrawingTests : IDisposable
         db.DeleteDrawing(d.Id);
         Assert.Empty(db.GetDrawings());
         Assert.Throws<ArgumentException>(() => db.SaveDrawing(new DrawingInfo { Path = "x.dwg", Scale = 0 }));
+    }
+}
+
+public sealed class ModelVersionTests : IDisposable
+{
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"fm-models-{Guid.NewGuid():N}.fmdb");
+
+    public void Dispose()
+    {
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        if (File.Exists(_path)) File.Delete(_path);
+    }
+
+    [Fact]
+    public void Models_and_versions_round_trip_and_prune_to_three()
+    {
+        using var db = ProjectDatabase.Open(_path);
+        var m = db.SaveModel(new ModelInfo { Path = "Models/house.ifc" });
+        Assert.Equal("house", m.Name);
+        Assert.True(m.Id > 0);
+
+        var t0 = new DateTime(2026, 1, 1);
+        for (int i = 0; i < 5; i++)
+            db.AddModelVersion(new ModelVersion { ModelId = m.Id, Path = $"Models/versions/v{i}.ifc", LoadedAt = t0.AddDays(i), ReplacedAt = t0.AddDays(i + 1) });
+        Assert.Equal("Models/versions/v4.ifc", db.GetModelVersions(m.Id)[0].Path); // newest first
+
+        var removed = db.PruneModelVersions(m.Id, 3);
+        Assert.Equal(new[] { "Models/versions/v1.ifc", "Models/versions/v0.ifc" }, removed.Select(v => v.Path));
+        Assert.Equal(new[] { "Models/versions/v4.ifc", "Models/versions/v3.ifc", "Models/versions/v2.ifc" }, db.GetModelVersions(m.Id).Select(v => v.Path));
+
+        m.Path = "Models/house-2.ifc";
+        m.Visible = false;
+        db.SaveModel(m);
+        var back = Assert.Single(db.GetModels());
+        Assert.Equal("Models/house-2.ifc", back.Path);
+        Assert.False(back.Visible);
+
+        db.DeleteModel(m.Id);
+        Assert.Empty(db.GetModels());
+        Assert.Empty(db.GetModelVersions(m.Id)); // versions go with the model
     }
 }

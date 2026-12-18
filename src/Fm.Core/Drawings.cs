@@ -88,3 +88,28 @@ public sealed class DrawingInfo
 
     public DrawingInfo Clone() => (DrawingInfo)MemberwiseClone();
 }
+
+/// <summary>An IFC model of the project (the database can hold several; the program shows one for now).</summary>
+public sealed class ModelInfo
+{
+    public long Id { get; set; }
+    public string Name { get; set; } = "";
+    /// <summary>The current IFC file, relative to the project folder.</summary>
+    public string Path { get; set; } = "";
+    public DateTime AddedAt { get; set; }
+    /// <summary>When the current file was loaded (added or updated).</summary>
+    public DateTime UpdatedAt { get; set; }
+    public bool Visible { get; set; } = true;
+}
+
+/// <summary>An earlier file of a model, kept so an update can be undone.</summary>
+public sealed class ModelVersion
+{
+    public long Id { get; set; }
+    public long ModelId { get; set; }
+    public string Path { get; set; } = "";
+    /// <summary>When this file was loaded into the project.</summary>
+    public DateTime LoadedAt { get; set; }
+    /// <summary>When it was replaced by a newer file.</summary>
+    public DateTime ReplacedAt { get; set; }
+}

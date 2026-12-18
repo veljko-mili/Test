@@ -57,6 +57,7 @@ public partial class ModelView
     private readonly Dictionary<long, LoadedDrawing> _drawings = new();
     private readonly Model3DGroup _drawingGroup = new();
     private AlignStep _alignStep;
+    private bool IsAligning => _alignStep != AlignStep.None;
     private (double X, double Y) _dA, _dB, _mA, _mB;
     private SphereVisual3D? _cursor;
     private bool _updatingDrawingUi;
@@ -157,14 +158,8 @@ public partial class ModelView
     // ---------- Panel ----------
     private void Drawings_Click(object sender, RoutedEventArgs e)
     {
-        DrawingsPanel.Visibility = DrawingsPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
-        if (DrawingsPanel.Visibility == Visibility.Visible) RefreshDrawingList();
-    }
-
-    private void CloseDrawings_Click(object sender, RoutedEventArgs e)
-    {
-        CancelAlignment();
-        DrawingsPanel.Visibility = Visibility.Collapsed;
+        RightTabs.SelectedItem = DrawingsTab;
+        RefreshDrawingList();
     }
 
     private async void AddDrawing_Click(object sender, RoutedEventArgs e)
@@ -209,7 +204,7 @@ public partial class ModelView
             _vm.Db.SaveDrawing(info);
             var sw = System.Diagnostics.Stopwatch.StartNew();
             await AddLoadedAsync(info, data, snap);
-            DrawingsPanel.Visibility = Visibility.Visible;
+            RightTabs.SelectedItem = DrawingsTab;
             RefreshDrawingList(info.Id);
             LastDrawingTimings = $"read {readSeconds:0.00} s, shown {sw.Elapsed.TotalSeconds:0.00} s, "
                                  + $"{data.Lines.Count} lines, {data.PointCount} points (from {data.RawPointCount})";

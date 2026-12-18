@@ -30,6 +30,8 @@ public sealed class ModelGeometry
     public required (double X, double Y, double Z) Offset { get; init; }
     /// <summary>Number of shapes that could not be built and were left out.</summary>
     public int SkippedShapes { get; init; }
+    /// <summary>Entity labels of the shapes (representation items) that were left out.</summary>
+    public IReadOnlyList<int> SkippedShapeLabels { get; init; } = Array.Empty<int>();
     /// <summary>Which strategy finally produced the geometry (for the log and diagnostics).</summary>
     public string Strategy { get; init; } = "";
     /// <summary>Warnings and errors reported by the geometry engine.</summary>
@@ -42,6 +44,9 @@ public sealed class ModelGeometry
 /// </summary>
 public static class GeometryBuilder
 {
+    private static IReadOnlyList<int> SkippedLabels(SafeGeometryEngine? safe) =>
+        safe?.Failed.Keys.OrderBy(k => k).ToList() ?? (IReadOnlyList<int>)Array.Empty<int>();
+
     private static readonly HashSet<string> SkipTypes = new(StringComparer.OrdinalIgnoreCase) { "IFCOPENINGELEMENT" };
 
     private static readonly FieldInfo? EngineField =
@@ -154,7 +159,7 @@ public static class GeometryBuilder
 
         int skipped = safe?.Failed.Count ?? 0;
         if (pieces.Count == 0)
-            return new ModelGeometry { Meshes = Array.Empty<ElementMesh>(), Offset = (0, 0, 0), SkippedShapes = skipped, Strategy = strategy, Log = log };
+            return new ModelGeometry { Meshes = Array.Empty<ElementMesh>(), Offset = (0, 0, 0), SkippedShapes = skipped, SkippedShapeLabels = SkippedLabels(safe), Strategy = strategy, Log = log };
 
         // Centre in double precision: Revit coordinates can be huge (survey coordinates), so shift them before going to float.
         double cx = (minX + maxX) / 2, cy = (minY + maxY) / 2, cz = minZ;
@@ -171,6 +176,7 @@ public static class GeometryBuilder
             Meshes = meshes,
             Offset = (cx * toMeters, cy * toMeters, cz * toMeters),
             SkippedShapes = skipped,
+            SkippedShapeLabels = SkippedLabels(safe),
             Strategy = strategy,
             Log = log,
         };

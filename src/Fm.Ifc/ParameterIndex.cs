@@ -66,6 +66,10 @@ public sealed class ParameterIndex
         return new ParameterIndex(values, parameters);
     }
 
+    /// <summary>All parameter values of an element (empty if unknown).</summary>
+    public IReadOnlyDictionary<string, string> ValuesFor(int label) =>
+        _values.TryGetValue(label, out var map) ? map : new Dictionary<string, string>();
+
     public string? ValueOf(int label, string parameter) =>
         _values.TryGetValue(label, out var map) && map.TryGetValue(parameter, out var v) ? v : null;
 

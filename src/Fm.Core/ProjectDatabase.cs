@@ -11,7 +11,7 @@ namespace Fm.Core;
 public sealed class ProjectDatabase : IDisposable
 {
     public const string FileExtension = ".fmdb";
-    private const int SchemaVersion = 2;
+    private const int SchemaVersion = 3;
 
     /// <summary>Name of the company that old free-text assignees are moved into.</summary>
     public const string MigratedCompanyName = "Internal team";
@@ -69,6 +69,7 @@ public sealed class ProjectDatabase : IDisposable
         using var tx = _conn.BeginTransaction();
         if (version < 1) CreateV1(tx);
         if (version < 2) MigrateToV2(tx);
+        if (version < 3) MigrateToV3(tx);
         _conn.Execute($"PRAGMA user_version = {SchemaVersion}", transaction: tx);
         tx.Commit();
     }
@@ -115,6 +116,39 @@ public sealed class ProjectDatabase : IDisposable
     /// v2: recurring orders replace preventive plans, companies and people replace the free-text assignee,
     /// and an order can be linked to many model elements.
     /// </summary>
+    /// <summary>v3: models (ready for several) with their earlier versions; the model path moves out of settings.</summary>
+    private void MigrateToV3(SqliteTransaction tx)
+    {
+        _conn.Execute("""
+            CREATE TABLE models (
+                Id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                Name      TEXT NOT NULL,
+                Path      TEXT NOT NULL,
+                AddedAt   TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL,
+                Visible   INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE TABLE model_versions (
+                Id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                ModelId    INTEGER NOT NULL REFERENCES models(Id) ON DELETE CASCADE,
+                Path       TEXT NOT NULL,
+                LoadedAt   TEXT NOT NULL,
+                ReplacedAt TEXT NOT NULL
+            );
+            CREATE INDEX ix_model_versions ON model_versions(ModelId);
+            """, transaction: tx);
+        var path = _conn.ExecuteScalar<string?>("SELECT value FROM settings WHERE key = 'model_path'", transaction: tx);
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            var now = DateTime.Now;
+            _conn.Execute("INSERT INTO models (Name, Path, AddedAt, UpdatedAt, Visible) VALUES (@name, @path, @now, @now, 1)",
+                new { name = ModelName(path), path, now }, tx);
+        }
+        _conn.Execute("DELETE FROM settings WHERE key = 'model_path'", transaction: tx);
+    }
+
+    private static string ModelName(string path) => Path.GetFileNameWithoutExtension(path.Replace('\\', '/'));
+
     private void MigrateToV2(SqliteTransaction tx)
     {
         _conn.Execute("""
@@ -405,6 +439,50 @@ public sealed class ProjectDatabase : IDisposable
     {
         _conn.Execute("UPDATE work_orders SET NextOrderId = NULL WHERE NextOrderId = @id", new { id });
         _conn.Execute("DELETE FROM work_orders WHERE Id = @id", new { id });
+    }
+
+    // ---------- Models ----------
+    public List<ModelInfo> GetModels() => _conn.Query<ModelInfo>("SELECT * FROM models ORDER BY Id").ToList();
+
+    public ModelInfo SaveModel(ModelInfo m)
+    {
+        if (string.IsNullOrWhiteSpace(m.Path)) throw new ArgumentException("The model file is required.");
+        m.Name = string.IsNullOrWhiteSpace(m.Name) ? ModelName(m.Path) : m.Name.Trim();
+        if (m.AddedAt == default) m.AddedAt = DateTime.Now;
+        if (m.UpdatedAt == default) m.UpdatedAt = m.AddedAt;
+        if (m.Id == 0)
+            m.Id = _conn.ExecuteScalar<long>("""
+                INSERT INTO models (Name, Path, AddedAt, UpdatedAt, Visible) VALUES (@Name, @Path, @AddedAt, @UpdatedAt, @Visible);
+                SELECT last_insert_rowid();
+                """, m);
+        else
+            _conn.Execute("UPDATE models SET Name=@Name, Path=@Path, AddedAt=@AddedAt, UpdatedAt=@UpdatedAt, Visible=@Visible WHERE Id=@Id", m);
+        return m;
+    }
+
+    public void DeleteModel(long id) => _conn.Execute("DELETE FROM models WHERE Id = @id", new { id });
+
+    /// <summary>Earlier files of a model, newest first.</summary>
+    public List<ModelVersion> GetModelVersions(long modelId) =>
+        _conn.Query<ModelVersion>("SELECT * FROM model_versions WHERE ModelId = @modelId ORDER BY ReplacedAt DESC, Id DESC", new { modelId }).ToList();
+
+    public ModelVersion AddModelVersion(ModelVersion v)
+    {
+        v.Id = _conn.ExecuteScalar<long>("""
+            INSERT INTO model_versions (ModelId, Path, LoadedAt, ReplacedAt) VALUES (@ModelId, @Path, @LoadedAt, @ReplacedAt);
+            SELECT last_insert_rowid();
+            """, v);
+        return v;
+    }
+
+    public void DeleteModelVersion(long id) => _conn.Execute("DELETE FROM model_versions WHERE Id = @id", new { id });
+
+    /// <summary>Removes all but the newest <paramref name="keep"/> versions and returns the removed ones (to delete their files).</summary>
+    public List<ModelVersion> PruneModelVersions(long modelId, int keep)
+    {
+        var old = GetModelVersions(modelId).Skip(keep).ToList();
+        foreach (var v in old) DeleteModelVersion(v.Id);
+        return old;
     }
 
     // ---------- Drawings ----------

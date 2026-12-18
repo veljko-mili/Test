@@ -126,7 +126,10 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>Full path of the project's IFC model (stored relative to the project file).</summary>
-    public string? ModelPath => ProjectPath(Db?.GetSetting(SettingKeys.ModelPath));
+    /// <summary>The project's model (the database can hold several; the program shows the first).</summary>
+    public ModelInfo? CurrentModel => Db?.GetModels().FirstOrDefault();
+    public string? ModelPath => ProjectPath(CurrentModel?.Path);
+    public const int KeptModelVersions = 3;
 
     /// <summary>Resolves a path stored relative to the project folder.</summary>
     public string? ProjectPath(string? rel)
@@ -151,8 +154,92 @@ public partial class MainViewModel : ObservableObject
     public string ImportModel(string sourcePath)
     {
         var target = CopyIntoProject(sourcePath, "Models");
-        Db!.SetSetting(SettingKeys.ModelPath, Path.GetRelativePath(Db.ProjectFolder, target));
+        var now = DateTime.Now;
+        var m = CurrentModel ?? new ModelInfo { AddedAt = now };
+        m.Path = Path.GetRelativePath(Db!.ProjectFolder, target);
+        m.Name = Path.GetFileNameWithoutExtension(target);
+        m.UpdatedAt = now;
+        Db.SaveModel(m);
         return target;
+    }
+
+    /// <summary>
+    /// Replaces the model with a new export. The current file is kept in Models/versions (the newest
+    /// <see cref="KeptModelVersions"/> are kept) so the update can be undone.
+    /// </summary>
+    public string UpdateModel(string sourcePath)
+    {
+        var m = CurrentModel ?? throw new InvalidOperationException("The project has no model to update.");
+        var current = ProjectPath(m.Path);
+        if (current is not null && string.Equals(Path.GetFullPath(sourcePath), current, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("This is the file the project already uses. Choose the new export from Revit.");
+        var now = DateTime.Now;
+        ArchiveCurrentModel(m, now);
+        var target = CopyIntoProject(sourcePath, "Models");
+        m.Path = Path.GetRelativePath(Db!.ProjectFolder, target);
+        m.UpdatedAt = now;
+        Db.SaveModel(m);
+        PruneModelVersions(m);
+        return target;
+    }
+
+    /// <summary>Goes back to an earlier file of the model; the current one becomes a version.</summary>
+    public string RestoreModelVersion(ModelVersion version)
+    {
+        var m = CurrentModel ?? throw new InvalidOperationException("The project has no model.");
+        var file = ProjectPath(version.Path);
+        if (file is null || !File.Exists(file)) throw new FileNotFoundException("The file of this version is missing.", file);
+        var now = DateTime.Now;
+        ArchiveCurrentModel(m, now);
+        Db!.DeleteModelVersion(version.Id);
+        m.Path = version.Path;
+        m.UpdatedAt = now;
+        Db.SaveModel(m);
+        PruneModelVersions(m);
+        return file;
+    }
+
+    public List<ModelVersion> ModelVersions() => CurrentModel is { } m ? Db!.GetModelVersions(m.Id) : new();
+
+    /// <summary>Removes the model from the project (its files stay in the Models folder).</summary>
+    public void RemoveModel()
+    {
+        if (CurrentModel is { } m) Db!.DeleteModel(m.Id);
+    }
+
+    private void ArchiveCurrentModel(ModelInfo m, DateTime now)
+    {
+        var current = ProjectPath(m.Path);
+        if (current is null || !File.Exists(current)) return;
+        var folder = Path.Combine(Db!.ProjectFolder, "Models", "versions");
+        Directory.CreateDirectory(folder);
+        var name = Path.GetFileName(current);
+        // Files restored from versions already carry a date prefix: replace it.
+        if (name.Length > 16 && name[8] == '-' && name[15] == '_' && name[..8].All(char.IsDigit)) name = name[16..];
+        var archived = Path.Combine(folder, $"{m.UpdatedAt:yyyyMMdd-HHmmss}_{name}");
+        if (!string.Equals(Path.GetFullPath(current), Path.GetFullPath(archived), StringComparison.OrdinalIgnoreCase))
+            File.Move(current, archived, overwrite: true);
+        DeleteQuietly(current + ".3d-log.txt");
+        Db.AddModelVersion(new ModelVersion
+        {
+            ModelId = m.Id,
+            Path = Path.GetRelativePath(Db.ProjectFolder, archived),
+            LoadedAt = m.UpdatedAt,
+            ReplacedAt = now,
+        });
+    }
+
+    private void PruneModelVersions(ModelInfo m)
+    {
+        foreach (var old in Db!.PruneModelVersions(m.Id, KeptModelVersions))
+            if (ProjectPath(old.Path) is { } f && !string.Equals(f, ModelPath, StringComparison.OrdinalIgnoreCase)) DeleteQuietly(f);
+    }
+
+    private static void DeleteQuietly(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>The parameter used as FM code (default "Mark").</summary>

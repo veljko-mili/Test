@@ -363,8 +363,8 @@ public class MainWindowTests
             Assert.InRange(w.ModelView.VisiblePartCount, 1, allParts - 1);
             w.ModelView.Viewport.SetView(new System.Windows.Media.Media3D.Point3D(25, -20, 15), new System.Windows.Media.Media3D.Vector3D(-25, 20, -15),
                 new System.Windows.Media.Media3D.Vector3D(0, 0, 1));
-            w.ModelView.Viewport.ZoomExtents(0);
-            Pump(500);
+            w.ModelView.FitSmart();
+            Pump(800);
             Screenshot((FrameworkElement)w.Content, "11-section");
             w.ModelView.SectionButton.IsChecked = false;
             PumpUntil(() => !w.ModelView.IsClipping, TimeSpan.FromMinutes(1));
@@ -373,6 +373,37 @@ public class MainWindowTests
             Assert.Equal(0, w.ModelView.CutPartCount);
             w.ModelView.PlanViewButton.IsChecked = false;
             Pump(300);
+
+            // Models tab: what is loaded, then an update to a new export and back to the earlier version
+            w.ModelView.RightTabs.SelectedItem = w.ModelView.ModelsTab;
+            PumpUntil(() => w.ModelView.Summary is not null, TimeSpan.FromMinutes(1));
+            Assert.True(w.ModelView.Summary!.Elements > 50);
+            Assert.Equal(Visibility.Visible, w.ModelView.ModelCard.Visibility);
+            Pump(300);
+            Screenshot((FrameworkElement)w.Content, "12-models");
+
+            var export2 = Path.Combine(Path.GetTempPath(), "AC20-FZK-Haus-new.ifc");
+            File.Copy(sample, export2, overwrite: true);
+            var update = w.ModelView.UpdateModelAsync(export2, confirm: false);
+            PumpUntil(() => update.IsCompleted, TimeSpan.FromMinutes(2));
+            Assert.True(update.Result);
+            PumpUntil(() => w.ModelView.IsModelLoaded, TimeSpan.FromMinutes(2));
+            Assert.True(w.ModelView.LastChanges!.IsEmpty, "The same model must show no changes");
+            Assert.EndsWith("AC20-FZK-Haus-new.ifc", vm.ModelPath);
+            var versions = vm.ModelVersions();
+            Assert.Single(versions);
+            Assert.True(File.Exists(vm.ProjectPath(versions[0].Path)));
+            Console.WriteLine($"Update: {w.ModelView.StatusText.Text}");
+
+            var restored = vm.RestoreModelVersion(versions[0]);
+            Assert.True(File.Exists(restored));
+            Assert.Single(vm.ModelVersions()); // the replaced file became the version
+            var reload = w.ModelView.EnsureLoadedAsync();
+            PumpUntil(() => reload.IsCompleted && w.ModelView.IsModelLoaded, TimeSpan.FromMinutes(2));
+            w.ModelView.RefreshModelPanel();
+            Pump(300);
+            Screenshot((FrameworkElement)w.Content, "13-models-versions");
+            File.Delete(export2);
         }
 
         w.Close();

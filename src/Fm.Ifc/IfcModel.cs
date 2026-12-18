@@ -1,3 +1,4 @@
+using Xbim.Common;
 using Xbim.Common.Configuration;
 using Xbim.Ifc;
 using Xbim.Ifc4.Interfaces;
@@ -265,6 +266,45 @@ public sealed class IfcModel : IDisposable
         float f => Math.Round(f, 3).ToString(System.Globalization.CultureInfo.CurrentCulture),
         _ => v.ToString() switch { "T" or ".T." => "Yes", "F" or ".F." => "No", var s => s ?? "" },
     };
+
+    /// <summary>
+    /// The elements whose 3D shape uses a representation item, e.g. to name the shapes the geometry engine skipped
+    /// (the item can be inside a boolean cut, or in a type's shape used by many elements).
+    /// </summary>
+    public IReadOnlyList<ElementInfo> ElementsUsingShape(int itemLabel)
+    {
+        if (Store.Instances[itemLabel] is not IIfcRepresentationItem) return Array.Empty<ElementInfo>();
+        var items = new HashSet<int> { itemLabel };
+        // Boolean results that contain the item (a few levels up)
+        for (int depth = 0; depth < 6; depth++)
+        {
+            var parents = Store.Instances.OfType<IIfcBooleanResult>()
+                .Where(b => !items.Contains(b.EntityLabel)
+                            && (items.Contains((b.FirstOperand as IPersistEntity)?.EntityLabel ?? -1)
+                                || items.Contains((b.SecondOperand as IPersistEntity)?.EntityLabel ?? -1)))
+                .Select(b => b.EntityLabel).ToList();
+            if (parents.Count == 0) break;
+            items.UnionWith(parents);
+        }
+
+        var products = new HashSet<int>();
+        var reps = Store.Instances.OfType<IIfcRepresentation>().Where(r => r.Items.Any(i => items.Contains(i.EntityLabel))).ToList();
+        for (int depth = 0; depth < 3 && reps.Count > 0; depth++)
+        {
+            var next = new List<IIfcRepresentation>();
+            foreach (var rep in reps)
+            {
+                foreach (var pr in rep.OfProductRepresentation.OfType<IIfcProductDefinitionShape>())
+                    foreach (var p in pr.ShapeOfProduct) products.Add(p.EntityLabel);
+                // A type's shape: used through mapped items in other representations
+                foreach (var map in rep.RepresentationMap)
+                    foreach (var use in map.MapUsage)
+                        next.AddRange(Store.Instances.OfType<IIfcRepresentation>().Where(r => r.Items.Any(i => i.EntityLabel == use.EntityLabel)));
+            }
+            reps = next;
+        }
+        return products.Select(Find).OfType<ElementInfo>().OrderBy(e => e.DisplayName, NaturalComparer.Instance).ToList();
+    }
 
     public void Dispose() => Store.Dispose();
 }
