@@ -22,6 +22,10 @@ public partial class MainWindow : Window
         ModelView.Attach(_vm);
         ModelView.OpenOrderRequested += o => EditOrder(o);
         ModelView.NewOrderRequested += o => EditOrder(o);
+        ModelView.OpenDocumentRequested += ShowDocument;
+        DocumentsView.ModelSelection = () => ModelView.SelectedOrderElements();
+        DocumentsView.ShowInModelRequested += ShowInModel;
+        DocumentsView.OpenOrderRequested += o => EditOrder(o);
         Loaded += (_, _) => RefreshStartScreen();
         Closed += (_, _) => _vm.CloseProject();
         PreviewKeyDown += Window_PreviewKeyDown;
@@ -250,6 +254,20 @@ public partial class MainWindow : Window
         Tabs.SelectedItem = ModelTab;
         await ModelView.EnsureLoadedAsync();
         ModelView.SelectByGuids(list);
+    }
+
+    // ---------- Documents ----------
+    /// <summary>Shows a document on the Documentation tab.</summary>
+    internal void ShowDocument(DocumentInfo d)
+    {
+        _vm.Documents.Select(d.Id);
+        Tabs.SelectedItem = DocumentsTab;
+        if (_vm.Documents.SelectedDocument is { } row) DocumentsView.DocumentsGrid.ScrollIntoView(row);
+    }
+
+    private void ExpiringGrid_DoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (IsOnRow(e) && ExpiringGrid.SelectedItem is DocumentRow r) ShowDocument(r.Document);
     }
 
     // ---------- Companies and people ----------

@@ -11,7 +11,7 @@ namespace Fm.Core;
 public sealed class ProjectDatabase : IDisposable
 {
     public const string FileExtension = ".fmdb";
-    private const int SchemaVersion = 3;
+    private const int SchemaVersion = 4;
 
     /// <summary>Name of the company that old free-text assignees are moved into.</summary>
     public const string MigratedCompanyName = "Internal team";
@@ -70,6 +70,7 @@ public sealed class ProjectDatabase : IDisposable
         if (version < 1) CreateV1(tx);
         if (version < 2) MigrateToV2(tx);
         if (version < 3) MigrateToV3(tx);
+        if (version < 4) MigrateToV4(tx);
         _conn.Execute($"PRAGMA user_version = {SchemaVersion}", transaction: tx);
         tx.Commit();
     }
@@ -145,6 +146,44 @@ public sealed class ProjectDatabase : IDisposable
                 new { name = ModelName(path), path, now }, tx);
         }
         _conn.Execute("DELETE FROM settings WHERE key = 'model_path'", transaction: tx);
+    }
+
+    /// <summary>v4: the Documentation tab – folders, documents, their elements and work orders.</summary>
+    private void MigrateToV4(SqliteTransaction tx)
+    {
+        _conn.Execute("""
+            CREATE TABLE document_folders (
+                Id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                Name      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                SortOrder INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE documents (
+                Id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                FolderId  INTEGER NOT NULL REFERENCES document_folders(Id),
+                Name      TEXT NOT NULL,
+                Path      TEXT NOT NULL,
+                AddedAt   TEXT NOT NULL,
+                ExpiresAt TEXT,
+                Note      TEXT
+            );
+            CREATE INDEX ix_documents_folder ON documents(FolderId);
+            CREATE TABLE document_elements (
+                DocumentId INTEGER NOT NULL REFERENCES documents(Id) ON DELETE CASCADE,
+                Guid       TEXT NOT NULL,
+                Name       TEXT,
+                FmCode     TEXT,
+                PRIMARY KEY (DocumentId, Guid)
+            );
+            CREATE INDEX ix_document_elements_guid ON document_elements(Guid);
+            CREATE TABLE order_documents (
+                OrderId    INTEGER NOT NULL REFERENCES work_orders(Id) ON DELETE CASCADE,
+                DocumentId INTEGER NOT NULL REFERENCES documents(Id) ON DELETE CASCADE,
+                PRIMARY KEY (OrderId, DocumentId)
+            );
+            """, transaction: tx);
+        int i = 0;
+        foreach (var name in DocumentFolder.Defaults)
+            _conn.Execute("INSERT INTO document_folders (Name, SortOrder) VALUES (@name, @i)", new { name, i = i++ }, tx);
     }
 
     private static string ModelName(string path) => Path.GetFileNameWithoutExtension(path.Replace('\\', '/'));
@@ -431,8 +470,102 @@ public sealed class ProjectDatabase : IDisposable
             n += _conn.Execute("UPDATE OR IGNORE order_elements SET Guid = @newGuid WHERE OrderId = @orderId AND Guid = @guid",
                 new { newGuid, orderId, guid }, tx);
         }
+        var staleDocs = _conn.Query<(long DocumentId, string Guid, string FmCode)>(
+            "SELECT DocumentId, Guid, FmCode FROM document_elements WHERE IFNULL(FmCode, '') <> ''", transaction: tx).ToList();
+        foreach (var (docId, guid, code) in staleDocs)
+        {
+            if (modelGuids.Contains(guid) || !guidByFmCode.TryGetValue(code, out var newGuid) || newGuid == guid) continue;
+            n += _conn.Execute("UPDATE OR IGNORE document_elements SET Guid = @newGuid WHERE DocumentId = @docId AND Guid = @guid",
+                new { newGuid, docId, guid }, tx);
+        }
         tx.Commit();
         return n;
+    }
+
+    // ---------- Documents ----------
+    public List<DocumentFolder> GetDocumentFolders() =>
+        _conn.Query<DocumentFolder>("SELECT * FROM document_folders ORDER BY SortOrder, Name").ToList();
+
+    public DocumentFolder SaveDocumentFolder(DocumentFolder f)
+    {
+        f.Name = f.Name.Trim();
+        if (f.Name.Length == 0) throw new ArgumentException("The folder name is required.");
+        if (f.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || f.Name is "." or "..")
+            throw new ArgumentException("The folder name cannot contain \\ / : * ? \" < > |");
+        var clash = _conn.ExecuteScalar<long?>("SELECT Id FROM document_folders WHERE Name = @Name COLLATE NOCASE AND Id <> @Id", f);
+        if (clash is not null) throw new ArgumentException($"A folder \"{f.Name}\" already exists.");
+        if (f.Id == 0)
+        {
+            f.SortOrder = f.SortOrder != 0 ? f.SortOrder : _conn.ExecuteScalar<int>("SELECT IFNULL(MAX(SortOrder), 0) + 1 FROM document_folders");
+            f.Id = _conn.ExecuteScalar<long>("INSERT INTO document_folders (Name, SortOrder) VALUES (@Name, @SortOrder); SELECT last_insert_rowid();", f);
+        }
+        else _conn.Execute("UPDATE document_folders SET Name=@Name, SortOrder=@SortOrder WHERE Id=@Id", f);
+        return f;
+    }
+
+    /// <summary>Deletes a folder; its documents move to <paramref name="moveToId"/>.</summary>
+    public void DeleteDocumentFolder(long id, long moveToId)
+    {
+        if (id == moveToId) throw new ArgumentException("The documents must move to another folder.");
+        using var tx = _conn.BeginTransaction();
+        _conn.Execute("UPDATE documents SET FolderId = @moveToId WHERE FolderId = @id", new { id, moveToId }, tx);
+        _conn.Execute("DELETE FROM document_folders WHERE Id = @id", new { id }, tx);
+        tx.Commit();
+    }
+
+    public List<DocumentInfo> GetDocuments()
+    {
+        var docs = _conn.Query<DocumentInfo>("SELECT * FROM documents ORDER BY Name COLLATE NOCASE").ToList();
+        var byId = docs.ToDictionary(d => d.Id);
+        foreach (var e in _conn.Query<(long DocumentId, string Guid, string? Name, string? FmCode)>(
+                     "SELECT DocumentId, Guid, Name, FmCode FROM document_elements ORDER BY DocumentId, rowid"))
+            if (byId.TryGetValue(e.DocumentId, out var d))
+                d.Elements.Add(new OrderElement { Guid = e.Guid, Name = e.Name, FmCode = e.FmCode });
+        return docs;
+    }
+
+    public DocumentInfo SaveDocument(DocumentInfo d)
+    {
+        if (string.IsNullOrWhiteSpace(d.Path)) throw new ArgumentException("The document file is required.");
+        d.Name = string.IsNullOrWhiteSpace(d.Name) ? Path.GetFileName(d.Path.Replace('\\', '/')) : d.Name.Trim();
+        if (d.AddedAt == default) d.AddedAt = DateTime.Today;
+        using var tx = _conn.BeginTransaction();
+        if (d.Id == 0)
+            d.Id = _conn.ExecuteScalar<long>("""
+                INSERT INTO documents (FolderId, Name, Path, AddedAt, ExpiresAt, Note) VALUES (@FolderId, @Name, @Path, @AddedAt, @ExpiresAt, @Note);
+                SELECT last_insert_rowid();
+                """, d, tx);
+        else
+            _conn.Execute("UPDATE documents SET FolderId=@FolderId, Name=@Name, Path=@Path, AddedAt=@AddedAt, ExpiresAt=@ExpiresAt, Note=@Note WHERE Id=@Id", d, tx);
+        _conn.Execute("DELETE FROM document_elements WHERE DocumentId = @Id", d, tx);
+        foreach (var e in d.Elements.Where(e => !string.IsNullOrEmpty(e.Guid)).DistinctBy(e => e.Guid))
+            _conn.Execute("INSERT INTO document_elements (DocumentId, Guid, Name, FmCode) VALUES (@DocumentId, @Guid, @Name, @FmCode)",
+                new { DocumentId = d.Id, e.Guid, e.Name, e.FmCode }, tx);
+        tx.Commit();
+        return d;
+    }
+
+    public void DeleteDocument(long id) => _conn.Execute("DELETE FROM documents WHERE Id = @id", new { id });
+
+    /// <summary>Documents attached to a work order.</summary>
+    public List<long> GetOrderDocumentIds(long orderId) =>
+        _conn.Query<long>("SELECT DocumentId FROM order_documents WHERE OrderId = @orderId ORDER BY rowid", new { orderId }).ToList();
+
+    /// <summary>Work orders a document is attached to.</summary>
+    public List<long> GetDocumentOrderIds(long documentId) =>
+        _conn.Query<long>("SELECT OrderId FROM order_documents WHERE DocumentId = @documentId", new { documentId }).ToList();
+
+    /// <summary>All attachments as (order, document) pairs.</summary>
+    public List<(long OrderId, long DocumentId)> GetOrderDocuments() =>
+        _conn.Query<(long, long)>("SELECT OrderId, DocumentId FROM order_documents ORDER BY rowid").ToList();
+
+    public void SetOrderDocuments(long orderId, IEnumerable<long> documentIds)
+    {
+        using var tx = _conn.BeginTransaction();
+        _conn.Execute("DELETE FROM order_documents WHERE OrderId = @orderId", new { orderId }, tx);
+        foreach (var id in documentIds.Distinct())
+            _conn.Execute("INSERT OR IGNORE INTO order_documents (OrderId, DocumentId) VALUES (@orderId, @id)", new { orderId, id }, tx);
+        tx.Commit();
     }
 
     public void DeleteWorkOrder(long id)

@@ -63,6 +63,8 @@ public partial class ModelView : UserControl
     public event Action<WorkOrder>? OpenOrderRequested;
     /// <summary>A new order, filled in from the selected element(s).</summary>
     public event Action<WorkOrder>? NewOrderRequested;
+    /// <summary>Asks the main window to show a document on the Documentation tab.</summary>
+    public event Action<DocumentInfo>? OpenDocumentRequested;
 
     // For tests
     internal bool IsModelLoaded => _model is not null;
@@ -630,6 +632,7 @@ public partial class ModelView : UserControl
             PropertyGroups.ItemsSource = null;
             _shownGroups = Array.Empty<PropertyGroup>();
             OrdersList.ItemsSource = null;
+            DocumentsList.ItemsSource = null;
             return;
         }
 
@@ -649,6 +652,13 @@ public partial class ModelView : UserControl
             : _vm.OrdersForElement(el.GlobalId).Select(o => new WorkOrderRow(o, MainViewModel.Today)).ToList();
         OrdersList.ItemsSource = orders;
         NoOrdersText.Visibility = orders.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        var docs = string.IsNullOrEmpty(el.GlobalId) || _vm is null
+            ? new List<DocumentRow>()
+            : _vm.Documents.ForElement(el.GlobalId).OrderBy(d => d.FolderName).ThenBy(d => d.Name).ToList();
+        DocumentsList.ItemsSource = docs;
+        NoDocumentsText.Visibility = docs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        LinkDocumentButton.Visibility = IsPicking || string.IsNullOrEmpty(el.GlobalId) ? Visibility.Collapsed : Visibility.Visible;
 
         try
         {
@@ -680,7 +690,7 @@ public partial class ModelView : UserControl
 
     private OrderElement ToOrderElement(ElementInfo el) => new() { Guid = el.GlobalId, Name = el.LongName, FmCode = FmCodeOf(el) };
 
-    private List<OrderElement> SelectedOrderElements() => _model is null
+    internal List<OrderElement> SelectedOrderElements() => _model is null
         ? new()
         : _selection.Select(l => _model.Find(l)).OfType<ElementInfo>()
             .Where(e => !string.IsNullOrEmpty(e.GlobalId)).Select(ToOrderElement).ToList();
@@ -716,6 +726,54 @@ public partial class ModelView : UserControl
     }
 
     private void LinkSelection_Click(object sender, RoutedEventArgs e) => LinkToExistingOrder(SelectedOrderElements());
+
+    // ---------- Documents of the element ----------
+    private void Document_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: DocumentInfo d } && _vm is not null) DocumentUi.Open(Owner, _vm, d);
+    }
+
+    private void DocumentOpen_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: DocumentInfo d } && _vm is not null) DocumentUi.Open(Owner, _vm, d);
+    }
+
+    private void DocumentShow_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: DocumentInfo d }) OpenDocumentRequested?.Invoke(d);
+    }
+
+    private void DocumentUnlink_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: DocumentInfo d } || Focused is not { } el || _vm is null) return;
+        d.Elements.RemoveAll(x => x.Guid == el.GlobalId);
+        try { _vm.Documents.Save(d); }
+        catch (Exception ex) { Ui.Show(Owner, ex.Message, "Documents", MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+
+    private void LinkDocument_Click(object sender, RoutedEventArgs e)
+    {
+        if (Focused is not { } el || _vm?.Db is null) return;
+        var linked = _vm.Documents.ForElement(el.GlobalId).Select(r => r.Document.Id);
+        var dlg = new DocumentPickerDialog(_vm, $"Link documents to {el.DisplayName}", linked) { Owner = Owner };
+        if (dlg.ShowDialog() != true) return;
+        LinkDocuments(el, dlg.Result);
+    }
+
+    /// <summary>Links documents to an element (also used by tests).</summary>
+    internal int LinkDocuments(ElementInfo el, IEnumerable<DocumentInfo> docs)
+    {
+        if (_vm is null) return 0;
+        var link = ToOrderElement(el);
+        var n = 0;
+        try
+        {
+            foreach (var d in docs.ToList()) n += _vm.Documents.LinkElements(d, new[] { link });
+            StatusText.Text = $"{n} document(s) linked to {el.DisplayName}.";
+        }
+        catch (Exception ex) { Ui.Show(Owner, ex.Message, "Documents", MessageBoxButton.OK, MessageBoxImage.Error); }
+        return n;
+    }
 
     private void LinkToExistingOrder(List<OrderElement> elements)
     {

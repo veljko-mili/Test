@@ -101,6 +101,9 @@ public class WorkOrder
 
     public List<OrderElement> Elements { get; set; } = new();
 
+    /// <summary>Attached documents to save with the order; null = leave the attachments as they are.</summary>
+    public List<long>? DocumentIds { get; set; }
+
     public Recurrence Recurrence
     {
         get => new(RepeatUnit, RepeatEvery);
@@ -119,6 +122,7 @@ public class WorkOrder
     {
         var c = (WorkOrder)MemberwiseClone();
         c.Elements = Elements.Select(e => e.Clone()).ToList();
+        c.DocumentIds = DocumentIds?.ToList();
         return c;
     }
 }

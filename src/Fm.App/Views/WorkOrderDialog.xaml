@@ -89,6 +89,37 @@
                 </StackPanel>
             </Border>
 
+            <!-- Attached documents -->
+            <Border Background="{StaticResource PageBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                    CornerRadius="6" Padding="8" Margin="0,8,0,0" AllowDrop="True" DragOver="Documents_DragOver" Drop="Documents_Drop"
+                    ToolTip="Drag files here to attach them">
+                <StackPanel>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="📎 Attach…" Margin="0" Click="AttachDocument_Click"
+                                ToolTip="Attach documents from the project, or add new files (they go to the Work orders folder)"/>
+                        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="{Binding DocumentsTitle}"/>
+                    </DockPanel>
+                    <ItemsControl x:Name="DocumentsList" ItemsSource="{Binding Documents}" Margin="0,6,0,0" MaxHeight="120">
+                        <ItemsControl.Template>
+                            <ControlTemplate TargetType="ItemsControl">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer>
+                            </ControlTemplate>
+                        </ItemsControl.Template>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="0,1">
+                                    <Button DockPanel.Dock="Right" Content="✕" MinWidth="0" Padding="6,0" Margin="0" ToolTip="Detach (the document stays in the project)"
+                                            Click="RemoveDocument_Click" Tag="{Binding}"/>
+                                    <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                        <Run Text="{Binding Icon, Mode=OneWay}"/><Run Text=" "/><Hyperlink Click="OpenDocument_Click" Tag="{Binding}"><Run Text="{Binding Name, Mode=OneWay}"/></Hyperlink><Run Text="  "/><Run Text="{Binding FolderName, Mode=OneWay}" Foreground="{StaticResource MutedBrush}"/>
+                                    </TextBlock>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
             <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">

@@ -465,6 +465,133 @@ public class MainWindowTests
             Assert.Equal(allParts, mv.VisiblePartCount);
             mv.Viewport.Children.Add(mv.DrawingRoot);
 
+            // ---- v0.1.4: Documentation ----
+            var incoming = Path.Combine(folder, "incoming");
+            Directory.CreateDirectory(incoming);
+            string NewFile(string name, int kb = 40)
+            {
+                var path = Path.Combine(incoming, name);
+                File.WriteAllBytes(path, new byte[kb * 1024]);
+                return path;
+            }
+            var manualFile = NewFile("AHU-1 manual.pdf", 2300);
+            var warrantyFile = NewFile("Boiler warranty.pdf");
+            var certFile = NewFile("Fire certificate.docx");
+            var photoFile = NewFile("Roof photo.jpg", 900);
+            var invoiceFile = NewFile("Invoice.pdf");
+            var docs = vm.Documents;
+            var dv = w.DocumentsView;
+            DocumentFolder FolderNamed(string n) => docs.AllFolders.Single(f => f.Name == n);
+            DocumentInfo Doc(long id) => docs.AllDocuments.Single(d => d.Id == id);
+
+            w.Tabs.SelectedItem = w.DocumentsTab;
+            Pump(300);
+            Assert.Equal(8, docs.AllFolders.Count);
+            Assert.Equal(Visibility.Visible, dv.DropHint.Visibility);
+            Screenshot((FrameworkElement)w.Content, "17-documentation-empty");
+
+            docs.SelectedFolder = docs.Folders.Single(f => f.Name == "Manuals");
+            var manualId = Assert.Single(dv.AddFiles(new[] { manualFile })).Id;
+            Assert.True(File.Exists(Path.Combine(folder, "Documents", "Manuals", "AHU-1 manual.pdf")));
+            var warrantyId = Assert.Single(dv.AddFiles(new[] { warrantyFile }, FolderNamed("Warranties"))).Id;
+            var certId = Assert.Single(dv.AddFiles(new[] { certFile }, FolderNamed("Certificates"))).Id;
+            dv.AddFiles(new[] { photoFile }, FolderNamed("Photos"));
+            Assert.Equal(4, docs.AllDocuments.Count);
+            // The same name in the same folder: replaced (test mode answers Yes), links and expiry kept
+            dv.SetExpiry(Doc(manualId), today.AddYears(2));
+            var replaced = Assert.Single(dv.AddFiles(new[] { manualFile }, FolderNamed("Manuals")));
+            Assert.Equal(manualId, replaced.Id);
+            Assert.Equal(4, docs.AllDocuments.Count);
+            Assert.Equal(today.AddYears(2), Doc(manualId).ExpiresAt);
+
+            // Expiry: one expires in 10 days, one expired 5 days ago
+            dv.SetExpiry(Doc(warrantyId), today.AddDays(10));
+            dv.SetExpiry(Doc(certId), today.AddDays(-5));
+            Assert.Equal(2, docs.Expiring.Count);
+            Assert.True(docs.Expiring[0].IsExpired);
+            Assert.True(docs.HasExpiring);
+
+            // Links to model elements: from the element's Properties and from the model selection
+            Assert.Equal(1, mv.LinkDocuments(aWall, new[] { Doc(manualId) }));
+            mv.SetSelection(new[] { roof.Label });
+            Assert.Equal(1, docs.LinkElements(Doc(certId), mv.SelectedOrderElements()));
+            Assert.Single(docs.ForElement(aWall.GlobalId));
+            Assert.Equal("AHU-1 manual.pdf", docs.ForElement(aWall.GlobalId).Single().Name);
+            Assert.NotNull(Doc(manualId).Elements.Single().FmCode ?? Doc(manualId).Elements.Single().Name);
+
+            // Attachments to a work order: a new file goes to "Work orders" as "#N name"
+            var leak = vm.AllOrders.Single(o => o.Title == "Water leak in the toilet");
+            var od2 = new WorkOrderDialog(leak, null, vm) { ShowActivated = false };
+            od2.Show(); Pump();
+            od2.AttachNewFiles(new[] { invoiceFile });
+            od2.AttachDocuments(new[] { Doc(warrantyId) });
+            Assert.Equal(2, od2.AttachedDocumentCount);
+            Assert.True(File.Exists(Path.Combine(folder, "Documents", "Work orders", $"#{leak.Number} Invoice.pdf")));
+            Pump(200);
+            Screenshot((FrameworkElement)od2.Content, "19-order-documents");
+            var savedLeak = od2.SaveForTests();
+            od2.Close();
+            vm.SaveOrder(savedLeak!);
+            Assert.Equal(2, docs.ForOrder(leak.Id).Count);
+            Assert.Equal($"#{leak.Number}", docs.Row(Doc(warrantyId)).OrdersText);
+
+            // The element's Properties show its documents
+            w.Tabs.SelectedItem = w.ModelTab;
+            mv.SetSelection(new[] { aWall.Label });
+            mv.RightTabs.SelectedItem = mv.PropertiesTab;
+            Pump(400);
+            Assert.Single(((System.Collections.IEnumerable)mv.DocumentsList.ItemsSource).Cast<object>());
+            Screenshot((FrameworkElement)w.Content, "18-model-documents");
+            mv.ClearSelection_ForTests();
+
+            // Search
+            w.Tabs.SelectedItem = w.DocumentsTab;
+            docs.SelectedFolder = docs.Folders[0];
+            docs.Search = "warranty";
+            Assert.Single(docs.Documents);
+            docs.Search = "";
+            docs.ExpiringOnly = true;
+            Assert.Equal(2, docs.Documents.Count);
+            docs.ExpiringOnly = false;
+            Assert.Equal(5, docs.Documents.Count);
+
+            // Folders: new, move, rename, delete (documents go to Other)
+            var fire = vm.Db!.SaveDocumentFolder(new DocumentFolder { Name = "Fire safety" });
+            vm.NotifyChanged();
+            dv.MoveTo(Doc(certId), fire);
+            Assert.True(File.Exists(Path.Combine(folder, "Documents", "Fire safety", "Fire certificate.docx")));
+            dv.RenameFolder(docs.AllFolders.Single(f => f.Id == fire.Id), "Fire protection");
+            Assert.True(File.Exists(docs.FullPath(Doc(certId))));
+            Assert.Contains("Fire protection", Doc(certId).Path);
+            dv.DeleteFolder(docs.AllFolders.Single(f => f.Id == fire.Id));
+            Assert.Equal(DocumentFolder.Other, docs.AllFolders.Single(f => f.Id == Doc(certId).FolderId).Name);
+            Assert.True(File.Exists(docs.FullPath(Doc(certId))));
+            Assert.Equal(today.AddDays(-5), Doc(certId).ExpiresAt); // the expiry date stays
+            Assert.Single(Doc(certId).Elements);
+
+            // Open (nothing starts in test mode)
+            DocumentUi.LastOpened = null;
+            DocumentUi.Open(w, vm, Doc(manualId));
+            Assert.EndsWith("AHU-1 manual.pdf", DocumentUi.LastOpened);
+
+            // Picker dialog
+            var pick = new DocumentPickerDialog(vm, $"Link documents to {aWall.DisplayName}", new[] { manualId }) { ShowActivated = false };
+            pick.Show();
+            pick.Check(warrantyId);
+            Pump(300);
+            Screenshot((FrameworkElement)pick.Content, "20-document-picker");
+            pick.Close();
+
+            docs.SelectedFolder = docs.Folders[0];
+            docs.SelectedDocument = docs.Documents.Single(r => r.Document.Id == warrantyId);
+            Pump(400);
+            Screenshot((FrameworkElement)w.Content, "17-documentation");
+            w.Tabs.SelectedItem = w.Tabs.Items[0];
+            Pump(400);
+            Screenshot((FrameworkElement)w.Content, "21-overview-documents");
+            w.Tabs.SelectedItem = w.ModelTab;
+            Pump(200);
+
             // Models tab: what is loaded, then an update to a new export and back to the earlier version
             w.ModelView.RightTabs.SelectedItem = w.ModelView.ModelsTab;
             PumpUntil(() => w.ModelView.Summary is not null, TimeSpan.FromMinutes(1));

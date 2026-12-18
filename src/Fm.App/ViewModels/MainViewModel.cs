@@ -79,6 +79,7 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<AssigneeFilter> AssigneeFilters { get; } = new() { AssigneeFilter.All };
 
     public PeopleViewModel People { get; }
+    public DocumentsViewModel Documents { get; }
 
     public IReadOnlyList<Option<int>> StatusFilters { get; } =
         new[] { new Option<int>(FilterOpen, "Open"), new Option<int>(FilterAll, "All"), new Option<int>(FilterRecurring, "Recurring (open)") }
@@ -92,6 +93,7 @@ public partial class MainViewModel : ObservableObject
     {
         _statusFilter = StatusFilters[0];
         People = new PeopleViewModel(this);
+        Documents = new DocumentsViewModel(this);
     }
 
     public IReadOnlyList<WorkOrder> AllOrders => _orders;
@@ -270,6 +272,7 @@ public partial class MainViewModel : ObservableObject
         RebuildAssigneeFilters();
         ApplyOrderFilter();
         People.Refresh();
+        Documents.Refresh();
         OnPropertyChanged(nameof(KnownLocations));
         OnPropertyChanged(nameof(KnownEquipment));
         DataChanged?.Invoke();
@@ -338,9 +341,13 @@ public partial class MainViewModel : ObservableObject
     {
         var hadNext = o.NextOrderId;
         Db!.SaveWorkOrder(o);
+        if (o.DocumentIds is { } docs) Db.SetOrderDocuments(o.Id, docs);
         Refresh();
         return hadNext is null && o.NextOrderId is { } id ? _orders.FirstOrDefault(x => x.Id == id) : null;
     }
+
+    /// <summary>Reloads everything after a change made directly in the database.</summary>
+    public void NotifyChanged() => Refresh();
 
     public void DeleteOrder(WorkOrder o) { Db!.DeleteWorkOrder(o.Id); Refresh(); }
 

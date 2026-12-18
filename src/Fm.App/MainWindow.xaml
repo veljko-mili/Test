@@ -202,6 +202,31 @@
                                     <DataGridTextColumn Header="Assigned to" Binding="{Binding Assignee}" Width="*"/>
                                 </DataGrid.Columns>
                             </DataGrid>
+
+                            <StackPanel Visibility="{Binding Documents.HasExpiring, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="DOCUMENTS – EXPIRED OR EXPIRING IN 30 DAYS" Style="{StaticResource SectionTitle}"/>
+                                <DataGrid x:Name="ExpiringGrid" ItemsSource="{Binding Documents.Expiring}" MaxHeight="260"
+                                          MouseDoubleClick="ExpiringGrid_DoubleClick">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="" Binding="{Binding Icon}" Width="30"/>
+                                        <DataGridTextColumn Header="Document" Binding="{Binding Name}" Width="2*"/>
+                                        <DataGridTextColumn Header="Folder" Binding="{Binding FolderName}" Width="*"/>
+                                        <DataGridTextColumn Header="Expires" Binding="{Binding ExpiresAt, StringFormat=d}" Width="100"/>
+                                        <DataGridTextColumn Header="" Binding="{Binding StatusText}" Width="120">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                    <Setter Property="Foreground" Value="{StaticResource OrangeBrush}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsExpired}" Value="True"><Setter Property="Foreground" Value="{StaticResource RedBrush}"/></DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="Model" Binding="{Binding ElementsText}" Width="60"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>
@@ -331,6 +356,11 @@
                 <!-- MODEL -->
                 <TabItem x:Name="ModelTab" Header="  🧊 Model  ">
                     <views:ModelView x:Name="ModelView"/>
+                </TabItem>
+
+                <!-- DOCUMENTATION -->
+                <TabItem x:Name="DocumentsTab" Header="  📁 Documentation  ">
+                    <views:DocumentsView x:Name="DocumentsView" DataContext="{Binding Documents}"/>
                 </TabItem>
             </TabControl>
         </Grid>

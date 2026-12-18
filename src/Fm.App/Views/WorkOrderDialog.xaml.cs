@@ -27,6 +27,10 @@ public sealed partial class WorkOrderEditor : ObservableObject
         CostText = order.Cost?.ToString("0.##", CultureInfo.CurrentCulture) ?? "";
         Elements = new ObservableCollection<OrderElement>(order.Elements);
         Elements.CollectionChanged += (_, _) => { OnPropertyChanged(nameof(HasElements)); OnPropertyChanged(nameof(ElementsTitle)); };
+        var docIds = order.DocumentIds ?? (order.Id == 0 ? new List<long>() : vm.Documents.ForOrder(order.Id).Select(d => d.Id).ToList());
+        Documents = new ObservableCollection<DocumentRow>(docIds
+            .Select(id => vm.Documents.AllDocuments.FirstOrDefault(d => d.Id == id)).OfType<DocumentInfo>().Select(vm.Documents.Row));
+        Documents.CollectionChanged += (_, _) => OnPropertyChanged(nameof(DocumentsTitle));
 
         Companies = new[] { new Option<long?>(null, "(not assigned)") }
             .Concat(vm.Companies.Select(c => new Option<long?>(c.Id, c.Name))).ToList();
@@ -48,6 +52,13 @@ public sealed partial class WorkOrderEditor : ObservableObject
     public string CostText { get; set; }
     public ObservableCollection<OrderElement> Elements { get; }
     public bool HasElements => Elements.Count > 0;
+    public ObservableCollection<DocumentRow> Documents { get; }
+    public string DocumentsTitle => Documents.Count switch
+    {
+        0 => "No attached documents",
+        1 => "1 attached document",
+        var n => $"{n} attached documents",
+    };
     public string ElementsTitle => Elements.Count switch
     {
         0 => "Not linked to the model",
@@ -129,6 +140,7 @@ public enum WorkOrderDialogResult { Cancelled, Saved, Deleted, ShowInModel, Pick
 public partial class WorkOrderDialog : Window
 {
     private readonly WorkOrderEditor _editor;
+    private readonly MainViewModel _vm;
 
     public WorkOrderDialogResult Outcome { get; private set; } = WorkOrderDialogResult.Cancelled;
     /// <summary>The edited copy of the order (the original is unchanged until it is saved).</summary>
@@ -139,6 +151,7 @@ public partial class WorkOrderDialog : Window
     public WorkOrderDialog(WorkOrder original, WorkOrder? draft, MainViewModel vm)
     {
         InitializeComponent();
+        _vm = vm;
         _editor = new WorkOrderEditor((draft ?? original).Clone(), vm);
         DataContext = _editor;
 
@@ -185,6 +198,68 @@ public partial class WorkOrderDialog : Window
         o.CompanyId = _editor.CompanyId;
         o.PersonId = _editor.CompanyId is null ? null : _editor.PersonId;
         o.Elements = _editor.Elements.ToList();
+        o.DocumentIds = _editor.Documents.Select(d => d.Document.Id).ToList();
+    }
+
+    // ----- Documents -----
+    /// <summary>The number the order has (or will get when it is saved).</summary>
+    private int OrderNumber => _editor.Order.Number > 0 ? _editor.Order.Number
+        : (_vm.AllOrders.Count == 0 ? 0 : _vm.AllOrders.Max(o => o.Number)) + 1;
+
+    private void AttachDocument_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm.Documents.Library is not { } lib) return;
+        var dlg = new DocumentPickerDialog(_vm, $"Attach documents to order #{OrderNumber}",
+            _editor.Documents.Select(d => d.Document.Id), () => lib.WorkOrdersFolder(), $"#{OrderNumber} ", "Attach") { Owner = this };
+        if (dlg.ShowDialog() != true) return;
+        AttachDocuments(dlg.Result);
+    }
+
+    /// <summary>Adds documents to the order (saved with the order; also used by tests).</summary>
+    internal void AttachDocuments(IEnumerable<DocumentInfo> docs)
+    {
+        foreach (var d in docs)
+            if (_editor.Documents.All(x => x.Document.Id != d.Id))
+                _editor.Documents.Add(_vm.Documents.Row(_vm.Documents.AllDocuments.FirstOrDefault(x => x.Id == d.Id) ?? d));
+    }
+
+    /// <summary>Copies new files into the "Work orders" folder with the "#N " prefix and attaches them.</summary>
+    internal void AttachNewFiles(IEnumerable<string> files)
+    {
+        if (_vm.Documents.Library is not { } lib) return;
+        AttachDocuments(DocumentUi.AddFiles(this, _vm, files, lib.WorkOrdersFolder(), $"#{OrderNumber} "));
+    }
+
+    private void Documents_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void Documents_Drop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] files) AttachNewFiles(files);
+        e.Handled = true;
+    }
+
+    private void RemoveDocument_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: DocumentRow d }) _editor.Documents.Remove(d);
+    }
+
+    private void OpenDocument_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkContentElement { Tag: DocumentRow d }) DocumentUi.Open(this, _vm, d.Document);
+    }
+
+    internal int AttachedDocumentCount => _editor.Documents.Count;
+    /// <summary>What Save does, without closing the window (for tests).</summary>
+    internal WorkOrder? SaveForTests()
+    {
+        CommitFocusedField();
+        if (!Validate()) return null;
+        Apply();
+        return Result;
     }
 
     private void Save_Click(object sender, RoutedEventArgs e)
