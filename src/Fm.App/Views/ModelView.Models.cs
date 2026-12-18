@@ -134,19 +134,9 @@ public partial class ModelView
         if (_vm?.Db is not { } db || _model is null || Viewport.ActualWidth < 50 || Viewport.ActualHeight < 50) return;
         try
         {
-            const double scale = 0.5;
-            int w = (int)(Viewport.ActualWidth * scale), h = (int)(Viewport.ActualHeight * scale);
-            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
-            var visual = new DrawingVisual();
-            using (var dc = visual.RenderOpen())
-            {
-                dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, Viewport.ActualWidth, Viewport.ActualHeight));
-                // An absolute viewbox: the picture is what the view shows, not the bounds of the 3D content
-                var area = new Rect(0, 0, Viewport.Viewport.ActualWidth, Viewport.Viewport.ActualHeight);
-                var brush = new VisualBrush(Viewport.Viewport) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = area, Stretch = Stretch.Fill };
-                dc.DrawRectangle(brush, null, new Rect(0, 0, Viewport.ActualWidth, Viewport.ActualHeight));
-            }
-            rtb.Render(visual);
+            // Helix renders the camera's view (a brush of a Viewport3D would show the content bounds instead)
+            var full = HelixToolkit.Wpf.Viewport3DHelper.RenderBitmap(Viewport.Viewport, Brushes.White, 1);
+            var rtb = new System.Windows.Media.Imaging.TransformedBitmap(full, new ScaleTransform(0.5, 0.5));
             var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
             enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
             var file = ProjectCardThumbnail(db.FilePath);
