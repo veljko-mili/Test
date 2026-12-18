@@ -406,9 +406,6 @@ public class MainWindowTests
             Screenshot((FrameworkElement)w.Content, "13-models-versions");
             File.Delete(export2);
             Assert.True(File.Exists(ProjectCard.ThumbnailPath(project)), "No picture of the model for the start screen");
-            File.Copy(ProjectCard.ThumbnailPath(project), Path.Combine(ScreenshotDir(), "15-thumb-idle.png"), true);
-            w.ModelView.SaveThumbnail();
-            File.Copy(ProjectCard.ThumbnailPath(project), Path.Combine(ScreenshotDir(), "16-thumb-now.png"), true);
         }
 
         // Start screen: the project is a card with its numbers; a moved project shows a warning

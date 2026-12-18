@@ -101,7 +101,7 @@
                                                 <Border Height="130" CornerRadius="8,8,0,0" Background="#E9EDF2" ClipToBounds="True">
                                                     <Grid>
                                                         <TextBlock Text="🏢" FontSize="44" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.35"/>
-                                                        <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                                                        <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
                                                         <Button Content="{Binding PinGlyph}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4"
                                                                 MinWidth="0" Padding="6,0" FontSize="16" Background="#CCFFFFFF" BorderThickness="0"
                                                                 Foreground="#D4A106" Click="ProjectPin_Click" Tag="{Binding}" ToolTip="Pin to the top"/>
