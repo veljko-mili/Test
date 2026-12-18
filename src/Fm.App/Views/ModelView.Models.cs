@@ -129,7 +129,7 @@ public partial class ModelView
     }
 
     /// <summary>Saves a picture of the model for the project card on the start screen.</summary>
-    private void SaveThumbnail()
+    internal void SaveThumbnail()
     {
         if (_vm?.Db is not { } db || _model is null || Viewport.ActualWidth < 50 || Viewport.ActualHeight < 50) return;
         try
