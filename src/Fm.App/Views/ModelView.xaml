@@ -297,6 +297,17 @@
                         <TextBlock x:Name="NoSectionsText" DockPanel.Dock="Top" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
                                    Text="No sections. Click &quot;Add section&quot; and then a surface in the model: a wall, a floor or a sloped roof."/>
                         <ListBox x:Name="SectionList" BorderThickness="0" HorizontalContentAlignment="Stretch" SelectionChanged="SectionList_SelectionChanged">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="Padding" Value="4,2"/>
+                                    <Style.Triggers>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter Property="Background" Value="#DCEBFF"/>
+                                            <Setter Property="FontWeight" Value="SemiBold"/>
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <DockPanel Margin="0,2">

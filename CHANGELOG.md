@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.1.3
+
+### New – the 3D view works like Revit
+- **Sections**:
+  - **Section** in the toolbar (or "Add section" in the new **Sections** tab), then a click on a surface places a section there: on a wall, a floor or a sloped roof, following the surface exactly;
+  - several sections at once: only what is inside all of them is shown;
+  - the selected section is blue with two small arrows to drag it; they keep their size at any zoom, are never hidden by the model and light up under the mouse;
+  - the other sections are grey, without arrows;
+  - select a section by clicking its outline or its row in the list;
+  - the list has on/off, ⇄ to show the other side, 🗑 to delete, and double-click to rename;
+  - sections are not saved with the project.
+- **Mouse**:
+  - left drag rotates, right drag or the wheel button pans;
+  - Shift + right drag also rotates;
+  - **Shift + left drag selects with a box**: from left to right only elements fully inside, from right to left also those it touches;
+  - Ctrl adds to the selection.
+- **Right-click menu**:
+  - **Hide** and **Isolate** (also the keys H and I);
+  - **Show all**;
+  - **Select similar** (same Revit type, "Family and Type");
+  - Zoom to selection.
+
+  The status line shows "N hidden · Show all" while anything is hidden. Hidden elements are not saved.
+- **Edges**: thin dark lines on the edges of every element, so parts and neighbouring elements of the same colour can be told apart. **Edges** in the toolbar turns them off; for very large models (over 20,000 elements) they start off.
+- The element under the mouse **lights up**, so you see what a click will select.
+
+### Changed
+- The old section bar (X / Y / Z with a slider) is replaced by the sections above.
+
 ## v0.1.2
 
 ### Fixed
