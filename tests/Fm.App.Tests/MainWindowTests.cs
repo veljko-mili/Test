@@ -132,6 +132,38 @@ public class MainWindowTests
         return (t1, t2);
     }
 
+    private static double Fps(ModelView mv)
+    {
+        var t = mv.MeasureFps();
+        PumpUntil(() => t.IsCompleted, TimeSpan.FromMinutes(5));
+        return t.Result;
+    }
+
+    /// <summary>How smoothly the view turns: frames per second in several variants.</summary>
+    private static void MeasureTurning(MainWindow w, string name)
+    {
+        var mv = w.ModelView;
+        mv.FitSmart();
+        Pump(500);
+        Console.WriteLine($"=== Turning {name}: {mv.ScenePartCount} parts, {mv.EdgeSegmentCount} edge segments");
+        var normal = Fps(mv);
+        mv.ShowEdgeLines_ForTests(false);
+        Pump(200);
+        var noEdges = Fps(mv);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var merged = mv.BuildMergedScene();
+        Console.WriteLine($"Merged scene: {merged.Children.Count} meshes, built in {sw.Elapsed.TotalSeconds:0.00} s");
+        mv.ShowMergedScene_ForTests(merged);
+        Pump(500);
+        var mergedFps = Fps(mv);
+        mv.ShowEdgeLines_ForTests(true);
+        Pump(200);
+        var mergedEdges = Fps(mv);
+        mv.ShowMergedScene_ForTests(null);
+        Pump(500);
+        Console.WriteLine($"FPS {name}: now {normal:0.0} · without edges {noEdges:0.0} · merged {mergedFps:0.0} · merged + edges {mergedEdges:0.0}");
+    }
+
     private static string ScreenshotDir()
     {
         var dir = AppContext.BaseDirectory;
@@ -675,6 +707,7 @@ public class MainWindowTests
             {
                 vm.ImportModel(big);
                 MeasureOpening(w, "big model", TimeSpan.FromMinutes(15));
+                MeasureTurning(w, "big model");
                 Screenshot((FrameworkElement)w.Content, "22-big-model");
             }
         }
