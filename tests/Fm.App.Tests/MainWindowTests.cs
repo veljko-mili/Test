@@ -449,6 +449,7 @@ public class MainWindowTests
             Console.WriteLine($"Arrow on screen: {arrowNear:0.0} px, after zooming out {arrowFar:0.0} px; placed normal {placed!.Normal}");
             Assert.InRange(arrowNear, 25, 45);
             Assert.InRange(arrowFar, 25, 45);
+            Assert.True(mv.ArrowsVisible, "The selected section has no arrows");
             mv.FitSmart();
             Pump(500);
             mv.RightTabs.SelectedItem = mv.SectionsTab;

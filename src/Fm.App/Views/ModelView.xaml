@@ -113,6 +113,7 @@
                            Text="Load an IFC model exported from Revit&#x0a;(Revit: File → Export → IFC)"/>
                 <TextBlock x:Name="HintText" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" Foreground="{StaticResource MutedBrush}" FontSize="11"
                            IsHitTestVisible="False" Text="Left drag: rotate · Right drag: pan · Shift+right drag: rotate · Wheel: zoom · Click: select (Ctrl: add) · Shift+drag: box select · Right click: menu · Space: fit"/>
+                <Canvas x:Name="SectionOverlay" ClipToBounds="True"/>
                 <Canvas x:Name="SelectOverlay" IsHitTestVisible="False">
                     <Rectangle x:Name="SelectBox" Visibility="Collapsed" Stroke="#2F80FF" StrokeThickness="1" Fill="#1A2F80FF"/>
                 </Canvas>

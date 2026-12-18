@@ -22,7 +22,6 @@ public sealed partial class SectionPlane : ObservableObject
     internal ModelVisual3D Visual { get; } = new();
     internal Point3D[] Outline = Array.Empty<Point3D>();
     internal Point3D Center;
-    internal ArrowVisual3D? ArrowOut, ArrowIn;
 
     internal event Action<SectionPlane>? OnOffChanged;
     partial void OnIsOnChanged(bool value) => OnOffChanged?.Invoke(this);
@@ -37,7 +36,7 @@ public partial class ModelView
     private static readonly Color SectionBlue = Color.FromRgb(0x2F, 0x80, 0xFF);
     private static readonly Color SectionGrey = Color.FromRgb(0x8A, 0x93, 0x9E);
     private static readonly Color ArrowHover = Color.FromRgb(0xFF, 0x9F, 0x1C);
-    private const double ArrowPixels = 34, ArrowGapPixels = 5, ArrowDiameterPixels = 9, EdgePickPixels = 6;
+    private const double ArrowPixels = 34, ArrowGapPixels = 6, EdgePickPixels = 6;
 
     private readonly ObservableCollection<SectionPlane> _sections = new();
     private SectionPlane? _activeSection;
@@ -48,7 +47,9 @@ public partial class ModelView
     private SectionPlane? _dragSection;
     private Point3D _dragOrigin;
     private double _dragStart;
-    private ArrowVisual3D? _hoverArrow;
+    // The two arrows are drawn over the 3D view (always visible, always the same size)
+    private readonly System.Windows.Shapes.Path _arrowOut = NewArrow(), _arrowIn = NewArrow();
+    private double _arrowDrawnLength;
 
     // For tests
     internal IReadOnlyList<SectionPlane> Sections => _sections;
@@ -60,6 +61,13 @@ public partial class ModelView
         SectionList.ItemsSource = _sections;
         Viewport.CameraChanged += (_, _) => UpdateArrowSizes();
         Viewport.SizeChanged += (_, _) => UpdateArrowSizes();
+        foreach (var a in new[] { _arrowOut, _arrowIn })
+        {
+            SectionOverlay.Children.Add(a);
+            a.MouseEnter += (_, _) => a.Fill = new SolidColorBrush(ArrowHover);
+            a.MouseLeave += (_, _) => { if (_dragSection is null) a.Fill = new SolidColorBrush(SectionBlue); };
+            a.MouseLeftButtonDown += Arrow_MouseDown;
+        }
         UpdateSectionListHint();
     }
 
@@ -99,7 +107,6 @@ public partial class ModelView
         _sections.Clear();
         _sectionVisual.Children.Clear();
         _activeSection = null;
-        _hoverArrow = null;
         _sectionNumber = 0;
         if (SectionButton is not null) SectionButton.IsChecked = false;
         UpdateSectionListHint();
@@ -112,7 +119,6 @@ public partial class ModelView
         if (sec is { IsOn: false }) sec = null;
         var old = _activeSection;
         _activeSection = sec;
-        _hoverArrow = null;
         _syncingSectionList = true;
         try { SectionList.SelectedItem = sec; }
         finally { _syncingSectionList = false; }
@@ -205,13 +211,12 @@ public partial class ModelView
     {
         sec.Visual.Children.Clear();
         sec.Visual.Content = null;
-        sec.ArrowOut = sec.ArrowIn = null;
-        if (!sec.IsOn || _modelBox.IsEmpty) { sec.Outline = Array.Empty<Point3D>(); return; }
+        if (!sec.IsOn || _modelBox.IsEmpty) { sec.Outline = Array.Empty<Point3D>(); PlaceArrows(); return; }
 
         bool active = ReferenceEquals(sec, _activeSection);
         var outline = PlaneOutline(sec.Origin, sec.Normal, _modelBox);
         sec.Outline = outline;
-        if (outline.Length < 3) return;
+        if (outline.Length < 3) { PlaceArrows(); return; }
         sec.Center = new Point3D(outline.Average(p => p.X), outline.Average(p => p.Y), outline.Average(p => p.Z));
 
         var color = active ? SectionBlue : SectionGrey;
@@ -224,14 +229,7 @@ public partial class ModelView
         for (int i = 0; i < outline.Length; i++) { edge.Points.Add(outline[i]); edge.Points.Add(outline[(i + 1) % outline.Length]); }
         sec.Visual.Children.Add(edge);
 
-        if (active)
-        {
-            sec.ArrowOut = new ArrowVisual3D { Fill = new SolidColorBrush(SectionBlue), ThetaDiv = 24 };
-            sec.ArrowIn = new ArrowVisual3D { Fill = new SolidColorBrush(SectionBlue), ThetaDiv = 24 };
-            sec.Visual.Children.Add(sec.ArrowOut);
-            sec.Visual.Children.Add(sec.ArrowIn);
-            PlaceArrows(sec);
-        }
+        PlaceArrows();
     }
 
     /// <summary>Where the plane crosses the (slightly larger) model box: a convex polygon.</summary>
@@ -269,59 +267,76 @@ public partial class ModelView
         return poly.ToArray();
     }
 
-    /// <summary>World size of one pixel at a point (so the arrows keep their size on screen).</summary>
-    private double WorldPerPixel(Point3D at)
+    private static System.Windows.Shapes.Path NewArrow() => new()
     {
-        var w = Math.Max(1, Viewport.Viewport.ActualWidth);
-        switch (Viewport.Camera)
+        Fill = new SolidColorBrush(SectionBlue),
+        Stroke = Brushes.White,
+        StrokeThickness = 1,
+        Cursor = Cursors.Hand,
+        Visibility = Visibility.Collapsed,
+        ToolTip = "Drag to move the section",
+    };
+
+    /// <summary>
+    /// Puts the selected section's arrows at its centre, pointing both ways along its normal as seen on screen.
+    /// They are 2D shapes over the view, so the model never hides them and zooming does not change their size.
+    /// </summary>
+    private void PlaceArrows()
+    {
+        var sec = _activeSection;
+        bool show = sec is { IsOn: true } && sec.Outline.Length >= 3;
+        Point c = default;
+        Vector d = default;
+        if (show)
         {
-            case PerspectiveCamera pc:
-                var look = pc.LookDirection; look.Normalize();
-                var dist = Math.Max(0.01, Vector3D.DotProduct(at - pc.Position, look));
-                return 2 * dist * Math.Tan(pc.FieldOfView * Math.PI / 360) / w;
-            case OrthographicCamera oc:
-                return oc.Width / w;
-            default:
-                return 0.01;
+            c = Viewport3DHelper.Point3DtoPoint2D(Viewport.Viewport, sec!.Center);
+            var size = Math.Max(_modelBox.SizeX, Math.Max(_modelBox.SizeY, _modelBox.SizeZ)) * 0.05 + 0.01;
+            var tip = Viewport3DHelper.Point3DtoPoint2D(Viewport.Viewport, sec.Center + sec.Normal * size);
+            d = tip - c;
+            show = !double.IsNaN(c.X) && !double.IsNaN(tip.X) && d.Length > 1e-3;
+            if (show)
+            {
+                d.Normalize();
+                var offset = Viewport.Viewport.TranslatePoint(new Point(0, 0), SectionOverlay);
+                c += (Vector)offset;
+            }
         }
+        foreach (var (arrow, sign) in new[] { (_arrowOut, 1.0), (_arrowIn, -1.0) })
+        {
+            if (!show) { arrow.Visibility = Visibility.Collapsed; continue; }
+            arrow.Data = ArrowGeometry(c + d * sign * ArrowGapPixels, d * sign, ArrowPixels);
+            arrow.Visibility = Visibility.Visible;
+        }
+        _arrowDrawnLength = show ? ArrowPixels : 0;
     }
 
-    private void PlaceArrows(SectionPlane sec)
+    private static Geometry ArrowGeometry(Point start, Vector dir, double length)
     {
-        if (sec.ArrowOut is null || sec.ArrowIn is null) return;
-        var k = WorldPerPixel(sec.Center);
-        var n = sec.Normal;
-        double gap = ArrowGapPixels * k, len = ArrowPixels * k, dia = ArrowDiameterPixels * k;
-        foreach (var (arrow, dir) in new[] { (sec.ArrowOut, n), (sec.ArrowIn, -n) })
-        {
-            arrow.Diameter = dia;
-            arrow.HeadLength = 1.6;
-            arrow.Point1 = sec.Center + dir * gap;
-            arrow.Point2 = sec.Center + dir * (gap + len);
-        }
+        const double shaft = 2, head = 7, headLength = 12;
+        var side = new Vector(-dir.Y, dir.X);
+        var neck = start + dir * (length - headLength);
+        var tip = start + dir * length;
+        var fig = new PathFigure { StartPoint = start - side * shaft, IsClosed = true, IsFilled = true };
+        foreach (var p in new[] { neck - side * shaft, neck - side * head, tip, neck + side * head, neck + side * shaft, start + side * shaft })
+            fig.Segments.Add(new System.Windows.Media.LineSegment(p, true));
+        var g = new PathGeometry(new[] { fig });
+        g.Freeze();
+        return g;
     }
 
-    private void UpdateArrowSizes()
-    {
-        if (_activeSection is { } s) PlaceArrows(s);
-    }
+    private void UpdateArrowSizes() => PlaceArrows();
 
     // ---------- Mouse ----------
 
-    private ArrowVisual3D? ArrowAt(Point p)
+    private void Arrow_MouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (_activeSection is not { ArrowOut: { } a, ArrowIn: { } b }) return null;
-        ArrowVisual3D? found = null;
-        VisualTreeHelper.HitTest(Viewport.Viewport, null, r =>
-        {
-            if (ReferenceEquals(r.VisualHit, a) || ReferenceEquals(r.VisualHit, b))
-            {
-                found = (ArrowVisual3D)r.VisualHit;
-                return HitTestResultBehavior.Stop;
-            }
-            return HitTestResultBehavior.Continue;
-        }, new PointHitTestParameters(p));
-        return found;
+        if (_activeSection is not { } sec) return;
+        if (AlongNormal(sec, e.GetPosition(Viewport.Viewport)) is not { } t) return;
+        _dragSection = sec;
+        _dragOrigin = sec.Origin;
+        _dragStart = t;
+        Viewport.CaptureMouse();
+        e.Handled = true;
     }
 
     /// <summary>The section whose outline is under the mouse (within a few pixels).</summary>
@@ -351,20 +366,7 @@ public partial class ModelView
         return (p - (a + ab * t)).Length;
     }
 
-    /// <summary>Starts dragging the selected section when one of its arrows is pressed.</summary>
-    private bool SectionMouseDown(MouseButtonEventArgs e)
-    {
-        if (e.ChangedButton != MouseButton.Left || _activeSection is not { } sec) return false;
-        var p = e.GetPosition(Viewport.Viewport);
-        if (ArrowAt(p) is null) return false;
-        if (AlongNormal(sec, p) is not { } t) return false;
-        _dragSection = sec;
-        _dragOrigin = sec.Origin;
-        _dragStart = t;
-        Viewport.CaptureMouse();
-        e.Handled = true; // do not rotate the view
-        return true;
-    }
+    private static bool SectionMouseDown(MouseButtonEventArgs e) => false; // the arrows handle their own press
 
     /// <summary>Position along the section's normal (through its centre) nearest to the mouse ray.</summary>
     private double? AlongNormal(SectionPlane sec, Point p)
@@ -402,15 +404,8 @@ public partial class ModelView
         }
 
         if (Mouse.LeftButton == MouseButtonState.Pressed || Mouse.RightButton == MouseButtonState.Pressed) return false;
-        var arrow = ArrowAt(p);
-        if (!ReferenceEquals(arrow, _hoverArrow))
-        {
-            if (_hoverArrow is not null) _hoverArrow.Fill = new SolidColorBrush(SectionBlue);
-            _hoverArrow = arrow;
-            if (arrow is not null) arrow.Fill = new SolidColorBrush(ArrowHover);
-        }
         if (SectionButton.IsChecked == true) Viewport.Cursor = Cursors.Cross;
-        else Viewport.Cursor = arrow is not null || SectionEdgeAt(p) is not null ? Cursors.Hand : null;
+        else Viewport.Cursor = SectionEdgeAt(p) is not null ? Cursors.Hand : null;
         return false;
     }
 
@@ -440,6 +435,8 @@ public partial class ModelView
         if (_dragSection is null) return;
         _dragSection = null;
         Viewport.ReleaseMouseCapture();
+        foreach (var a in new[] { _arrowOut, _arrowIn })
+            if (!a.IsMouseOver) a.Fill = new SolidColorBrush(SectionBlue);
     }
 
     /// <summary>
@@ -502,13 +499,8 @@ public partial class ModelView
     }
 
     /// <summary>For tests: length of the selected section's arrow on screen, in pixels.</summary>
-    internal double ArrowPixelLength()
-    {
-        if (_activeSection?.ArrowOut is not { } a) return 0;
-        var p1 = Viewport3DHelper.Point3DtoPoint2D(Viewport.Viewport, a.Point1);
-        var p2 = Viewport3DHelper.Point3DtoPoint2D(Viewport.Viewport, a.Point2);
-        return (p2 - p1).Length;
-    }
+    internal double ArrowPixelLength() => _arrowDrawnLength;
+    internal bool ArrowsVisible => _arrowOut.Visibility == Visibility.Visible;
 
     /// <summary>For tests: places a section across the model along an axis (0 = X, 1 = Y, 2 = Z).</summary>
     internal SectionPlane SetSection(int axis, double fraction, bool flip = false)
