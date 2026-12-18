@@ -8,10 +8,14 @@ A Windows desktop program for facility-management maintenance tracking, with the
 - **Work orders**: one place for everything (repairs, inspections, preventive work). Each order has a type, priority, status, location, due date, company and person, cost and notes. You can search, filter, and export to Excel (CSV).
 - **Recurring orders**: weekly, monthly, every 3 or 6 months, yearly, or every N days, weeks or months. When an order is marked Done, the next one is created automatically.
 - **People**: a card for each company with its own people. A company that takes over the facility can add and change its own people. Orders are assigned to a company and, optionally, a person.
+- **Start screen**: a card for each project with its open, urgent and overdue orders and a picture of the model; pin the ones you use most.
 - **3D model (IFC)**:
-  - an element tree by level and category, and element properties (Revit parameters);
+  - an element tree by level and category, and element properties (Revit parameters) with search;
   - elements with open orders are coloured by priority;
-  - "Show in model" from an order.
+  - "Show in model" from an order;
+  - Space zooms to the selection (or the whole model), and the view rotates around the selection;
+  - plan view cut like a Revit view range, a movable section plane, and the grid on/off;
+  - Models tab: what is loaded, **Update** to a new export with a change report, and the last 3 versions to go back to.
 - **Linking orders to elements**: one order can have many elements. You can link them in several ways:
   - Ctrl+click in 3D;
   - tree checkboxes;

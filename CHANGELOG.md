@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.1.2
+
+### Fixed
+- **DWG plans no longer freeze the program.** The plan is read and prepared in the background, small details are simplified, and lines stay sharp at every zoom. The window stays usable while a plan loads.
+- "1 shape skipped" instead of "1 shapes".
+
+### New
+- **Space = Fit**: with nothing selected it shows the whole model (in plan view, the level); with a selection it zooms to it. The Fit button does the same. Space still types a space in text boxes.
+- **Rotation centre**: the view rotates around the selected element(s), or around the model when nothing is selected.
+- **Plan view like a Revit view range**: everything between the level and the cut height (1 m by default, editable and saved per project) is shown, cut walls show dark, including elements of other levels in that range. The DWG lies at the cut height.
+- **Section**: one plane along X, Y or Z, moved with the slider or by dragging the blue arrows in 3D; ⇄ shows the other side.
+- **Grid** on/off for the Revit grid lines.
+- **Right panel tabs: Properties / Models / Drawings.** Clicking an element opens Properties. Properties has a search box, and a note when the IFC has no Revit property sets.
+- **Models tab**:
+  - file, size, IFC schema, the application that exported it, element and level counts;
+  - which elements are incomplete because a 3D shape could not be built, with a link to the 3D log;
+  - a warning when the IFC was exported without Revit property sets;
+  - **Update…** to a new export, with a report of added, removed and changed elements (removed elements with work orders are listed first);
+  - the last 3 files are kept as earlier versions and can be restored;
+  - show / hide, reload and remove.
+- **Start screen with project cards**:
+  - each card shows the name, folder, last opened, open / urgent / overdue orders and a picture of the model;
+  - ★ pins a project to the top; right-click → Remove from list or Open folder;
+  - a missing file shows a warning;
+  - the program no longer opens the last project by itself. File → Projects returns to the start screen.
+
+### Changed
+- Projects are upgraded (database v3: models and their versions) when opened. After that they cannot be opened with v0.1.1, so keep a copy of the `.fmdb` file if you need to go back.
+
 ## v0.1.1
 
 ### Fixed

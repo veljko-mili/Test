@@ -141,7 +141,10 @@ public partial class ModelView
             using (var dc = visual.RenderOpen())
             {
                 dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, Viewport.ActualWidth, Viewport.ActualHeight));
-                dc.DrawRectangle(new VisualBrush(Viewport.Viewport), null, new Rect(0, 0, Viewport.ActualWidth, Viewport.ActualHeight));
+                // An absolute viewbox: the picture is what the view shows, not the bounds of the 3D content
+                var area = new Rect(0, 0, Viewport.Viewport.ActualWidth, Viewport.Viewport.ActualHeight);
+                var brush = new VisualBrush(Viewport.Viewport) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = area, Stretch = Stretch.Fill };
+                dc.DrawRectangle(brush, null, new Rect(0, 0, Viewport.ActualWidth, Viewport.ActualHeight));
             }
             rtb.Render(visual);
             var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
