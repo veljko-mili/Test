@@ -134,9 +134,16 @@ public partial class ModelView
         if (_vm?.Db is not { } db || _model is null || Viewport.ActualWidth < 50 || Viewport.ActualHeight < 50) return;
         try
         {
-            // Helix renders the camera's view (a brush of a Viewport3D would show the content bounds instead)
-            var full = HelixToolkit.Wpf.Viewport3DHelper.RenderBitmap(Viewport.Viewport, Brushes.White, 1);
-            var rtb = new System.Windows.Media.Imaging.TransformedBitmap(full, new ScaleTransform(0.5, 0.5));
+            // The window is rendered (as the screen shows it) and the 3D view is cut out of it.
+            if (Window.GetWindow(this)?.Content is not FrameworkElement top) return;
+            var area = Viewport.TransformToAncestor(top).TransformBounds(new Rect(0, 0, Viewport.ActualWidth, Viewport.ActualHeight));
+            var full = new System.Windows.Media.Imaging.RenderTargetBitmap((int)top.ActualWidth, (int)top.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            full.Render(top);
+            var crop = new Int32Rect((int)Math.Max(0, area.X), (int)Math.Max(0, area.Y),
+                (int)Math.Min(area.Width, top.ActualWidth - Math.Max(0, area.X)), (int)Math.Min(area.Height, top.ActualHeight - Math.Max(0, area.Y)));
+            if (crop.Width < 50 || crop.Height < 50) return;
+            var rtb = new System.Windows.Media.Imaging.TransformedBitmap(
+                new System.Windows.Media.Imaging.CroppedBitmap(full, crop), new ScaleTransform(0.5, 0.5));
             var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
             enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
             var file = ProjectCardThumbnail(db.FilePath);
