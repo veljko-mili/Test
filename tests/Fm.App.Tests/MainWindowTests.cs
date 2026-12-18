@@ -646,20 +646,20 @@ public class MainWindowTests
             Assert.Single(Doc(certId).Elements);
 
             // v0.1.5: a folder tree, as in Explorer (the same tree on disk)
-            var designs = dv.CreateFolder("Designs", null);
+            var designs = dv.CreateFolder("Building services", null);
             var hvacFolder = dv.CreateFolder("HVAC", designs);
             var docsDir = Path.Combine(folder, "Documents");
-            Assert.True(Directory.Exists(Path.Combine(docsDir, "Designs", "HVAC")));
+            Assert.True(Directory.Exists(Path.Combine(docsDir, "Building services", "HVAC")));
             var designsNode = docs.FolderTree.Single(n => n.Folder?.Id == designs.Id);
             Assert.Equal("HVAC", Assert.Single(designsNode.Children).Name);
             Assert.True(designsNode.IsExpanded);
             var photoId = docs.AllDocuments.Single(d => d.Name == "Roof photo.jpg").Id;
             Assert.Equal(2, dv.MoveDocuments(new[] { manualId, photoId }, hvacFolder));
-            Assert.True(File.Exists(Path.Combine(docsDir, "Designs", "HVAC", "AHU-1 manual.pdf")));
-            Assert.True(File.Exists(Path.Combine(docsDir, "Designs", "HVAC", "Roof photo.jpg")));
+            Assert.True(File.Exists(Path.Combine(docsDir, "Building services", "HVAC", "AHU-1 manual.pdf")));
+            Assert.True(File.Exists(Path.Combine(docsDir, "Building services", "HVAC", "Roof photo.jpg")));
             docs.SelectedFolder = docs.Folders.Single(n => n.Folder?.Id == hvacFolder.Id);
             Assert.Equal(2, docs.Documents.Count);  // a folder shows only its own documents
-            Assert.Equal("Designs / HVAC", docs.Documents[0].FolderName);
+            Assert.Equal("Building services / HVAC", docs.Documents[0].FolderName);
             docs.SelectedFolder = docs.Folders.Single(n => n.Folder?.Id == designs.Id);
             Assert.Empty(docs.Documents);
             docs.Search = "roof";                   // a search looks in all folders
@@ -670,9 +670,9 @@ public class MainWindowTests
             Assert.True(File.Exists(Path.Combine(docsDir, "HVAC", "AHU-1 manual.pdf")));
             Assert.True(File.Exists(docs.FullPath(Doc(manualId))));
             dv.MoveFolder(docs.AllFolders.Single(f => f.Id == hvacFolder.Id), docs.AllFolders.Single(f => f.Id == designs.Id));
-            Assert.True(File.Exists(Path.Combine(docsDir, "Designs", "HVAC", "AHU-1 manual.pdf")));
+            Assert.True(File.Exists(Path.Combine(docsDir, "Building services", "HVAC", "AHU-1 manual.pdf")));
             Assert.Throws<ArgumentException>(() => dv.MoveFolder(docs.AllFolders.Single(f => f.Id == designs.Id), docs.AllFolders.Single(f => f.Id == hvacFolder.Id)));
-            Assert.Contains(docs.FolderOptions, o => o.Path == "Designs / HVAC" && o.Depth == 1);
+            Assert.Contains(docs.FolderOptions, o => o.Path == "Building services / HVAC" && o.Depth == 1);
             // Deleting a folder: its documents go to Other and its directory goes
             var old = dv.CreateFolder("Old", docs.AllFolders.Single(f => f.Id == designs.Id));
             var oldNote = NewFile("Old note.txt", 1);
@@ -680,11 +680,11 @@ public class MainWindowTests
             Assert.Equal(old.Id, docs.SelectedFolder?.Folder?.Id); // shows the folder the file went to
             dv.DeleteFolder(docs.AllFolders.Single(f => f.Id == old.Id));
             Assert.Equal(DocumentFolder.Other, docs.PathOf(Doc(oldId).FolderId));
-            Assert.False(Directory.Exists(Path.Combine(docsDir, "Designs", "Old")));
+            Assert.False(Directory.Exists(Path.Combine(docsDir, "Building services", "Old")));
             docs.SelectedFolder = docs.Folders.Single(n => n.Folder?.Id == hvacFolder.Id);
             docs.SelectedDocument = docs.Documents.Single(r => r.Document.Id == manualId);
             Pump(400);
-            Assert.Equal("Designs / HVAC", ((FolderOption)dv.DetailFolder.SelectedItem).Path);
+            Assert.Equal("Building services / HVAC", ((FolderOption)dv.DetailFolder.SelectedItem).Path);
             Screenshot((FrameworkElement)w.Content, "23-folder-tree");
 
             // Open (nothing starts in test mode)
