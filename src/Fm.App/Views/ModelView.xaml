@@ -11,7 +11,7 @@
         <Border DockPanel.Dock="Top" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="8">
             <DockPanel LastChildFill="True">
                 <Button DockPanel.Dock="Left" Content="📂 Load IFC model…" Style="{StaticResource PrimaryButton}" Click="LoadIfc_Click"/>
-                <Button DockPanel.Dock="Left" Content="⤢ Fit" Click="Fit_Click" ToolTip="Show the whole model"/>
+                <Button DockPanel.Dock="Left" Content="⤢ Fit" Click="Fit_Click" ToolTip="Zoom to the selection, or show the whole model (Space)"/>
                 <Button DockPanel.Dock="Left" Content="🔎 Select by parameters…" Click="Filter_Click"
                         ToolTip="Select elements by their Revit / IFC parameters (like a Revit filter)"/>
                 <Button x:Name="DrawingsButton" DockPanel.Dock="Left" Content="📐 Drawings…" Click="Drawings_Click"
@@ -22,6 +22,8 @@
                           SelectionChanged="PlanLevel_Changed" ToolTip="Level shown in plan view"/>
                 <CheckBox x:Name="ShowSpacesBox" DockPanel.Dock="Left" Content="Rooms" VerticalAlignment="Center" Margin="6,0,12,0"
                           Checked="ShowSpaces_Changed" Unchecked="ShowSpaces_Changed" ToolTip="Show rooms (IfcSpace)"/>
+                <CheckBox x:Name="ShowGridsBox" DockPanel.Dock="Left" Content="Grid" VerticalAlignment="Center" Margin="0,0,12,0" IsChecked="True"
+                          Checked="ShowGrids_Changed" Unchecked="ShowGrids_Changed" ToolTip="Show the grid lines (axes) from Revit"/>
                 <ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="160" Height="14" Visibility="Collapsed"/>
                 <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis"/>
             </DockPanel>

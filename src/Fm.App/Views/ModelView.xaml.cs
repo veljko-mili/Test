@@ -44,6 +44,7 @@ public partial class ModelView : UserControl
     private readonly Model3DGroup _opaque = new();
     private readonly Model3DGroup _transparent = new();
     private readonly Model3DGroup _spaces = new();
+    private readonly Model3DGroup _grids = new();
     private readonly Model3DGroup _root = new();
     private readonly Dictionary<GeometryModel3D, int> _labelByModel = new();
     private readonly Dictionary<int, List<(GeometryModel3D Model, Material Base)>> _parts = new();
@@ -182,7 +183,12 @@ public partial class ModelView : UserControl
             {
                 var mat = MaterialFor(em);
                 var gm = new GeometryModel3D(mesh, mat) { BackMaterial = mat };
-                var group = em.IfcType == "IFCSPACE" ? _spaces : em.A < 0.99f ? _transparent : _opaque;
+                var group = em.IfcType switch
+                {
+                    "IFCSPACE" => _spaces,
+                    "IFCGRID" => _grids,
+                    _ => em.A < 0.99f ? _transparent : _opaque,
+                };
                 group.Children.Add(gm);
                 _labelByModel[gm] = em.Label;
                 if (!_parts.TryGetValue(em.Label, out var list)) _parts[em.Label] = list = new();
@@ -192,7 +198,10 @@ public partial class ModelView : UserControl
             BuildTree(model);
             FillPlanLevels(model);
             Recolor();
+            ShowGridsBox.IsEnabled = _grids.Children.Count > 0;
+            ShowGrids_Changed(this, new RoutedEventArgs());
             Viewport.ZoomExtents(0);
+            UpdateRotationPoint();
 
             StatusText.Text = $"{Path.GetFileName(path)} · {model.Elements.Count} elements · {sw.Elapsed.TotalSeconds:0.0} s";
             if (geometry is { SkippedShapes: > 0 } g)
@@ -257,6 +266,7 @@ public partial class ModelView : UserControl
         _opaque.Children.Clear();
         _transparent.Children.Clear();
         _spaces.Children.Clear();
+        _grids.Children.Clear();
         _labelByModel.Clear();
         _parts.Clear();
         _selection.Clear();
@@ -452,6 +462,51 @@ public partial class ModelView : UserControl
         SyncTree();
         ShowSelection();
         UpdatePickBanner();
+        UpdateRotationPoint();
+    }
+
+    /// <summary>Bounds of elements (all shown parts).</summary>
+    private Rect3D BoundsOf(IEnumerable<int> labels)
+    {
+        var box = Rect3D.Empty;
+        foreach (var l in labels)
+            if (_parts.TryGetValue(l, out var parts))
+                foreach (var (m, _) in parts) box.Union(m.Bounds);
+        return box;
+    }
+
+    private static Point3D Center(Rect3D b) => new(b.X + b.SizeX / 2, b.Y + b.SizeY / 2, b.Z + b.SizeZ / 2);
+
+    /// <summary>The view rotates around the selected elements, or around the model when nothing is selected.</summary>
+    private void UpdateRotationPoint()
+    {
+        var box = _selection.Count > 0 ? BoundsOf(_selection) : _root.Bounds;
+        if (box.IsEmpty)
+        {
+            Viewport.FixedRotationPointEnabled = false;
+            return;
+        }
+        Viewport.FixedRotationPoint = Center(box);
+        Viewport.FixedRotationPointEnabled = true;
+    }
+
+    // For tests
+    internal Rect3D BoundsOfElement(int label) => BoundsOf(new[] { label });
+    internal Point3D? RotationPoint => Viewport.FixedRotationPointEnabled ? Viewport.FixedRotationPoint : null;
+
+    /// <summary>
+    /// Space / Fit: zooms to the selected elements; with nothing selected shows the level (plan view) or the whole model.
+    /// </summary>
+    internal void FitSmart()
+    {
+        if (_selection.Count > 0) ZoomTo(_selection);
+        else if (PlanLevel is not null) LookFromAbove();
+        else
+        {
+            var box = _root.Bounds; // the model only, not the plans
+            if (box.IsEmpty) Viewport.ZoomExtents(300);
+            else Viewport.ZoomExtents(box, 300);
+        }
     }
 
     public void SelectByGuids(IReadOnlyList<string> guids)
@@ -478,10 +533,7 @@ public partial class ModelView : UserControl
 
     private void ZoomTo(IEnumerable<int> labels)
     {
-        var box = Rect3D.Empty;
-        foreach (var l in labels)
-            if (_parts.TryGetValue(l, out var parts))
-                foreach (var (m, _) in parts) box.Union(m.Bounds);
+        var box = BoundsOf(labels);
         if (box.IsEmpty) return;
         const double pad = 0.5;
         box = new Rect3D(box.X - pad, box.Y - pad, box.Z - pad, box.SizeX + 2 * pad, box.SizeY + 2 * pad, box.SizeZ + 2 * pad);
@@ -654,7 +706,16 @@ public partial class ModelView : UserControl
         if (sender is FrameworkElement { Tag: WorkOrder o } && !IsPicking) OpenOrderRequested?.Invoke(o);
     }
 
-    private void Fit_Click(object sender, RoutedEventArgs e) => Viewport.ZoomExtents(300);
+    private void Fit_Click(object sender, RoutedEventArgs e) => FitSmart();
+
+    private void ShowGrids_Changed(object sender, RoutedEventArgs e)
+    {
+        if (ShowGridsBox.IsChecked == true)
+        {
+            if (!_root.Children.Contains(_grids)) _root.Children.Add(_grids);
+        }
+        else _root.Children.Remove(_grids);
+    }
 
     private void ShowSpaces_Changed(object sender, RoutedEventArgs e)
     {

@@ -468,7 +468,7 @@ public partial class ModelView
             }
     }
 
-    /// <summary>Line width (in drawing units) that is about 1.3 pixels on screen at the current zoom.</summary>
+    /// <summary>Line width (in drawing units) that is about 1.5 pixels on screen at the current zoom.</summary>
     private double LineThickness(LoadedDrawing d)
     {
         var fallback = Math.Max(d.Data.Width, d.Data.Height) / 1500;
@@ -489,7 +489,7 @@ public partial class ModelView
             default:
                 return fallback;
         }
-        var units = 1.3 * metresPerPixel / d.Info.Scale;
+        var units = 1.5 * metresPerPixel / d.Info.Scale;
         return double.IsFinite(units) && units > 0 ? units : fallback;
     }
 

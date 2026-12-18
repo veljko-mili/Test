@@ -24,6 +24,19 @@ public partial class MainWindow : Window
         ModelView.NewOrderRequested += o => EditOrder(o);
         Loaded += (_, _) => ReopenLastProject();
         Closed += (_, _) => _vm.CloseProject();
+        PreviewKeyDown += Window_PreviewKeyDown;
+    }
+
+    /// <summary>Space in the model tab zooms to the selection (or shows the whole model), unless you are typing.</summary>
+    private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != System.Windows.Input.Key.Space || System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.None) return;
+        if (!ReferenceEquals(Tabs.SelectedItem, ModelTab)) return;
+        if (System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase
+            or System.Windows.Controls.PasswordBox
+            or System.Windows.Controls.ComboBox { IsEditable: true }) return;
+        ModelView.FitSmart();
+        e.Handled = true;
     }
 
     internal MainViewModel ViewModel => _vm;

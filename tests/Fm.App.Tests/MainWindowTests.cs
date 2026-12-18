@@ -251,6 +251,21 @@ public class MainWindowTests
             Pump(800);
             Assert.Equal(Visibility.Visible, w.ModelView.SelectionPanel.Visibility);
             Assert.NotNull(w.ModelView.PropertyGroups.ItemsSource);
+
+            // The view rotates around the selected roof; Space zooms to it
+            var rp = w.ModelView.RotationPoint;
+            Assert.NotNull(rp);
+            var roofBox = w.ModelView.BoundsOfElement(roof.Label);
+            Assert.True(roofBox.Contains(rp!.Value), $"Rotation point {rp} is not inside the roof {roofBox}");
+            w.ModelView.Viewport.SetView(new System.Windows.Media.Media3D.Point3D(60, -80, 60), new System.Windows.Media.Media3D.Vector3D(-60, 80, -60),
+                new System.Windows.Media.Media3D.Vector3D(0, 0, 1)); // look from far away first
+            w.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                PresentationSource.FromVisual(w)!, 0, System.Windows.Input.Key.Space)
+                { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent });
+            Pump(600);
+            var cam = (System.Windows.Media.Media3D.ProjectionCamera)w.ModelView.Viewport.Camera;
+            var target = cam.Position + cam.LookDirection;
+            Assert.True((target - rp.Value).Length < Math.Max(roofBox.SizeX, roofBox.SizeY), $"Space did not zoom to the roof: looking at {target}");
             w.ModelView.Viewport.ZoomExtents(0);
             Pump(500);
             Screenshot((FrameworkElement)w.Content, "06-model-selection");
@@ -320,6 +335,7 @@ public class MainWindowTests
                     if (w.ModelView.Viewport.Camera is System.Windows.Media.Media3D.OrthographicCamera o) o.Width *= i % 2 == 0 ? 0.3 : 3;
                     Pump(400);
                 }
+                Pump(600); // the line width is adapted shortly after zooming stops
                 PumpUntil(() => !w.ModelView.IsDrawingBusy, TimeSpan.FromMinutes(1));
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 Screenshot((FrameworkElement)w.Content, "10-heavy-plan");
