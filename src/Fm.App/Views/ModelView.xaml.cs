@@ -395,7 +395,7 @@ public partial class ModelView : UserControl
     private int? HitTest(Point p)
     {
         int? found = null;
-        VisualTreeHelper.HitTest(Viewport.Viewport, null, r =>
+        VisualTreeHelper.HitTest(Viewport.Viewport, ModelOnly, r =>
         {
             if (r is RayMeshGeometry3DHitTestResult rm && rm.ModelHit is GeometryModel3D gm && _labelByModel.TryGetValue(gm, out var label)
                 && gm.Material is not null)

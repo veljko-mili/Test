@@ -35,6 +35,9 @@ public static class DrawingReader
             UnitsName = unitName,
         };
         drawing.ComputeBounds();
+        // Detail finer than 1/10000 of the plan is invisible even when zoomed in on a room.
+        drawing.Simplify(Math.Max(drawing.Width, drawing.Height) / 10000);
+        drawing.ComputeBounds();
         return drawing;
     }
 

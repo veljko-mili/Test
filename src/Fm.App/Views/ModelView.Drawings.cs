@@ -3,7 +3,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 using Fm.Core;
 using Fm.Drawings;
@@ -45,10 +44,12 @@ public partial class ModelView
         public required DrawingInfo Info { get; set; }
         public required Drawing2D Data { get; init; }
         public required SnapIndex Snap { get; init; }
-        public GeometryModel3D? Quad { get; set; }
-        public DrawingBrush? Brush { get; set; }
-        public List<(Color Color, Geometry Geometry)> Strokes { get; } = new();
-        public double Thickness { get; set; } = 1;
+        /// <summary>The plan's lines in the scene (one model per colour), placed by <see cref="Model3D.Transform"/>.</summary>
+        public Model3DGroup Group { get; } = new();
+        public List<Color> Colors { get; } = new();
+        /// <summary>Line width the meshes were built with, in drawing units.</summary>
+        public double Thickness { get; set; }
+        public int Version { get; set; }
     }
 
     private enum AlignStep { None, DrawingA, ModelA, DrawingB, ModelB }
@@ -69,7 +70,27 @@ public partial class ModelView
     internal int DrawingCount => _drawings.Count;
     internal double? ShownElevationOf(long id) => _drawings.TryGetValue(id, out var d) ? ShownElevation(d) : null;
     internal double LevelFloor(string level) => LevelElevation(level);
-    internal bool IsDrawingShown(long id) => _drawings.TryGetValue(id, out var d) && d.Quad is not null && _drawingGroup.Children.Contains(d.Quad);
+    internal bool IsDrawingShown(long id) => _drawings.TryGetValue(id, out var d) && d.Group.Children.Count > 0 && _drawingGroup.Children.Contains(d.Group);
+    internal string LastDrawingTimings { get; private set; } = "";
+    internal bool IsDrawingBusy => _busyDrawings > 0;
+    private int _busyDrawings;
+    private readonly Dictionary<string, double> _levelTop = new();
+
+    /// <summary>Hit tests look only at the model, not at the plans' many line strips or the markers.</summary>
+    private HitTestFilterBehavior ModelOnly(DependencyObject o) =>
+        ReferenceEquals(o, DrawingRoot) || ReferenceEquals(o, MarkerRoot)
+            ? HitTestFilterBehavior.ContinueSkipSelfAndChildren
+            : HitTestFilterBehavior.Continue;
+
+    /// <summary>Reads a DWG/DXF and prepares it for snapping, on a background thread.</summary>
+    private static (Drawing2D Data, SnapIndex Snap, double Seconds) ReadPlan(string path)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var data = DrawingReader.Read(path);
+        var cell = Math.Max(data.Width, data.Height) / 200;
+        var snap = new SnapIndex(data.Vertices(), cell > 0 ? cell : 1);
+        return (data, snap, sw.Elapsed.TotalSeconds);
+    }
 
     private void InitDrawings()
     {
@@ -80,6 +101,7 @@ public partial class ModelView
 
     private void ClearDrawingScene()
     {
+        _levelTop.Clear();
         CancelAlignment();
         _drawingGroup.Children.Clear();
         _drawings.Clear();
@@ -98,23 +120,25 @@ public partial class ModelView
             if (path is null || !File.Exists(path)) continue;
             try
             {
-                var data = await Task.Run(() => DrawingReader.Read(path));
-                AddLoaded(info, data);
+                _busyDrawings++;
+                var (data, snap, _) = await Task.Run(() => ReadPlan(path));
+                await AddLoadedAsync(info, data, snap);
             }
             catch (Exception ex)
             {
                 StatusText.Text = $"Drawing \"{info.Name}\" could not be read: {ex.Message}";
             }
+            finally { _busyDrawings--; }
         }
         RefreshDrawingList();
     }
 
-    private LoadedDrawing AddLoaded(DrawingInfo info, Drawing2D data)
+    private async Task<LoadedDrawing> AddLoadedAsync(DrawingInfo info, Drawing2D data, SnapIndex snap)
     {
-        var cell = Math.Max(data.Width, data.Height) / 200;
-        var d = new LoadedDrawing { Info = info, Data = data, Snap = new SnapIndex(data.Vertices(), cell > 0 ? cell : 1) };
+        var d = new LoadedDrawing { Info = info, Data = data, Snap = snap };
         _drawings[info.Id] = d;
-        RenderDrawing(d);
+        PlacePlan(d);
+        await RebuildAsync(d);
         return d;
     }
 
@@ -160,11 +184,14 @@ public partial class ModelView
     internal async Task<DrawingInfo?> AddDrawingAsync(string file, string? level)
     {
         if (_vm?.Db is null) return null;
-        Mouse.OverrideCursor = Cursors.Wait;
+        // The program stays usable while the plan is read: everything heavy runs in the background.
+        Mouse.OverrideCursor = Cursors.AppStarting;
+        _busyDrawings++;
         try
         {
-            var target = _vm.CopyIntoProject(file, "Drawings");
-            var data = await Task.Run(() => DrawingReader.Read(target));
+            StatusText.Text = $"Reading {Path.GetFileName(file)}…";
+            var target = await Task.Run(() => _vm.CopyIntoProject(file, "Drawings"));
+            var (data, snap, readSeconds) = await Task.Run(() => ReadPlan(target));
             if (data.IsEmpty)
             {
                 Ui.Show(Owner, "No lines were found in the model space of this drawing.", "Drawings", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -180,10 +207,13 @@ public partial class ModelView
             };
             info.Transform = RoughPlacement(data, level);
             _vm.Db.SaveDrawing(info);
-            AddLoaded(info, data);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            await AddLoadedAsync(info, data, snap);
             DrawingsPanel.Visibility = Visibility.Visible;
             RefreshDrawingList(info.Id);
-            StatusText.Text = $"Plan \"{info.Name}\" added ({data.Lines.Count} lines, {data.Layers.Count} layers). Align it with 2 points.";
+            LastDrawingTimings = $"read {readSeconds:0.00} s, shown {sw.Elapsed.TotalSeconds:0.00} s, "
+                                 + $"{data.Lines.Count} lines, {data.PointCount} points (from {data.RawPointCount})";
+            StatusText.Text = $"Plan \"{info.Name}\" added ({data.Lines.Count} lines, {data.Layers.Count} layers; {LastDrawingTimings}). Align it with 2 points.";
             return info;
         }
         catch (Exception ex)
@@ -191,7 +221,11 @@ public partial class ModelView
             Ui.Show(Owner, "The drawing could not be read:\n" + ex.Message, "Drawings", MessageBoxButton.OK, MessageBoxImage.Error);
             return null;
         }
-        finally { Mouse.OverrideCursor = null; }
+        finally
+        {
+            _busyDrawings--;
+            Mouse.OverrideCursor = null;
+        }
     }
 
     private void DrawingList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -247,7 +281,7 @@ public partial class ModelView
         d.Info.Level = level;
         d.Info.Elevation = LevelElevation(level) + 0.02;
         Save(d);
-        PlaceQuad(d);
+        PlacePlan(d);
         RefreshDrawingList(d.Info.Id);
     }
 
@@ -264,7 +298,7 @@ public partial class ModelView
         {
             d.Info.Elevation = z;
             Save(d);
-            PlaceQuad(d);
+            PlacePlan(d);
         }
         else DrawingElevationBox.Text = d.Info.Elevation.ToString("0.###");
     }
@@ -273,7 +307,7 @@ public partial class ModelView
     {
         if (_updatingDrawingUi || SelectedDrawing is not { } d) return;
         d.Info.Opacity = e.NewValue;
-        if (d.Brush is not null) d.Brush.Opacity = e.NewValue;
+        ApplyMaterials(d);
         Save(d);
     }
 
@@ -299,7 +333,7 @@ public partial class ModelView
     {
         d.Info.HiddenLayerSet = hidden;
         Save(d);
-        RenderDrawing(d);
+        _ = RebuildAsync(d);
         UpdateDrawingDetails();
     }
 
@@ -309,7 +343,7 @@ public partial class ModelView
         d.Info.Transform = RoughPlacement(d.Data, d.Info.Level);
         d.Info.Aligned = false;
         Save(d);
-        PlaceQuad(d);
+        PlacePlan(d);
         RefreshDrawingList(d.Info.Id);
     }
 
@@ -318,7 +352,7 @@ public partial class ModelView
         if (SelectedDrawing is not { } d) return;
         if (Ui.Show(Owner, $"Remove the plan \"{d.Info.Name}\" from the project?", "Drawings", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         _vm?.Db?.DeleteDrawing(d.Info.Id);
-        if (d.Quad is not null) _drawingGroup.Children.Remove(d.Quad);
+        _drawingGroup.Children.Remove(d.Group);
         _drawings.Remove(d.Info.Id);
         RefreshDrawingList();
     }
@@ -356,10 +390,14 @@ public partial class ModelView
     private double ShownElevation(LoadedDrawing d)
     {
         if (PlanLevel is not { } level || d.Info.Level != level) return d.Info.Elevation;
-        var top = double.NegativeInfinity;
-        foreach (var (label, parts) in _parts)
-            if (_model?.Elements.TryGetValue(label, out var el) == true && el.Storey == level)
-                foreach (var (m, _) in parts) top = Math.Max(top, m.Bounds.Z + m.Bounds.SizeZ);
+        if (!_levelTop.TryGetValue(level, out var top))
+        {
+            top = double.NegativeInfinity;
+            foreach (var (label, parts) in _parts)
+                if (_model?.Elements.TryGetValue(label, out var el) == true && el.Storey == level)
+                    foreach (var (m, _) in parts) top = Math.Max(top, m.Bounds.Z + m.Bounds.SizeZ);
+            _levelTop[level] = top;
+        }
         return double.IsInfinity(top) ? d.Info.Elevation : Math.Max(top, d.Info.Elevation) + 0.05;
     }
 
@@ -391,87 +429,49 @@ public partial class ModelView
     }
 
     // ---------- Rendering ----------
-    private static Color Visible(byte r, byte g, byte b)
-    {
-        // White / very light lines (AutoCAD colour 7) are drawn dark on the light background.
-        var lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-        return lum > 0.8 ? Color.FromRgb(0x30, 0x30, 0x30) : Color.FromRgb(r, g, b);
-    }
 
-    /// <summary>Builds the lines of the visible layers (one geometry per colour) and draws the plan.</summary>
-    private void RenderDrawing(LoadedDrawing d)
+    /// <summary>Builds the plan's line strips in the background and swaps them in (newest request wins).</summary>
+    private async Task RebuildAsync(LoadedDrawing d)
     {
-        var data = d.Data;
+        var version = ++d.Version;
+        var width = LineThickness(d);
         var hidden = d.Info.HiddenLayerSet;
-        d.Strokes.Clear();
-        foreach (var lines in data.Lines.Where(l => !hidden.Contains(data.Layers[l.Layer].Name)).GroupBy(l => (l.R, l.G, l.B)))
+        var data = d.Data;
+        _busyDrawings++;
+        try
         {
-            var geo = new StreamGeometry();
-            using (var ctx = geo.Open())
+            var meshes = await Task.Run(() => PlanMesh.Build(data, hidden, width));
+            if (version != d.Version || !_drawings.ContainsKey(d.Info.Id)) return;
+            d.Thickness = width;
+            d.Colors.Clear();
+            var children = new Model3DCollection(meshes.Count);
+            foreach (var (color, mesh) in meshes)
             {
-                foreach (var line in lines)
-                {
-                    var p = line.Points;
-                    ctx.BeginFigure(new Point(p[0] - data.MinX, data.MaxY - p[1]), false, false);
-                    for (int i = 2; i < p.Length; i += 2)
-                        ctx.LineTo(new Point(p[i] - data.MinX, data.MaxY - p[i + 1]), true, false);
-                }
+                d.Colors.Add(color);
+                var mat = PlanMesh.Material(color, d.Info.Opacity);
+                children.Add(new GeometryModel3D(mesh, mat) { BackMaterial = mat });
             }
-            geo.Freeze();
-            d.Strokes.Add((Visible(lines.Key.R, lines.Key.G, lines.Key.B), geo));
+            d.Group.Children = children;
+            UpdateDrawingVisibility();
         }
-        ApplyPens(d, LineThickness(d));
+        finally { _busyDrawings--; }
     }
 
-    /// <summary>
-    /// Puts the plan on its quad as a vector brush with lines of the given width (in drawing units).
-    /// WPF rasterises the brush at the size the plan has on screen, so it stays sharp at any zoom.
-    /// </summary>
-    private void ApplyPens(LoadedDrawing d, double thickness)
+    private static void ApplyMaterials(LoadedDrawing d)
     {
-        var data = d.Data;
-        double w = Math.Max(data.Width, 1e-9), h = Math.Max(data.Height, 1e-9);
-        var group = new DrawingGroup();
-        // A transparent frame keeps the brush the size of the whole drawing even when layers are hidden.
-        group.Children.Add(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0, 0, w, h))));
-        foreach (var (color, geo) in d.Strokes)
-        {
-            var pen = new Pen(new SolidColorBrush(color), thickness)
-            { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
-            pen.Freeze();
-            group.Children.Add(new GeometryDrawing(null, pen, geo));
-        }
-        group.Freeze();
-        d.Thickness = thickness;
-
-        d.Brush = new DrawingBrush(group)
-        {
-            Opacity = d.Info.Opacity,
-            Stretch = Stretch.Fill,
-            ViewboxUnits = BrushMappingMode.Absolute,
-            Viewbox = new Rect(0, 0, w, h),
-        };
-        RenderOptions.SetCachingHint(d.Brush, CachingHint.Cache);
-        RenderOptions.SetCacheInvalidationThresholdMinimum(d.Brush, 0.5);
-        RenderOptions.SetCacheInvalidationThresholdMaximum(d.Brush, 2.0);
-        var mat = new DiffuseMaterial(d.Brush);
-        if (d.Quad is null)
-        {
-            d.Quad = new GeometryModel3D { Material = mat, BackMaterial = mat };
-            _drawingGroup.Children.Add(d.Quad);
-            PlaceQuad(d);
-        }
-        else
-        {
-            d.Quad.Material = mat;
-            d.Quad.BackMaterial = mat;
-        }
+        for (int i = 0; i < d.Group.Children.Count && i < d.Colors.Count; i++)
+            if (d.Group.Children[i] is GeometryModel3D gm)
+            {
+                var mat = PlanMesh.Material(d.Colors[i], d.Info.Opacity);
+                gm.Material = mat;
+                gm.BackMaterial = mat;
+            }
     }
 
     /// <summary>Line width (in drawing units) that is about 1.3 pixels on screen at the current zoom.</summary>
     private double LineThickness(LoadedDrawing d)
     {
-        var fallback = Math.Max(d.Data.Width, d.Data.Height) / 1000;
+        var fallback = Math.Max(d.Data.Width, d.Data.Height) / 1500;
         if (Viewport.ActualWidth < 1 || d.Info.Scale <= 0) return fallback;
         var t = d.Info.Transform;
         var c = t.Apply((d.Data.MinX + d.Data.MaxX) / 2, (d.Data.MinY + d.Data.MaxY) / 2);
@@ -493,45 +493,52 @@ public partial class ModelView
         return double.IsFinite(units) && units > 0 ? units : fallback;
     }
 
-    /// <summary>After zooming, redraws plans whose lines got too thin or too thick.</summary>
+    /// <summary>When zooming has stopped, rebuilds plans whose lines got clearly too thin or too thick.</summary>
     private void OnCameraChanged()
     {
-        _penTimer ??= new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(150),
+        if (_drawings.Count == 0) return;
+        _penTimer ??= new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(300),
             System.Windows.Threading.DispatcherPriority.Background, (_, _) =>
             {
                 _penTimer!.Stop();
                 foreach (var d in _drawings.Values)
                 {
-                    var want = LineThickness(d);
-                    var ratio = want / d.Thickness;
-                    if (ratio < 0.75 || ratio > 1.33) ApplyPens(d, want);
+                    if (d.Thickness <= 0) continue;
+                    var ratio = LineThickness(d) / d.Thickness;
+                    if (ratio < 0.6 || ratio > 1.7) _ = RebuildAsync(d);
                 }
             }, Dispatcher);
         _penTimer.Stop();
         _penTimer.Start();
     }
 
-    /// <summary>Positions the drawing's quad from its transform and height.</summary>
-    private void PlaceQuad(LoadedDrawing d)
+    /// <summary>Places the plan from its 2D transform and height (no rebuild needed).</summary>
+    private void PlacePlan(LoadedDrawing d)
     {
-        if (d.Quad is null) return;
-        var data = d.Data;
         var t = d.Info.Transform;
-        var z = ShownElevation(d);
-        Point3D P(double x, double y) { var m = t.Apply(x, y); return new Point3D(m.X, m.Y, z); }
-        d.Quad.Geometry = new MeshGeometry3D
-        {
-            Positions = new Point3DCollection { P(data.MinX, data.MinY), P(data.MaxX, data.MinY), P(data.MaxX, data.MaxY), P(data.MinX, data.MaxY) },
-            TextureCoordinates = new PointCollection { new(0, 1), new(1, 1), new(1, 0), new(0, 0) },
-            TriangleIndices = new Int32Collection { 0, 1, 2, 0, 2, 3 },
-            Normals = new Vector3DCollection { new(0, 0, 1), new(0, 0, 1), new(0, 0, 1), new(0, 0, 1) },
-        };
+        double c = Math.Cos(t.Rotation) * t.Scale, sn = Math.Sin(t.Rotation) * t.Scale;
+        var origin = t.Apply(d.Data.MinX, d.Data.MinY); // the meshes are relative to the plan's lower-left corner
+        d.Group.Transform = new MatrixTransform3D(new Matrix3D(
+            c, sn, 0, 0,
+            -sn, c, 0, 0,
+            0, 0, 1, 0,
+            origin.X, origin.Y, ShownElevation(d), 1));
         UpdateDrawingVisibility();
+    }
+
+    /// <summary>The plan's outline in model coordinates.</summary>
+    private Rect PlanBounds(LoadedDrawing d)
+    {
+        var t = d.Info.Transform;
+        var data = d.Data;
+        var pts = new[] { t.Apply(data.MinX, data.MinY), t.Apply(data.MaxX, data.MinY), t.Apply(data.MaxX, data.MaxY), t.Apply(data.MinX, data.MaxY) };
+        double x0 = pts.Min(p => p.X), x1 = pts.Max(p => p.X), y0 = pts.Min(p => p.Y), y1 = pts.Max(p => p.Y);
+        return new Rect(x0, y0, x1 - x0, y1 - y0);
     }
 
     private void PlaceAllQuads()
     {
-        foreach (var d in _drawings.Values) PlaceQuad(d);
+        foreach (var d in _drawings.Values) PlacePlan(d);
         UpdateDrawingVisibility();
     }
 
@@ -541,11 +548,10 @@ public partial class ModelView
         var level = PlanLevel;
         foreach (var d in _drawings.Values)
         {
-            if (d.Quad is null) continue;
             bool show = d.Info.Visible && (level is null || d.Info.Level == level);
-            bool shown = _drawingGroup.Children.Contains(d.Quad);
-            if (show && !shown) _drawingGroup.Children.Add(d.Quad);
-            else if (!show && shown) _drawingGroup.Children.Remove(d.Quad);
+            bool shown = _drawingGroup.Children.Contains(d.Group);
+            if (show && !shown) _drawingGroup.Children.Add(d.Group);
+            else if (!show && shown) _drawingGroup.Children.Remove(d.Group);
         }
     }
 
@@ -670,7 +676,7 @@ public partial class ModelView
     private Point3D? ModelPointAt(Point p)
     {
         Point3D? found = null;
-        VisualTreeHelper.HitTest(Viewport.Viewport, null, r =>
+        VisualTreeHelper.HitTest(Viewport.Viewport, ModelOnly, r =>
         {
             if (r is RayMeshGeometry3DHitTestResult rm && rm.ModelHit is GeometryModel3D gm && _labelByModel.ContainsKey(gm)
                 && gm.Material is not null)
@@ -687,7 +693,7 @@ public partial class ModelView
     private Point3D? SnapToModelVertex(Point screen, Point3D hit, double radius)
     {
         GeometryModel3D? model = null;
-        VisualTreeHelper.HitTest(Viewport.Viewport, null, r =>
+        VisualTreeHelper.HitTest(Viewport.Viewport, ModelOnly, r =>
         {
             if (r is RayMeshGeometry3DHitTestResult rm && rm.ModelHit is GeometryModel3D gm && _labelByModel.ContainsKey(gm)
                 && gm.Material is not null)
@@ -744,7 +750,7 @@ public partial class ModelView
         d.Info.Transform = t;
         d.Info.Aligned = true;
         Save(d);
-        PlaceQuad(d);
+        PlacePlan(d);
         RefreshDrawingList(d.Info.Id);
     }
 
@@ -784,11 +790,8 @@ public partial class ModelView
     {
         var b = LevelBounds(PlanLevel);
         var level = PlanLevel;
-        foreach (var d in _drawings.Values.Where(d => d.Info.Visible && d.Info.Level == level && d.Quad is not null))
-        {
-            var qb = d.Quad!.Bounds;
-            b.Union(new Rect(qb.X, qb.Y, qb.SizeX, qb.SizeY));
-        }
+        foreach (var d in _drawings.Values.Where(d => d.Info.Visible && d.Info.Level == level))
+            b.Union(PlanBounds(d));
         var center = new Point3D(b.X + b.Width / 2, b.Y + b.Height / 2, 0);
         double height = 200;
         Viewport.SetView(new Point3D(center.X, center.Y, height), new Vector3D(0, 0, -height), new Vector3D(0, 1, 0));

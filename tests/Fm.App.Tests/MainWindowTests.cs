@@ -28,6 +28,58 @@ public class MainWindowTests
         ACadSharp.IO.DxfWriter.Write(path, doc);
     }
 
+    /// <summary>A 160 x 100 m floor in millimetres: 1000 rooms, each with a door and a table with 4 chairs.</summary>
+    private static void WriteHeavyPlan(string path)
+    {
+        var doc = new ACadSharp.CadDocument();
+        doc.Header.InsUnits = ACadSharp.Types.Units.UnitsType.Millimeters;
+        var walls = new ACadSharp.Tables.Layer("A-WALL") { Color = new ACadSharp.Color(1) };
+        var furn = new ACadSharp.Tables.Layer("I-FURN") { Color = new ACadSharp.Color(8) };
+        var doors = new ACadSharp.Tables.Layer("A-DOOR") { Color = new ACadSharp.Color(3) };
+        doc.Layers.Add(walls); doc.Layers.Add(furn); doc.Layers.Add(doors);
+        var door = new ACadSharp.Tables.BlockRecord("DOOR");
+        door.Entities.Add(new ACadSharp.Entities.Line { StartPoint = new CSMath.XYZ(0, 0, 0), EndPoint = new CSMath.XYZ(900, 0, 0) });
+        door.Entities.Add(new ACadSharp.Entities.Arc { Center = new CSMath.XYZ(0, 0, 0), Radius = 900, StartAngle = 0, EndAngle = Math.PI / 2 });
+        doc.BlockRecords.Add(door);
+        var table = new ACadSharp.Tables.BlockRecord("TABLE4");
+        table.Entities.Add(new ACadSharp.Entities.LwPolyline(new[] { (-600, -400), (600, -400), (600, 400), (-600, 400) }
+            .Select(p => new ACadSharp.Entities.LwPolyline.Vertex(new CSMath.XY(p.Item1, p.Item2)))) { IsClosed = true });
+        foreach (var (x, y) in new[] { (-300, -650), (300, -650), (-300, 650), (300, 650) })
+            table.Entities.Add(new ACadSharp.Entities.Circle { Center = new CSMath.XYZ(x, y, 0), Radius = 220 });
+        doc.BlockRecords.Add(table);
+        for (int i = 0; i < 40; i++)
+            for (int j = 0; j < 25; j++)
+            {
+                double x = i * 4000, y = j * 4000;
+                doc.Entities.Add(new ACadSharp.Entities.LwPolyline(new[] { (x, y), (x + 4000, y), (x + 4000, y + 4000), (x, y + 4000) }
+                    .Select(p => new ACadSharp.Entities.LwPolyline.Vertex(new CSMath.XY(p.Item1, p.Item2)))) { IsClosed = true, Layer = walls });
+                doc.Entities.Add(new ACadSharp.Entities.Insert(door) { InsertPoint = new CSMath.XYZ(x + 500, y, 0), Layer = doors });
+                doc.Entities.Add(new ACadSharp.Entities.Insert(table) { InsertPoint = new CSMath.XYZ(x + 2000, y + 2200, 0), Layer = furn });
+            }
+        ACadSharp.IO.DxfWriter.Write(path, doc);
+    }
+
+    /// <summary>Measures the longest time the UI thread did not respond (a timer that should tick every 20 ms).</summary>
+    private sealed class StallMeter : IDisposable
+    {
+        private readonly DispatcherTimer _timer;
+        private DateTime _last = DateTime.UtcNow;
+        public TimeSpan Longest { get; private set; }
+
+        public StallMeter()
+        {
+            _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(20), DispatcherPriority.Input, (_, _) =>
+            {
+                var now = DateTime.UtcNow;
+                if (now - _last > Longest) Longest = now - _last;
+                _last = now;
+            }, Dispatcher.CurrentDispatcher);
+        }
+
+        public void Reset() { _last = DateTime.UtcNow; Longest = TimeSpan.Zero; }
+        public void Dispose() => _timer.Stop();
+    }
+
     private static string? SamplePath()
     {
         var dir = AppContext.BaseDirectory;
@@ -251,6 +303,31 @@ public class MainWindowTests
             Assert.True(w.ModelView.IsDrawingShown(drawing.Id));
             Console.WriteLine($"Plan: floor {w.ModelView.LevelFloor(level):0.###} m, shown at {w.ModelView.ShownElevationOf(drawing.Id):0.###} m, level bounds {b}");
             Screenshot((FrameworkElement)w.Content, "09-plan-view");
+
+            // A heavy plan (a floor of 1000 furnished rooms): the window must keep responding while it loads and zooms.
+            var heavy = Path.Combine(Path.GetTempPath(), $"fm-heavy-{Guid.NewGuid():N}.dxf");
+            WriteHeavyPlan(heavy);
+            using (var stalls = new StallMeter())
+            {
+                var addHeavy = w.ModelView.AddDrawingAsync(heavy, level);
+                PumpUntil(() => addHeavy.IsCompleted && !w.ModelView.IsDrawingBusy, TimeSpan.FromMinutes(2));
+                Assert.NotNull(addHeavy.Result);
+                Console.WriteLine($"Heavy plan: {w.ModelView.LastDrawingTimings}; longest UI stall while loading {stalls.Longest.TotalMilliseconds:0} ms");
+                var loadStall = stalls.Longest;
+                stalls.Reset();
+                for (int i = 0; i < 6; i++)
+                {
+                    if (w.ModelView.Viewport.Camera is System.Windows.Media.Media3D.OrthographicCamera o) o.Width *= i % 2 == 0 ? 0.3 : 3;
+                    Pump(400);
+                }
+                PumpUntil(() => !w.ModelView.IsDrawingBusy, TimeSpan.FromMinutes(1));
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                Screenshot((FrameworkElement)w.Content, "10-heavy-plan");
+                Console.WriteLine($"Heavy plan: longest UI stall while zooming {stalls.Longest.TotalMilliseconds:0} ms; one software frame {sw.ElapsedMilliseconds} ms");
+                Assert.True(loadStall < TimeSpan.FromSeconds(1.5), $"The window froze for {loadStall.TotalMilliseconds:0} ms while loading the plan");
+                Assert.True(stalls.Longest < TimeSpan.FromSeconds(1.5), $"The window froze for {stalls.Longest.TotalMilliseconds:0} ms while zooming");
+            }
+            File.Delete(heavy);
             w.ModelView.PlanViewButton.IsChecked = false;
             Pump(300);
         }

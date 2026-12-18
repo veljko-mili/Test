@@ -73,6 +73,30 @@ public sealed class DrawingReaderTests : IDisposable
     }
 
     [Fact]
+    public void Simplify_keeps_corners_and_thins_small_arcs()
+    {
+        var circle = Enumerable.Range(0, 49).SelectMany(i => new[] { 5000 + 200 * Math.Cos(i * Math.PI / 24), 4000 + 200 * Math.Sin(i * Math.PI / 24) }).ToArray();
+        var room = new double[] { 0, 0, 5000, 0, 10000, 0, 10000, 8000, 0, 8000, 0, 0 };
+        var dot = new double[] { 100, 100, 100.5, 100.5 };
+        var d = new Drawing2D
+        {
+            Layers = new[] { new DrawingLayer("0", 0, 0, 0, true) },
+            Lines = new[] { circle, room, dot }.Select(p => new Polyline2 { Layer = 0, R = 0, G = 0, B = 0, Points = p }).ToList(),
+        };
+        d.ComputeBounds();
+        d.Simplify(10);
+
+        Assert.Equal(2, d.Lines.Count); // the dot is gone
+        var c = d.Lines[0].Points;
+        Assert.InRange(c.Length / 2, 9, 30);
+        for (int i = 0; i < c.Length; i += 2)
+            Assert.Equal(200, Math.Sqrt(Math.Pow(c[i] - 5000, 2) + Math.Pow(c[i + 1] - 4000, 2)), 6);
+        // The straight middle point of the room's first side goes, the corners stay.
+        Assert.Equal(new double[] { 0, 0, 10000, 0, 10000, 8000, 0, 8000, 0, 0 }, d.Lines[1].Points);
+        Assert.Equal(49 + 6 + 2, d.RawPointCount);
+    }
+
+    [Fact]
     public void Bulge_makes_a_half_circle()
     {
         // Bulge 1 = 180° arc from (0,0) to (2,0) through (1,-1) (clockwise is negative bulge).
