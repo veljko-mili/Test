@@ -3,8 +3,8 @@
 A Windows desktop program for facility-management maintenance tracking, with the BIM model exported from Revit.
 
 ## What it does
-- **Project**: one `.fmdb` file (a SQLite database) holds the orders, companies, people and drawings. The IFC model is copied into a `Models` folder next to it, and DWG/DXF plans into `Drawings`. Several people can work on the same project file on a shared drive.
-- **Overview**: open, urgent and overdue orders, recurring work due in the next 7 days, and the cost for the current month.
+- **Project**: one `.fmdb` file (a SQLite database) holds the orders, companies, people and drawings. The IFC model is copied into a `Models` folder next to it, DWG/DXF plans into `Drawings`, and documents into `Documents`. Several people can work on the same project file on a shared drive.
+- **Overview**: open, urgent and overdue orders, recurring work due in the next 7 days, the cost for the current month, and documents that have expired or expire in the next 30 days.
 - **Work orders**: one place for everything (repairs, inspections, preventive work). Each order has a type, priority, status, location, due date, company and person, cost and notes. You can search, filter, and export to Excel (CSV).
 - **Recurring orders**: weekly, monthly, every 3 or 6 months, yearly, or every N days, weeks or months. When an order is marked Done, the next one is created automatically.
 - **People**: a card for each company with its own people. A company that takes over the facility can add and change its own people. Orders are assigned to a company and, optionally, a person.
@@ -18,6 +18,7 @@ A Windows desktop program for facility-management maintenance tracking, with the
   - the mouse as in Revit: box selection with Shift, a right-click menu with Hide, Isolate, Show all and Select similar;
   - thin edges on the elements, and the element under the mouse lights up; the grid on/off;
   - Models tab: what is loaded, **Update** to a new export with a change report, and the last 3 versions to go back to.
+- **Documentation**: manuals, warranties, certificates, designs, contracts, photos… in folders (your own too), added with a button or by dragging files in. Search, an optional expiry date with a warning 30 days before, links to model elements (shown in the element's Properties) and attachments to work orders.
 - **Linking orders to elements**: one order can have many elements. You can link them in several ways:
   - Ctrl+click in 3D;
   - tree checkboxes;
@@ -28,7 +29,7 @@ A Windows desktop program for facility-management maintenance tracking, with the
   - plan view from above;
   - layers on/off and opacity.
 
-An order is linked to an element by its IFC GlobalId. If the GlobalId changes after a new export, the link is restored using the FM code parameter (default `Mark`).
+An order (or a document) is linked to an element by its IFC GlobalId. If the GlobalId changes after a new export, the link is restored using the FM code parameter (default `Mark`).
 
 ## Download
 **Releases** → the latest version → `FmMaintenance-win-x64.zip`. Unzip it and run `FmMaintenance.exe`. .NET is included and nothing needs to be installed. To remove the program, delete the folder.

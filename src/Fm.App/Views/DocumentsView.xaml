@@ -3,20 +3,19 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <UserControl.Resources>
         <Style x:Key="StatusCell" TargetType="TextBlock">
-            <Setter Property="FontWeight" Value="SemiBold"/>
             <Style.Triggers>
-                <DataTrigger Binding="{Binding ExpiresSoon}" Value="True"><Setter Property="Foreground" Value="{StaticResource OrangeBrush}"/></DataTrigger>
-                <DataTrigger Binding="{Binding IsExpired}" Value="True"><Setter Property="Foreground" Value="{StaticResource RedBrush}"/></DataTrigger>
+                <DataTrigger Binding="{Binding ExpiresSoon}" Value="True"><Setter Property="Foreground" Value="{StaticResource OrangeBrush}"/><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger>
+                <DataTrigger Binding="{Binding IsExpired}" Value="True"><Setter Property="Foreground" Value="{StaticResource RedBrush}"/><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger>
             </Style.Triggers>
         </Style>
     </UserControl.Resources>
     <Grid Margin="10">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="220"/>
+            <ColumnDefinition Width="200"/>
             <ColumnDefinition Width="12"/>
             <ColumnDefinition/>
             <ColumnDefinition Width="12"/>
-            <ColumnDefinition Width="340"/>
+            <ColumnDefinition Width="320"/>
         </Grid.ColumnDefinitions>
 
         <!-- Folders -->
@@ -48,28 +47,39 @@
 
         <!-- Documents -->
         <DockPanel Grid.Column="2">
-            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" LastChildFill="False">
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                 <Button Content="+ Add files…" Style="{StaticResource PrimaryButton}" Click="AddFiles_Click"/>
                 <Button Content="Open" Click="Open_Click"/>
                 <CheckBox DockPanel.Dock="Right" Content="Expired / expiring only" VerticalAlignment="Center" Margin="10,0,0,0"
                           IsChecked="{Binding ExpiringOnly}"/>
-                <TextBox x:Name="SearchBox" DockPanel.Dock="Right" Width="220" Padding="4"
+                <TextBox x:Name="SearchBox" Padding="4" MinWidth="120" Margin="8,0,0,0"
                          Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" ToolTip="Search (name, folder, note, element, order)"/>
-                <TextBlock DockPanel.Dock="Right" Text="Search:" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{StaticResource MutedBrush}"/>
             </DockPanel>
             <Grid>
                 <DataGrid x:Name="DocumentsGrid" ItemsSource="{Binding Documents}" SelectedItem="{Binding SelectedDocument}"
                           AllowDrop="True" DragOver="Files_DragOver" Drop="Grid_Drop" MouseDoubleClick="Grid_DoubleClick"
                           SelectionChanged="DocumentsGrid_SelectionChanged" SelectionMode="Single">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="" Binding="{Binding Icon}" Width="30"/>
-                        <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="3*"/>
-                        <DataGridTextColumn Header="Folder" Binding="{Binding FolderName}" Width="*"/>
-                        <DataGridTextColumn Header="Added" Binding="{Binding AddedAt, StringFormat=d}" Width="90"/>
-                        <DataGridTextColumn Header="Expires" Binding="{Binding ExpiresAt, StringFormat=d}" Width="90" ElementStyle="{StaticResource StatusCell}"/>
-                        <DataGridTextColumn Header="" Binding="{Binding StatusText}" Width="110" ElementStyle="{StaticResource StatusCell}"/>
-                        <DataGridTextColumn Header="Model" Binding="{Binding ElementsText}" Width="55"/>
-                        <DataGridTextColumn Header="Orders" Binding="{Binding OrdersText}" Width="80"/>
+                        <DataGridTemplateColumn Header="Name" Width="3*" MinWidth="170" SortMemberPath="Name">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip="{Binding Name}">
+                                        <Run Text="{Binding Icon, Mode=OneWay}"/><Run Text=" "/><Run Text="{Binding Name, Mode=OneWay}"/>
+                                    </TextBlock>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="Folder" Binding="{Binding FolderName}" Width="*" MinWidth="80"/>
+                        <DataGridTextColumn Header="Added" Binding="{Binding AddedAt, StringFormat=d}" Width="82"/>
+                        <DataGridTemplateColumn Header="Expires" Width="90" SortMemberPath="ExpiresAt">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding ExpiresAt, StringFormat=d}" ToolTip="{Binding StatusText}" Style="{StaticResource StatusCell}" VerticalAlignment="Center"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="Model" Binding="{Binding ElementsText}" Width="50"/>
+                        <DataGridTextColumn Header="Orders" Binding="{Binding OrdersText}" Width="60"/>
                     </DataGrid.Columns>
                 </DataGrid>
                 <Border x:Name="DropHint" IsHitTestVisible="False" Margin="1,30,1,1" Visibility="Collapsed">

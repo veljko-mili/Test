@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.1.4
+
+### New – Documentation tab
+- A new main tab **📁 Documentation** (after Model) for manuals, warranties, certificates, designs, contracts, photos and anything else about the building.
+- **Adding files**: "+ Add files…" or drag files from Windows Explorer onto the list or onto a folder. Any file type (PDF, Word, Excel, pictures, DWG…). The files are copied into the project's `Documents` folder, one subfolder per folder in the program.
+- **Folders**: Manuals, Warranties, Certificates, Designs, Contracts, Photos, Work orders and Other to start with. Create your own with **+**, rename them (double-click) or delete them; the documents of a deleted folder move to Other.
+- A file with the same name in the same folder asks **"Replace?"**: Yes replaces the file and keeps its links and expiry date, No adds nothing.
+- **List**: search (name, folder, note, element, order), name, folder, date added, expiry; double-click opens the file in its program.
+- **Expiry date** (optional): a warning 30 days before; expired documents are red. "Expired / expiring only" shows just those, and the **Overview** has a new section "Documents – expired or expiring in 30 days".
+- **Links to model elements**: "Link selected elements" links what is selected on the Model tab. In the model, the element's **Properties** show its **DOCUMENTS** (click to open) with "+ Link document…". Links use the GlobalId, and the FM code if the GlobalId changes after a new export, as for orders.
+- **Attachments to work orders**: the order form has a documents box: "📎 Attach…" chooses documents of the project or adds new files, which go to the **Work orders** folder named "#N name" (e.g. "#12 Invoice.pdf"). Files can also be dragged onto the box.
+- **Delete** asks whether to delete the file from the disk too, or only remove it from the list.
+
+### Note
+- The project file is updated to a new format when it is opened. A project opened in v0.1.4 cannot be opened in v0.1.3 or older.
+
 ## v0.1.3
 
 ### New – the 3D view works like Revit
