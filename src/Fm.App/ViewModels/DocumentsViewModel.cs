@@ -21,7 +21,10 @@ public sealed class DocumentRow
     public DocumentInfo Document { get; }
     public IReadOnlyList<WorkOrder> Orders { get; }
     public string Name => Document.Name;
+    /// <summary>The folder's path ("Designs / HVAC").</summary>
     public string FolderName { get; }
+    /// <summary>The folder's own name ("HVAC"); the path is its tooltip.</summary>
+    public string FolderLeaf => FolderName[(FolderName.LastIndexOf(" / ", StringComparison.Ordinal) is var i and >= 0 ? i + 3 : 0)..];
     public DateTime AddedAt => Document.AddedAt;
     public DateTime? ExpiresAt => Document.ExpiresAt;
     public bool IsExpired { get; }

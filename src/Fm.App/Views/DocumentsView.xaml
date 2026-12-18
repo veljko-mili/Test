@@ -99,7 +99,13 @@
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTextColumn Header="Folder" Binding="{Binding FolderName}" Width="95"/>
+                        <DataGridTemplateColumn Header="Folder" Width="95" SortMemberPath="FolderName">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding FolderLeaf}" ToolTip="{Binding FolderName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="2,0"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
                         <DataGridTextColumn Header="Added" Binding="{Binding AddedAt, StringFormat=d}" Width="84" MinWidth="84"/>
                         <DataGridTemplateColumn Header="Expires" Width="84" MinWidth="84" SortMemberPath="ExpiresAt">
                             <DataGridTemplateColumn.CellTemplate>
@@ -142,7 +148,15 @@
                         <TextBlock Style="{StaticResource FieldLabel}" Text="Folder"/>
                         <ComboBox x:Name="DetailFolder" SelectionChanged="DetailFolder_Changed">
                             <ComboBox.ItemTemplate>
-                                <DataTemplate><TextBlock Text="{Binding Indented}" xml:space="preserve"/></DataTemplate>
+                                <!-- Indented in the open list, the whole path when closed -->
+                                <DataTemplate>
+                                    <TextBlock x:Name="OptionText" Text="{Binding Indented}" xml:space="preserve"/>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ComboBoxItem}}" Value="{x:Null}">
+                                            <Setter TargetName="OptionText" Property="Text" Value="{Binding Path}"/>
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
                             </ComboBox.ItemTemplate>
                         </ComboBox>
 
