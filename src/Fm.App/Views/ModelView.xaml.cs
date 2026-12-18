@@ -83,8 +83,9 @@ public partial class ModelView : UserControl
         InitializeComponent();
         _root.Children.Add(_opaque);
         _root.Children.Add(_transparent); // transparent elements are drawn after the opaque ones
-        SceneRoot.Content = _root;
+        SceneRoot.Content = _display; // drawn: merged chunks of _root (see ModelView.Display.cs)
         InitDrawings();
+        Viewport.CameraChanged += (_, _) => CameraMoving();
         Viewport.Children.Add(_sectionVisual);
         InitSections();
         InitMouse();
@@ -258,6 +259,7 @@ public partial class ModelView : UserControl
             BuildTree(model);
             FillPlanLevels(model);
             Recolor();
+            BuildDisplay();
             ShowGridsBox.IsEnabled = _grids.Children.Count > 0;
             ShowGrids_Changed(this, new RoutedEventArgs());
             StartEdges(model.Elements.Count);
@@ -351,6 +353,7 @@ public partial class ModelView : UserControl
         _transparent.Children.Clear();
         _spaces.Children.Clear();
         _grids.Children.Clear();
+        ClearDisplay();
         _labelByModel.Clear();
         _parts.Clear();
         ClearSection();
@@ -501,8 +504,7 @@ public partial class ModelView : UserControl
         int? found = null;
         VisualTreeHelper.HitTest(Viewport.Viewport, ModelOnly, r =>
         {
-            if (r is RayMeshGeometry3DHitTestResult rm && rm.ModelHit is GeometryModel3D gm && _labelByModel.TryGetValue(gm, out var label)
-                && gm.Material is not null)
+            if (r is RayMeshGeometry3DHitTestResult rm && PartOf(rm) is { } gm && _labelByModel.TryGetValue(gm, out var label))
             {
                 found = label;
                 return HitTestResultBehavior.Stop;
@@ -665,8 +667,10 @@ public partial class ModelView : UserControl
             var mat = _clippedOut.Contains(m) || hidden ? null : overrideMat ?? baseMat;
             if (mat is not null && hover) mat = Highlighted(mat);
             var back = mat is not null && _cutModels.Contains(m) ? CutMaterial : mat;
-            if (!ReferenceEquals(m.Material, mat)) m.Material = mat;
-            if (!ReferenceEquals(m.BackMaterial, back)) m.BackMaterial = back;
+            if (ReferenceEquals(m.Material, mat) && ReferenceEquals(m.BackMaterial, back)) continue;
+            m.Material = mat;
+            m.BackMaterial = back;
+            MarkDirty(m);
         }
     }
 
@@ -881,6 +885,7 @@ public partial class ModelView : UserControl
             if (!_root.Children.Contains(_grids)) _root.Children.Add(_grids);
         }
         else _root.Children.Remove(_grids);
+        SyncDisplayLayers();
     }
 
     private void ShowSpaces_Changed(object sender, RoutedEventArgs e)
@@ -890,6 +895,7 @@ public partial class ModelView : UserControl
             if (!_root.Children.Contains(_spaces)) _root.Children.Add(_spaces);
         }
         else _root.Children.Remove(_spaces);
+        SyncDisplayLayers();
         RefreshEdges();
     }
 

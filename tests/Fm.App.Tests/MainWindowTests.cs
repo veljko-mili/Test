@@ -150,18 +150,22 @@ public class MainWindowTests
         mv.ShowEdgeLines_ForTests(false);
         Pump(200);
         var noEdges = Fps(mv);
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        var merged = mv.BuildMergedScene();
-        Console.WriteLine($"Merged scene: {merged.Children.Count} meshes, built in {sw.Elapsed.TotalSeconds:0.00} s");
-        mv.ShowMergedScene_ForTests(merged);
-        Pump(500);
-        var mergedFps = Fps(mv);
         mv.ShowEdgeLines_ForTests(true);
         Pump(200);
-        var mergedEdges = Fps(mv);
-        mv.ShowMergedScene_ForTests(null);
-        Pump(500);
-        Console.WriteLine($"FPS {name}: now {normal:0.0} · without edges {noEdges:0.0} · merged {mergedFps:0.0} · merged + edges {mergedEdges:0.0}");
+        // A click: the element turns blue (its chunk is merged again)
+        var label = mv.ElementLabels().First();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        mv.SetSelection(new[] { label });
+        mv.FlushDisplay_ForTests();
+        var select = sw.Elapsed.TotalMilliseconds;
+        // Everything changes colour (e.g. a section across the whole model)
+        sw.Restart();
+        mv.RedrawAll_ForTests();
+        var all = sw.Elapsed.TotalMilliseconds;
+        mv.ClearSelection_ForTests();
+        Pump(200);
+        Console.WriteLine($"Drawn as {mv.DisplayMeshCount} meshes; selecting one element {select:0} ms, redrawing everything {all:0} ms");
+        Console.WriteLine($"FPS {name}: {normal:0.0} (edges hidden while turning) · without edges {noEdges:0.0}");
     }
 
     private static string ScreenshotDir()

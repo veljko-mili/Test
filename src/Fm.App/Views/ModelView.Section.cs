@@ -148,13 +148,14 @@ public partial class ModelView
                     switch (state)
                     {
                         case ClipState.Whole:
-                            if (!ReferenceEquals(gm.Geometry, orig.Mesh)) gm.Geometry = orig.Mesh;
+                            if (!ReferenceEquals(gm.Geometry, orig.Mesh)) { gm.Geometry = orig.Mesh; MarkDirty(gm); }
                             break;
                         case ClipState.Out:
                             _clippedOut.Add(gm);
                             break;
                         case ClipState.Cut:
                             gm.Geometry = cut;
+                            MarkDirty(gm);
                             _cutModels.Add(gm);
                             break;
                     }

@@ -470,8 +470,7 @@ public partial class ModelView
         (Point3D, Vector3D)? found = null;
         VisualTreeHelper.HitTest(Viewport.Viewport, ModelOnly, r =>
         {
-            if (r is RayMeshGeometry3DHitTestResult rm && rm.ModelHit is GeometryModel3D gm && _labelByModel.ContainsKey(gm)
-                && gm.Material is not null)
+            if (r is RayMeshGeometry3DHitTestResult rm && PartOf(rm) is { } gm)
             {
                 var pos = rm.MeshHit.Positions;
                 var a = pos[rm.VertexIndex1];

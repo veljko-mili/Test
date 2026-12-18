@@ -35,69 +35,14 @@ public partial class ModelView
         return tcs.Task;
     }
 
-    /// <summary>
-    /// The parts that are shown now, merged into a few meshes (one per material), in drawing order:
-    /// what the screen shows, with far fewer objects for WPF to draw.
-    /// </summary>
-    internal Model3DGroup BuildMergedScene(int maxVertices = 300_000)
+    internal IEnumerable<int> ElementLabels() => _parts.Keys;
+    internal void FlushDisplay_ForTests() => FlushDisplay();
+
+    /// <summary>For measurements: merges every chunk again.</summary>
+    internal void RedrawAll_ForTests()
     {
-        var result = new Model3DGroup();
-        foreach (var layer in _root.Children.OfType<Model3DGroup>())
-        {
-            var byMaterial = new Dictionary<(Material, Material?), List<MeshGeometry3D>>();
-            var order = new List<(Material, Material?)>();
-            foreach (var gm in layer.Children.OfType<GeometryModel3D>())
-            {
-                if (gm.Material is null || gm.Geometry is not MeshGeometry3D mesh) continue;
-                var key = (gm.Material, gm.BackMaterial);
-                if (!byMaterial.TryGetValue(key, out var list)) { byMaterial[key] = list = new(); order.Add(key); }
-                list.Add(mesh);
-            }
-            foreach (var key in order)
-                foreach (var merged in Merge(byMaterial[key], maxVertices))
-                {
-                    var gm = new GeometryModel3D(merged, key.Item1) { BackMaterial = key.Item2 };
-                    gm.Freeze();
-                    result.Children.Add(gm);
-                }
-        }
-        result.Freeze();
-        return result;
+        foreach (var c in _chunkOf.Values.Distinct()) MergeChunk(c);
     }
-
-    private static IEnumerable<MeshGeometry3D> Merge(List<MeshGeometry3D> meshes, int maxVertices)
-    {
-        var pos = new Point3DCollection();
-        var nor = new Vector3DCollection();
-        var idx = new Int32Collection();
-        foreach (var m in meshes)
-        {
-            if (pos.Count > 0 && pos.Count + m.Positions.Count > maxVertices)
-            {
-                yield return Done(pos, nor, idx);
-                pos = new Point3DCollection(); nor = new Vector3DCollection(); idx = new Int32Collection();
-            }
-            int start = pos.Count;
-            bool hasNormals = m.Normals is { } n && n.Count == m.Positions.Count;
-            foreach (var p in m.Positions) pos.Add(p);
-            if (hasNormals) foreach (var v in m.Normals!) nor.Add(v);
-            else for (int i = 0; i < m.Positions.Count; i++) nor.Add(new Vector3D(0, 0, 1));
-            foreach (var i in m.TriangleIndices) idx.Add(start + i);
-        }
-        if (pos.Count > 0) yield return Done(pos, nor, idx);
-
-        static MeshGeometry3D Done(Point3DCollection p, Vector3DCollection n, Int32Collection i)
-        {
-            var mesh = new MeshGeometry3D { Positions = p, Normals = n, TriangleIndices = i };
-            mesh.Freeze();
-            return mesh;
-        }
-    }
-
-    internal int ScenePartCount => _root.Children.OfType<Model3DGroup>().Sum(g => g.Children.Count);
-
-    /// <summary>For measurements: draws a merged copy of the scene instead of the parts (or the parts again).</summary>
-    internal void ShowMergedScene_ForTests(Model3DGroup? merged) => SceneRoot.Content = merged ?? _root;
 
     /// <summary>For measurements: shows or hides the edge lines without rebuilding them.</summary>
     internal void ShowEdgeLines_ForTests(bool show)

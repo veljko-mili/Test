@@ -188,7 +188,7 @@ public partial class ModelView
 
     private void SetModelVisible(bool visible)
     {
-        SceneRoot.Content = visible ? _root : null;
+        SceneRoot.Content = visible ? _display : null;
         ModelVisibleBox.IsChecked = visible;
     }
 

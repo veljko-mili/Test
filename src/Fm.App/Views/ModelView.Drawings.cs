@@ -668,8 +668,7 @@ public partial class ModelView
         Point3D? found = null;
         VisualTreeHelper.HitTest(Viewport.Viewport, ModelOnly, r =>
         {
-            if (r is RayMeshGeometry3DHitTestResult rm && rm.ModelHit is GeometryModel3D gm && _labelByModel.ContainsKey(gm)
-                && gm.Material is not null)
+            if (r is RayMeshGeometry3DHitTestResult rm && PartOf(rm) is { } gm)
             {
                 found = rm.PointHit;
                 return HitTestResultBehavior.Stop;
@@ -685,8 +684,7 @@ public partial class ModelView
         GeometryModel3D? model = null;
         VisualTreeHelper.HitTest(Viewport.Viewport, ModelOnly, r =>
         {
-            if (r is RayMeshGeometry3DHitTestResult rm && rm.ModelHit is GeometryModel3D gm && _labelByModel.ContainsKey(gm)
-                && gm.Material is not null)
+            if (r is RayMeshGeometry3DHitTestResult rm && PartOf(rm) is { } gm)
             {
                 model = gm;
                 return HitTestResultBehavior.Stop;
