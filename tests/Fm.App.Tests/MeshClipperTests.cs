@@ -7,9 +7,23 @@ public class MeshClipperTests
     /// <summary>A unit cube from (0,0,0) to (1,1,1).</summary>
     private static MeshGeometry3D Cube()
     {
-        var b = new HelixToolkit.Wpf.MeshBuilder(false, false);
-        b.AddBox(new Point3D(0.5, 0.5, 0.5), 1, 1, 1);
-        var m = b.ToMesh();
+        var m = new MeshGeometry3D();
+        // 6 faces, 4 corners each, outward normals
+        (Vector3D N, Point3D[] P)[] faces =
+        {
+            (new(-1, 0, 0), new Point3D[] { new(0, 0, 0), new(0, 0, 1), new(0, 1, 1), new(0, 1, 0) }),
+            (new(1, 0, 0), new Point3D[] { new(1, 0, 0), new(1, 1, 0), new(1, 1, 1), new(1, 0, 1) }),
+            (new(0, -1, 0), new Point3D[] { new(0, 0, 0), new(1, 0, 0), new(1, 0, 1), new(0, 0, 1) }),
+            (new(0, 1, 0), new Point3D[] { new(0, 1, 0), new(0, 1, 1), new(1, 1, 1), new(1, 1, 0) }),
+            (new(0, 0, -1), new Point3D[] { new(0, 0, 0), new(0, 1, 0), new(1, 1, 0), new(1, 0, 0) }),
+            (new(0, 0, 1), new Point3D[] { new(0, 0, 1), new(1, 0, 1), new(1, 1, 1), new(0, 1, 1) }),
+        };
+        foreach (var (n, p) in faces)
+        {
+            int k = m.Positions.Count;
+            foreach (var c in p) { m.Positions.Add(c); m.Normals.Add(n); }
+            foreach (var i in new[] { 0, 1, 2, 0, 2, 3 }) m.TriangleIndices.Add(k + i);
+        }
         m.Freeze();
         return m;
     }
