@@ -22,6 +22,11 @@ public partial class ModelView : UserControl
     private List<string>? _pendingGuids;
     private Point? _downPos;
     private CancellationTokenSource? _loadCts;
+    private Task<bool>? _cacheSaveTask;
+    /// <summary>Timings of the last opening (for the status tooltip and tests).</summary>
+    internal LoadTimings? LastLoadTimings { get; private set; }
+    /// <summary>Writing the 3D cache after the first opening (null when nothing is written).</summary>
+    internal Task<bool>? CacheSaveTask => _cacheSaveTask;
 
     // Selection: all selected elements, and the one whose properties are shown.
     private readonly HashSet<int> _selection = new();
@@ -103,6 +108,13 @@ public partial class ModelView : UserControl
 
     // ---------- Loading ----------
 
+    /// <summary>Loads the model again from its file (for tests and measurements).</summary>
+    internal Task ReloadModelAsync()
+    {
+        _loadedPath = null;
+        return EnsureLoadedAsync();
+    }
+
     /// <summary>Loads the project's model if it is not loaded yet.</summary>
     public async Task EnsureLoadedAsync()
     {
@@ -156,28 +168,68 @@ public partial class ModelView : UserControl
         Progress.Visibility = Visibility.Visible;
         RefreshModelPanel();
         // Progress is reported from a background thread, so the bar is updated through the Dispatcher
-        IProgress<int> report = new DispatcherProgress(p => Progress.Value = p, Dispatcher);
+        StatusText.ToolTip = null;
+        var file = Path.GetFileName(path);
+        string phase = $"Reading {file}…";
+        IProgress<int> report = new DispatcherProgress(p =>
+        {
+            Progress.Value = p;
+            if (ReferenceEquals(_loadCts, cts)) StatusText.Text = $"{phase} {p}%";
+        }, Dispatcher);
         var sw = Stopwatch.StartNew();
+        var times = new LoadTimings();
+        LastLoadTimings = times;
+        _cacheSaveTask = null;
 
         try
         {
             string logPath = path + ".3d-log.txt";
             var (model, geometry, meshes, geometryError) = await Task.Run(() =>
             {
+                // The saved geometry (if any) is read while the IFC file is being read
+                var cacheTask = Task.Run(() =>
+                {
+                    var t = Stopwatch.StartNew();
+                    var cached = GeometryCache.TryLoad(path, cts.Token);
+                    times.CacheRead = t.Elapsed;
+                    return cached;
+                });
+                var t0 = Stopwatch.StartNew();
                 var m = IfcModel.Open(path, p => report.Report(Math.Clamp(p, 0, 100) / 5));
+                times.ReadFile = t0.Elapsed;
+
                 var list = new List<(ElementMesh Mesh, MeshGeometry3D Geometry)>();
                 ModelGeometry? geo = null;
                 string? error = null;
                 try
                 {
-                    geo = GeometryBuilder.Build(m, p => report.Report(20 + p * 4 / 5), cts.Token, logPath);
-                    foreach (var em in geo.Meshes) list.Add((em, ToWpf(em)));
+                    geo = cacheTask.GetAwaiter().GetResult();
+                    if (geo is null)
+                    {
+                        phase = "Creating 3D geometry (first opening; it is saved for the next time)…";
+                        var t1 = Stopwatch.StartNew();
+                        geo = GeometryBuilder.Build(m, p => report.Report(20 + p * 7 / 10), cts.Token, logPath);
+                        times.Geometry = t1.Elapsed;
+                    }
+                    else times.FromCache = true;
+
+                    phase = "Preparing the view…";
+                    var t2 = Stopwatch.StartNew();
+                    var meshCount = geo.Meshes.Count;
+                    for (int i = 0; i < meshCount; i++)
+                    {
+                        list.Add((geo.Meshes[i], ToWpf(geo.Meshes[i])));
+                        if ((i & 255) == 0) report.Report(90 + i * 10 / Math.Max(1, meshCount));
+                    }
+                    times.Convert = t2.Elapsed;
                     if (list.Count == 0) error = "The model contains no 3D geometry.";
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { error = ex.Message; }
                 return (m, geo, list, error);
             }, cts.Token);
+            times.Background = sw.Elapsed;
+            var tShow = Stopwatch.StartNew();
 
             if (cts.IsCancellationRequested) { model.Dispose(); return; }
 
@@ -209,11 +261,26 @@ public partial class ModelView : UserControl
             ShowGridsBox.IsEnabled = _grids.Children.Count > 0;
             ShowGrids_Changed(this, new RoutedEventArgs());
             StartEdges(model.Elements.Count);
+            if (_edgesTask is { } et) _ = et.ContinueWith(_ => times.Edges = sw.Elapsed - times.Total, TaskScheduler.Default);
             if (_root.Bounds is { IsEmpty: false } mb) Viewport.ZoomExtents(mb, 0); // the model, not the plans
             else Viewport.ZoomExtents(0);
             UpdateRotationPoint();
 
-            StatusText.Text = $"{Path.GetFileName(path)} · {model.Elements.Count} elements · {sw.Elapsed.TotalSeconds:0.0} s";
+            times.Show = tShow.Elapsed;
+            times.Total = sw.Elapsed;
+            times.Elements = model.Elements.Count;
+            times.Meshes = meshes.Count;
+            StatusText.Text = $"{Path.GetFileName(path)} · {model.Elements.Count} elements · opened in {sw.Elapsed.TotalSeconds:0.0} s"
+                              + (times.FromCache ? " (saved 3D)" : "");
+            StatusText.ToolTip = times.ToString();
+            if (geometry is { FromCache: false } && geometryError is null && meshes.Count > 0)
+                _cacheSaveTask = Task.Run(() =>
+                {
+                    var t = Stopwatch.StartNew();
+                    var saved = GeometryCache.Save(path, geometry);
+                    times.CacheWrite = t.Elapsed;
+                    return saved;
+                });
             if (geometry is { SkippedShapes: > 0 } g)
                 StatusText.Text += $" · 3D: {Plural(g.SkippedShapes, "shape")} skipped (see the Models tab)";
             if (geometryError is not null)
@@ -985,4 +1052,22 @@ internal sealed class DispatcherProgress(Action<int> action, System.Windows.Thre
         if (Interlocked.Exchange(ref _last, value) == value) return;
         dispatcher.BeginInvoke(action, value);
     }
+}
+
+/// <summary>How long each phase of opening a model took (shown as the tooltip of the status line).</summary>
+internal sealed class LoadTimings
+{
+    public TimeSpan ReadFile, CacheRead, Geometry, Convert, Background, Show, Total, CacheWrite, Edges;
+    public bool FromCache;
+    public int Elements, Meshes;
+
+    private static string S(TimeSpan t) => $"{t.TotalSeconds:0.0} s";
+
+    public override string ToString() =>
+        $"Reading the IFC file: {S(ReadFile)}\n" +
+        (FromCache ? $"3D geometry: read from the saved file in {S(CacheRead)}\n"
+                   : $"3D geometry: created in {S(Geometry)} (saved for the next time{(CacheWrite > TimeSpan.Zero ? $" in {S(CacheWrite)}" : "")})\n") +
+        $"Preparing the view: {S(Convert)} + {S(Show)}\n" +
+        $"Total: {S(Total)} · {Elements} elements, {Meshes} meshes" +
+        (Edges > TimeSpan.Zero ? $"\nEdges (in the background): {S(Edges)}" : "");
 }

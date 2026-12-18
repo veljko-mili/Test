@@ -26,6 +26,9 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force tests/data | Out-Null
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/ThatOpen/engine_web-ifc/main/tests/ifcfiles/public/AC20-FZK-Haus.ifc" -OutFile tests/data/AC20-FZK-Haus.ifc
+          # A large model (73 MB) to measure opening times; the tests skip it if the download fails
+          try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com/ThatOpen/engine_web-ifc/main/tests/ifcfiles/public/ISSUE_098_R8_F1_MAB_AR_M3_XX_XXX_MO_7000.ifc" -OutFile tests/data/big.ifc } catch { Write-Host "Big model not downloaded: $_" }
+          if (Test-Path tests/data/big.ifc) { Write-Host ("big.ifc: " + (Get-Item tests/data/big.ifc).Length + " bytes"); Get-Content tests/data/big.ifc -TotalCount 3 }
 
       - name: Build
         run: dotnet build FmMaintenance.sln -c Release
@@ -40,6 +43,29 @@ jobs:
           name: screenshots
           path: TestResults/screenshots
           if-no-files-found: ignore
+
+      - name: TEMP print screenshots
+        if: always()
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          foreach ($n in @("22-big-model")) {
+            $f = "TestResults/screenshots/$n.png"
+            if (!(Test-Path $f)) { continue }
+            $img = [System.Drawing.Image]::FromFile((Resolve-Path $f))
+            $w = 1100; $h = [int]($img.Height * $w / $img.Width)
+            $bmp = New-Object System.Drawing.Bitmap $w, $h
+            $g = [System.Drawing.Graphics]::FromImage($bmp); $g.DrawImage($img, 0, 0, $w, $h)
+            $ms = New-Object System.IO.MemoryStream
+            $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | ? { $_.MimeType -eq "image/jpeg" }
+            $ep = New-Object System.Drawing.Imaging.EncoderParameters 1
+            $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 70L
+            $bmp.Save($ms, $codec, $ep)
+            $b = [Convert]::ToBase64String($ms.ToArray())
+            Write-Output "SHOT-BEGIN $n"
+            for ($i = 0; $i -lt $b.Length; $i += 3000) { Write-Output ("SHOT|" + $b.Substring($i, [Math]::Min(3000, $b.Length - $i))) }
+            Write-Output "SHOT-END"
+          }
 
       - name: Publish (Windows x64, self-contained .NET)
         run: dotnet publish src/Fm.App/Fm.App.csproj -c Release -r win-x64 --self-contained true -o publish/FmMaintenance

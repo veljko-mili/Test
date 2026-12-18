@@ -223,6 +223,7 @@ public partial class MainViewModel : ObservableObject
         if (!string.Equals(Path.GetFullPath(current), Path.GetFullPath(archived), StringComparison.OrdinalIgnoreCase))
             File.Move(current, archived, overwrite: true);
         DeleteQuietly(current + ".3d-log.txt");
+        DeleteQuietly(current + Fm.Ifc.GeometryCache.Extension); // the 3D cache of an old version is not kept
         Db.AddModelVersion(new ModelVersion
         {
             ModelId = m.Id,
@@ -235,7 +236,11 @@ public partial class MainViewModel : ObservableObject
     private void PruneModelVersions(ModelInfo m)
     {
         foreach (var old in Db!.PruneModelVersions(m.Id, KeptModelVersions))
-            if (ProjectPath(old.Path) is { } f && !string.Equals(f, ModelPath, StringComparison.OrdinalIgnoreCase)) DeleteQuietly(f);
+            if (ProjectPath(old.Path) is { } f && !string.Equals(f, ModelPath, StringComparison.OrdinalIgnoreCase))
+            {
+                DeleteQuietly(f);
+                DeleteQuietly(f + Fm.Ifc.GeometryCache.Extension);
+            }
     }
 
     private static void DeleteQuietly(string path)

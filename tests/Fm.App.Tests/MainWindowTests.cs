@@ -92,6 +92,46 @@ public class MainWindowTests
         return null;
     }
 
+    /// <summary>A large public IFC (downloaded by CI) to measure opening times; null when it is not there.</summary>
+    private static string? BigSamplePath()
+    {
+        var sample = SamplePath();
+        var p = sample is null ? null : Path.Combine(Path.GetDirectoryName(sample)!, "big.ifc");
+        return p is not null && File.Exists(p) ? p : null;
+    }
+
+    /// <summary>Opens the project's model twice: the first time builds the 3D geometry and saves it, the second reads it.</summary>
+    private static (LoadTimings First, LoadTimings Second) MeasureOpening(MainWindow w, string name, TimeSpan timeout)
+    {
+        var mv = w.ModelView;
+        var ifc = ((MainViewModel)w.DataContext).ModelPath!;
+        Fm.Ifc.GeometryCache.Delete(ifc);
+        var first = mv.ReloadModelAsync();
+        PumpUntil(() => first.IsCompleted && mv.IsModelLoaded, timeout);
+        var t1 = mv.LastLoadTimings!;
+        Assert.False(t1.FromCache);
+        Assert.NotNull(mv.CacheSaveTask);
+        PumpUntil(() => mv.CacheSaveTask!.IsCompleted, timeout);
+        Assert.True(mv.CacheSaveTask!.Result, "The 3D cache was not written");
+        PumpUntil(() => !mv.IsBuildingEdges, timeout);
+        Pump(200);
+        var parts = mv.VisiblePartCount;
+        var cacheSize = new FileInfo(Fm.Ifc.GeometryCache.PathFor(ifc)).Length;
+
+        var second = mv.ReloadModelAsync();
+        PumpUntil(() => second.IsCompleted && mv.IsModelLoaded, timeout);
+        var t2 = mv.LastLoadTimings!;
+        Assert.True(t2.FromCache, "The second opening did not use the 3D cache");
+        Assert.Equal(parts, mv.VisiblePartCount);
+        PumpUntil(() => !mv.IsBuildingEdges, timeout);
+        Pump(200);
+        Console.WriteLine($"=== Opening {name} ({new FileInfo(ifc).Length / 1048576.0:0.0} MB, 3D cache {cacheSize / 1048576.0:0.0} MB)");
+        Console.WriteLine("--- first opening (no cache):\n" + t1);
+        Console.WriteLine("--- second opening (cache):\n" + t2);
+        Console.WriteLine($"=== {name}: {t1.Total.TotalSeconds:0.0} s -> {t2.Total.TotalSeconds:0.0} s");
+        return (t1, t2);
+    }
+
     private static string ScreenshotDir()
     {
         var dir = AppContext.BaseDirectory;
@@ -114,7 +154,7 @@ public class MainWindowTests
         });
         t.SetApartmentState(ApartmentState.STA);
         t.Start();
-        if (!t.Join(TimeSpan.FromMinutes(5))) throw new TimeoutException("The UI test took too long.");
+        if (!t.Join(TimeSpan.FromMinutes(25))) throw new TimeoutException("The UI test took too long.");
         if (error is not null) throw new Exception("The UI test failed", error);
     }
 
@@ -623,6 +663,20 @@ public class MainWindowTests
             Screenshot((FrameworkElement)w.Content, "13-models-versions");
             File.Delete(export2);
             Assert.True(File.Exists(ProjectCard.ThumbnailPath(project)), "No picture of the model for the start screen");
+        }
+
+        // ---- v0.1.5: the 3D cache, and opening times ----
+        if (sample is not null)
+        {
+            w.Tabs.SelectedItem = w.ModelTab;
+            MeasureOpening(w, "sample", TimeSpan.FromMinutes(2));
+            var big = BigSamplePath();
+            if (big is not null)
+            {
+                vm.ImportModel(big);
+                MeasureOpening(w, "big model", TimeSpan.FromMinutes(15));
+                Screenshot((FrameworkElement)w.Content, "22-big-model");
+            }
         }
 
         // Start screen: the project is a card with its numbers; a moved project shows a warning

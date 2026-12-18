@@ -36,6 +36,8 @@ public sealed class ModelGeometry
     public string Strategy { get; init; } = "";
     /// <summary>Warnings and errors reported by the geometry engine.</summary>
     public GeometryLog Log { get; init; } = new();
+    /// <summary>True if the geometry was read from the cache file instead of being computed.</summary>
+    public bool FromCache { get; init; }
 }
 
 /// <summary>

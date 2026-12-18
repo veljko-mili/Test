@@ -54,8 +54,10 @@ public partial class ModelView
             StatusText.Text += $" · edges off for this large model ({elementCount:N0} elements); turn them on with Edges";
             return;
         }
-        if (ShowEdgesBox.IsChecked == true) _ = BuildEdgesAsync();
+        _edgesTask = ShowEdgesBox.IsChecked == true ? BuildEdgesAsync() : null;
     }
+
+    private Task? _edgesTask;
 
     private async Task BuildEdgesAsync()
     {
