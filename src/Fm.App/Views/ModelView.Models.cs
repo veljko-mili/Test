@@ -136,14 +136,14 @@ public partial class ModelView
         {
             // The window is rendered (as the screen shows it) and the 3D view is cut out of it.
             if (Window.GetWindow(this)?.Content is not FrameworkElement top) return;
-            var area = Viewport.TransformToAncestor(top).TransformBounds(new Rect(0, 0, Viewport.ActualWidth, Viewport.ActualHeight));
+            var area = Viewport.TransformToAncestor(top).TransformBounds(ThumbnailArea());
             var full = new System.Windows.Media.Imaging.RenderTargetBitmap((int)top.ActualWidth, (int)top.ActualHeight, 96, 96, PixelFormats.Pbgra32);
             full.Render(top);
             var crop = new Int32Rect((int)Math.Max(0, area.X), (int)Math.Max(0, area.Y),
                 (int)Math.Min(area.Width, top.ActualWidth - Math.Max(0, area.X)), (int)Math.Min(area.Height, top.ActualHeight - Math.Max(0, area.Y)));
             if (crop.Width < 50 || crop.Height < 50) return;
             var rtb = new System.Windows.Media.Imaging.TransformedBitmap(
-                new System.Windows.Media.Imaging.CroppedBitmap(full, crop), new ScaleTransform(0.5, 0.5));
+                new System.Windows.Media.Imaging.CroppedBitmap(full, crop), new ScaleTransform(Math.Min(1, 560.0 / crop.Width), Math.Min(1, 560.0 / crop.Width)));
             var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
             enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
             var file = ProjectCardThumbnail(db.FilePath);
@@ -152,6 +152,34 @@ public partial class ModelView
             enc.Save(fs);
         }
         catch (Exception) { /* only a picture */ }
+    }
+
+    /// <summary>The part of the 3D view around the model, as wide as a project card picture.</summary>
+    private Rect ThumbnailArea()
+    {
+        var view = new Rect(0, 0, Viewport.ActualWidth, Viewport.ActualHeight);
+        var box = _root.Bounds;
+        if (box.IsEmpty) return view;
+        var r = Rect.Empty;
+        foreach (var x in new[] { box.X, box.X + box.SizeX })
+        foreach (var y in new[] { box.Y, box.Y + box.SizeY })
+        foreach (var z in new[] { box.Z, box.Z + box.SizeZ })
+        {
+            var p = HelixToolkit.Wpf.Viewport3DHelper.Point3DtoPoint2D(Viewport.Viewport, new System.Windows.Media.Media3D.Point3D(x, y, z));
+            if (!double.IsNaN(p.X) && !double.IsNaN(p.Y)) r.Union(p);
+        }
+        r.Intersect(view);
+        if (r.IsEmpty || r.Width < 10 || r.Height < 10) return view;
+        r.Inflate(r.Width * 0.08, r.Height * 0.08);
+        const double aspect = 280.0 / 130.0; // the picture on a card
+        if (r.Width / r.Height < aspect) r.Inflate((r.Height * aspect - r.Width) / 2, 0);
+        else r.Inflate(0, (r.Width / aspect - r.Height) / 2);
+        // Keep it inside the view (moving it in, then cutting what is still outside)
+        if (r.Width > view.Width) { r.X = 0; r.Width = view.Width; }
+        if (r.Height > view.Height) { r.Y = 0; r.Height = view.Height; }
+        r.X = Math.Clamp(r.X, 0, view.Width - r.Width);
+        r.Y = Math.Clamp(r.Y, 0, view.Height - r.Height);
+        return r;
     }
 
     private static string ProjectCardThumbnail(string projectFile) => ViewModels.ProjectCard.ThumbnailPath(projectFile);
