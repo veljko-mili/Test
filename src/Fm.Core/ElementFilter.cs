@@ -116,4 +116,6 @@ public static class SettingKeys
     /// <summary>Parameter used as the FM code (e.g. "Mark") to find elements again after re-export.</summary>
     public const string FmCodeParameter = "fm_code_parameter";
     public const string DefaultFmCodeParameter = "Mark";
+    /// <summary>Height of the plan view's cut above the level, in metres (default 1).</summary>
+    public const string PlanCutHeight = "plan_cut_height";
 }

@@ -78,7 +78,7 @@ public partial class ModelView
 
     /// <summary>Hit tests look only at the model, not at the plans' many line strips or the markers.</summary>
     private HitTestFilterBehavior ModelOnly(DependencyObject o) =>
-        ReferenceEquals(o, DrawingRoot) || ReferenceEquals(o, MarkerRoot)
+        ReferenceEquals(o, DrawingRoot) || ReferenceEquals(o, MarkerRoot) || ReferenceEquals(o, _sectionVisual)
             ? HitTestFilterBehavior.ContinueSkipSelfAndChildren
             : HitTestFilterBehavior.Continue;
 
@@ -384,21 +384,14 @@ public partial class ModelView
     }
 
     /// <summary>
-    /// Height the plan is drawn at. In plan view it lies just above the level's elements, so it is seen over the
-    /// model (as in Dalux) and not hidden by the walls; in 3D it lies on the floor of its level.
+    /// Height the plan is drawn at. In plan view it lies at the cut height, over the cut model (as in Dalux);
+    /// in 3D it lies on the floor of its level.
     /// </summary>
     private double ShownElevation(LoadedDrawing d)
     {
         if (PlanLevel is not { } level || d.Info.Level != level) return d.Info.Elevation;
-        if (!_levelTop.TryGetValue(level, out var top))
-        {
-            top = double.NegativeInfinity;
-            foreach (var (label, parts) in _parts)
-                if (_model?.Elements.TryGetValue(label, out var el) == true && el.Storey == level)
-                    foreach (var (m, _) in parts) top = Math.Max(top, m.Bounds.Z + m.Bounds.SizeZ);
-            _levelTop[level] = top;
-        }
-        return double.IsInfinity(top) ? d.Info.Elevation : Math.Max(top, d.Info.Elevation) + 0.05;
+        if (!_levelTop.TryGetValue(level, out var z)) _levelTop[level] = z = LevelZ(level);
+        return z + PlanCutHeight + 0.01;
     }
 
     /// <summary>Bounds (x, y) of a level's elements, or of the whole model.</summary>
@@ -624,6 +617,7 @@ public partial class ModelView
 
     private void Viewport_MouseMove(object sender, MouseEventArgs e)
     {
+        if (SectionMouseMove(e)) return;
         if (_alignStep == AlignStep.None || SelectedDrawing is not { } d) return;
         var pick = PickAlignPoint(d, e.GetPosition(Viewport.Viewport));
         if (pick is not { } pt) return;
@@ -764,10 +758,11 @@ public partial class ModelView
     private void PlanView_Changed(object sender, RoutedEventArgs e)
     {
         bool plan = PlanViewButton.IsChecked == true;
-        PlanLevelBox.Visibility = plan ? Visibility.Visible : Visibility.Collapsed;
+        PlanBar.Visibility = plan ? Visibility.Visible : Visibility.Collapsed;
+        PlanCutBox.Text = PlanCutHeight.ToString("0.00");
         Viewport.Orthographic = plan;
         Viewport.IsRotationEnabled = !plan;
-        Recolor();
+        RequestClip();
         PlaceAllQuads();
         if (plan) LookFromAbove();
         else
@@ -780,7 +775,7 @@ public partial class ModelView
     private void PlanLevel_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (PlanViewButton.IsChecked != true) return;
-        Recolor();
+        RequestClip();
         PlaceAllQuads();
         LookFromAbove();
     }

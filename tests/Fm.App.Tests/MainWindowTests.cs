@@ -344,6 +344,33 @@ public class MainWindowTests
                 Assert.True(stalls.Longest < TimeSpan.FromSeconds(1.5), $"The window froze for {stalls.Longest.TotalMilliseconds:0} ms while zooming");
             }
             File.Delete(heavy);
+
+            // Plan view is cut like a Revit view range: parts are cut at the cut height
+            Assert.True(w.ModelView.CutPartCount > 0, "Nothing was cut in plan view");
+            w.ModelView.PlanViewButton.IsChecked = false;
+            PumpUntil(() => !w.ModelView.IsClipping, TimeSpan.FromMinutes(1));
+            Pump(300);
+            var allParts = w.ModelView.VisiblePartCount;
+            Assert.Equal(0, w.ModelView.CutPartCount);
+
+            // A section plane across the house (along X, in the middle)
+            var clipWatch = System.Diagnostics.Stopwatch.StartNew();
+            w.ModelView.SetSection(0, 0.5);
+            Pump(100);
+            PumpUntil(() => !w.ModelView.IsClipping, TimeSpan.FromMinutes(1));
+            Console.WriteLine($"Section: {w.ModelView.CutPartCount} parts cut, {w.ModelView.VisiblePartCount} of {allParts} shown, {clipWatch.ElapsedMilliseconds} ms");
+            Assert.True(w.ModelView.CutPartCount > 0);
+            Assert.InRange(w.ModelView.VisiblePartCount, 1, allParts - 1);
+            w.ModelView.Viewport.SetView(new System.Windows.Media.Media3D.Point3D(25, -20, 15), new System.Windows.Media.Media3D.Vector3D(-25, 20, -15),
+                new System.Windows.Media.Media3D.Vector3D(0, 0, 1));
+            w.ModelView.Viewport.ZoomExtents(0);
+            Pump(500);
+            Screenshot((FrameworkElement)w.Content, "11-section");
+            w.ModelView.SectionButton.IsChecked = false;
+            PumpUntil(() => !w.ModelView.IsClipping, TimeSpan.FromMinutes(1));
+            Pump(300);
+            Assert.Equal(allParts, w.ModelView.VisiblePartCount);
+            Assert.Equal(0, w.ModelView.CutPartCount);
             w.ModelView.PlanViewButton.IsChecked = false;
             Pump(300);
         }

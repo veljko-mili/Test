@@ -78,6 +78,7 @@ public partial class ModelView : UserControl
         _root.Children.Add(_transparent); // transparent elements are drawn after the opaque ones
         SceneRoot.Content = _root;
         InitDrawings();
+        Viewport.Children.Add(_sectionVisual);
     }
 
     public void Attach(MainViewModel vm)
@@ -191,6 +192,7 @@ public partial class ModelView : UserControl
                 };
                 group.Children.Add(gm);
                 _labelByModel[gm] = em.Label;
+                RegisterPart(gm, mesh, em.IfcType == "IFCGRID");
                 if (!_parts.TryGetValue(em.Label, out var list)) _parts[em.Label] = list = new();
                 list.Add((gm, mat));
             }
@@ -269,6 +271,7 @@ public partial class ModelView : UserControl
         _grids.Children.Clear();
         _labelByModel.Clear();
         _parts.Clear();
+        ClearSection();
         _selection.Clear();
         _focused = null;
         _treeRoots = new();
@@ -384,11 +387,12 @@ public partial class ModelView : UserControl
     private void Viewport_MouseDown(object sender, MouseButtonEventArgs e)
     {
         _downPos = e.GetPosition(Viewport);
-        if (DrawingMouseDown(e)) _downPos = null;
+        if (SectionMouseDown(e) || DrawingMouseDown(e)) _downPos = null;
     }
 
     private void Viewport_MouseUp(object sender, MouseButtonEventArgs e)
     {
+        if (SectionMouseUp()) { _downPos = null; return; }
         if (_downPos is not { } down) return;
         _downPos = null;
         var up = e.GetPosition(Viewport);
@@ -545,20 +549,21 @@ public partial class ModelView : UserControl
     {
         if (_model is null) return;
         var alarms = Dashboard.OpenPriorityByElement(_vm?.AllOrders ?? Array.Empty<WorkOrder>());
-        var level = PlanLevel;
         foreach (var (label, parts) in _parts)
         {
             Material? overrideMat = null;
             _model.Elements.TryGetValue(label, out var el);
-            // Elements of other levels get no material: WPF does not draw them at all. (A transparent material
-            // would still hide what is behind it, e.g. the plan under the roof.)
-            bool hidden = level is not null && el?.Storey != level;
             if (_selection.Contains(label)) overrideMat = SelectedMaterial;
             else if (el is not null && alarms.TryGetValue(el.GlobalId, out var pr)) overrideMat = AlarmMaterials[pr];
             foreach (var (m, baseMat) in parts)
             {
-                var mat = hidden ? null : overrideMat ?? baseMat;
-                if (!ReferenceEquals(m.Material, mat)) { m.Material = mat; m.BackMaterial = mat; }
+                // Parts removed by a section or the plan view's view range get no material: WPF does not draw them at
+                // all (a transparent material would still hide what is behind it). Cut parts show their inside dark,
+                // like a cut in Revit.
+                var mat = _clippedOut.Contains(m) ? null : overrideMat ?? baseMat;
+                var back = mat is not null && _cutModels.Contains(m) ? CutMaterial : mat;
+                if (!ReferenceEquals(m.Material, mat)) m.Material = mat;
+                if (!ReferenceEquals(m.BackMaterial, back)) m.BackMaterial = back;
             }
         }
     }
