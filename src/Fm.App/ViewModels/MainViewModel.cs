@@ -156,7 +156,14 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>The model whose current file has this name (a new export of it would replace its file).</summary>
     public ModelInfo? ModelWithFileName(string fileName) => Models.FirstOrDefault(m =>
-        string.Equals(Path.GetFileName(m.Path), Path.GetFileName(fileName), StringComparison.OrdinalIgnoreCase));
+        string.Equals(ExportName(m.Path), ExportName(fileName), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The file name of an export, without the date an earlier version carries (20240131-120000_name.ifc).</summary>
+    private static string ExportName(string path)
+    {
+        var name = Path.GetFileName(path);
+        return name.Length > 16 && name[8] == '-' && name[15] == '_' && name[..8].All(char.IsDigit) ? name[16..] : name;
+    }
 
     /// <summary>Copies an IFC file into the project's Models folder and adds it as a model of the project.</summary>
     public ModelInfo ImportModel(string sourcePath)
@@ -241,8 +248,7 @@ public partial class MainViewModel : ObservableObject
         var folder = Path.Combine(Db!.ProjectFolder, "Models", "versions");
         Directory.CreateDirectory(folder);
         var name = Path.GetFileName(current);
-        // Files restored from versions already carry a date prefix: replace it.
-        if (name.Length > 16 && name[8] == '-' && name[15] == '_' && name[..8].All(char.IsDigit)) name = name[16..];
+        name = ExportName(name); // files restored from versions already carry a date prefix: replace it
         var archived = Path.Combine(folder, $"{m.UpdatedAt:yyyyMMdd-HHmmss}_{name}");
         if (!string.Equals(Path.GetFullPath(current), Path.GetFullPath(archived), StringComparison.OrdinalIgnoreCase))
             File.Move(current, archived, overwrite: true);

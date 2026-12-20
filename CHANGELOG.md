@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.1.6
+
+### New – the 3D view is drawn by the graphics card
+- The model, its edges, the sections and the DWG plans are drawn with **DirectX 11** by the graphics card, instead of by Windows' own 3D drawing. Turning, zooming and walking through large models is much smoother.
+- On a computer without a graphics card (or with a very old one) the program still works: Windows draws the view with the processor.
+- With very many edges the edges are still left out while the view moves, but only when the computer is too slow to draw them (less than 20 frames per second).
+
+### New – walk through the building
+- Press **Alt** (with the mouse over the 3D view) or the **🚶 Walk** button: you stand on the floor under the mouse, with your eyes 1.7 m above it. Alt (or Esc) again goes back to turning the model.
+- **W A S D** or the **arrow keys** walk, **Shift** runs, **left drag** looks around, the **mouse wheel** changes the walking speed.
+- You walk up **stairs and ramps** and fall down to the floor below; **walls stop you**, while **doors** and openings let you through.
+- A box in the corner shows the **level** you are on. A click still selects the element (with its properties).
+
+### New – several models at once
+- A project can have **several IFC models** shown together, e.g. architecture, structure and building services. **Models tab → "+ Add model…"**. They are placed by their IFC coordinates.
+- Each model has its own card: **show / hide** (remembered in the project), **Update** with the change report, **Remove** and its **earlier versions**.
+- The element tree has a branch per model. **Levels with the same name are one level** in the plan view, and the DWG plans and sections work across all models.
+- Work orders, documents, "Show in model", "Select by parameters" and "Select similar" work with the elements of every model. The element's properties say which model it is in.
+- Adding a model with the same file name as one already in the project offers to **Update** that model instead.
+
+### New – turning around the point under the mouse
+- With nothing selected, the view turns around **the point of the model under the mouse** where the drag starts (away from the model: around its middle). With a selection, around the selection, as before.
+
+### Note
+- The project file format is the same as in v0.1.5 (version 5). An older version opens a project with several models, but shows only the first one.
+
 ## v0.1.5
 
 ### Faster opening of large models

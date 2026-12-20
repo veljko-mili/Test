@@ -81,8 +81,18 @@ jobs:
           name: FmMaintenance-win-x64
           path: publish/FmMaintenance-win-x64.zip
 
+      # The release text is kept in the repo (.github/release-notes/<tag>.md) and written into the release
+      - name: Release notes (for v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        id: notes
+        shell: pwsh
+        run: |
+          $notes = ".github/release-notes/${{ github.ref_name }}.md"
+          if (Test-Path $notes) { "path=$notes" >> $env:GITHUB_OUTPUT } else { Write-Host "No release notes in $notes" }
+
       - name: GitHub Release (for v* tags)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: publish/FmMaintenance-win-x64.zip
+          body_path: ${{ steps.notes.outputs.path }}

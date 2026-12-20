@@ -3,21 +3,24 @@
 A Windows desktop program for facility-management maintenance tracking, with the BIM model exported from Revit.
 
 ## What it does
-- **Project**: one `.fmdb` file (a SQLite database) holds the orders, companies, people and drawings. The IFC model is copied into a `Models` folder next to it, DWG/DXF plans into `Drawings`, and documents into `Documents`. Several people can work on the same project file on a shared drive.
+- **Project**: one `.fmdb` file (a SQLite database) holds the orders, companies, people and drawings. The IFC models are copied into a `Models` folder next to it, DWG/DXF plans into `Drawings`, and documents into `Documents`. Several people can work on the same project file on a shared drive.
 - **Overview**: open, urgent and overdue orders, recurring work due in the next 7 days, the cost for the current month, and documents that have expired or expire in the next 30 days.
 - **Work orders**: one place for everything (repairs, inspections, preventive work). Each order has a type, priority, status, location, due date, company and person, cost and notes. You can search, filter, and export to Excel (CSV).
 - **Recurring orders**: weekly, monthly, every 3 or 6 months, yearly, or every N days, weeks or months. When an order is marked Done, the next one is created automatically.
 - **People**: a card for each company with its own people. A company that takes over the facility can add and change its own people. Orders are assigned to a company and, optionally, a person.
 - **Start screen**: a card for each project with its open, urgent and overdue orders and a picture of the model; pin the ones you use most.
 - **3D model (IFC)**:
-  - an element tree by level and category, and element properties (Revit parameters) with search;
+  - drawn by the graphics card (DirectX 11), smooth also with large models;
+  - several models at once (architecture, structure, building services…), each shown or hidden on its own;
+  - walking through the building (Alt or 🚶 Walk): W A S D, up stairs, walls stop you;
+  - an element tree by level and category (a branch per model), and element properties (Revit parameters) with search;
   - elements with open orders are coloured by priority;
   - "Show in model" from an order;
-  - Space zooms to the selection (or the whole model), and the view rotates around the selection;
+  - Space zooms to the selection (or the whole model); the view rotates around the selection, or around the point under the mouse;
   - plan view cut like a Revit view range, and sections placed by clicking a surface (several at once, also sloped);
   - the mouse as in Revit: box selection with Shift, a right-click menu with Hide, Isolate, Show all and Select similar;
   - thin edges on the elements, and the element under the mouse lights up; the grid on/off;
-  - Models tab: what is loaded, **Update** to a new export with a change report, and the last 3 versions to go back to.
+  - Models tab: the project's models, **Update** each to a new export with a change report, and the last 3 versions to go back to.
 - **Documentation**: manuals, warranties, certificates, designs, contracts, photos… in a folder tree as in Explorer (your own folders and sub-folders, moved by dragging), added with a button or by dragging files in. Search, an optional expiry date with a warning 30 days before, links to model elements (shown in the element's Properties) and attachments to work orders.
 - **Linking orders to elements**: one order can have many elements. You can link them in several ways:
   - Ctrl+click in 3D;
@@ -44,16 +47,18 @@ File → Export → IFC. Recommended: IFC 2x3 Coordination View 2.0 or IFC4 Refe
 | `src/Fm.Core` | Models, SQLite database, overview logic, filters (no UI) |
 | `src/Fm.Ifc` | Reading IFC files with xBIM: the tree, properties, parameter index and 3D geometry |
 | `src/Fm.Drawings` | Reading DWG/DXF files (ACadSharp) |
-| `src/Fm.App` | The WPF program (Helix Toolkit for 3D) |
+| `src/Fm.App` | The WPF program (Helix Toolkit for 3D: DirectX 11 drawing, WPF for the camera and mouse) |
 | `tests/*` | xUnit tests |
 
 ## Development
 - .NET 8 SDK on Windows (Visual Studio 2022 or `dotnet build FmMaintenance.sln`).
-- The IFC tests use the public sample `AC20-FZK-Haus.ifc` in `tests/data/`. It is not in the repo; CI downloads it.
+- The IFC tests use the public sample `AC20-FZK-Haus.ifc` in `tests/data/`, and if present `second.ifc` (another building, for several models) and `big.ifc` (a large model, for timings). They are not in the repo; CI downloads them.
+- Release text: `.github/release-notes/<tag>.md`; the build of the tag writes it into the GitHub release together with the zip.
+- `FM_RENDERER=wpf` draws the 3D view with WPF instead of DirectX (for comparison or old computers).
 
 ## Libraries
 - [xBIM](https://github.com/xBimTeam) (CDDL)
-- [Helix Toolkit](https://github.com/helix-toolkit/helix-toolkit) (MIT)
+- [Helix Toolkit](https://github.com/helix-toolkit/helix-toolkit) (MIT), with [SharpDX](https://github.com/sharpdx/SharpDX) (MIT) for DirectX
 - [ACadSharp](https://github.com/DomCR/ACadSharp) (MIT)
 - [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet) (MIT)
 - Microsoft.Data.Sqlite (MIT)
