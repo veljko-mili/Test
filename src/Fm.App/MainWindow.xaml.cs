@@ -29,11 +29,22 @@ public partial class MainWindow : Window
         Loaded += (_, _) => RefreshStartScreen();
         Closed += (_, _) => _vm.CloseProject();
         PreviewKeyDown += Window_PreviewKeyDown;
+        PreviewKeyUp += (_, e) =>
+        {
+            if (ReferenceEquals(Tabs.SelectedItem, ModelTab) && ModelView.HandleAltKey(e, down: false)) e.Handled = true;
+        };
     }
 
     /// <summary>Space in the model tab zooms to the selection (or shows the whole model), unless you are typing.</summary>
     private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        // Alt with the mouse over the 3D view: walk through the building (see ModelView.Walk.cs)
+        if (ReferenceEquals(Tabs.SelectedItem, ModelTab)
+            && (ModelView.HandleAltKey(e, down: true) || ModelView.HandleWalkKey(e.Key)))
+        {
+            e.Handled = true;
+            return;
+        }
         if (e.Key == System.Windows.Input.Key.Escape && ReferenceEquals(Tabs.SelectedItem, ModelTab) && ModelView.HandleEscape())
         {
             e.Handled = true;

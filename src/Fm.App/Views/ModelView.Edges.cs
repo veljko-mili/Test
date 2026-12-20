@@ -48,7 +48,7 @@ public partial class ModelView
     /// <summary>After a model is loaded: edges on (unless the model is very large) and computed in the background.</summary>
     private void StartEdges(int elementCount)
     {
-        if (elementCount > EdgesAutoOffElements && ShowEdgesBox.IsChecked == true)
+        if (elementCount > (IsDirectX ? 10 * EdgesAutoOffElements : EdgesAutoOffElements) && ShowEdgesBox.IsChecked == true)
         {
             ShowEdgesBox.IsChecked = false; // ShowEdges_Changed does nothing more while off
             StatusText.Text += $" · edges off for this large model ({elementCount:N0} elements); turn them on with Edges";

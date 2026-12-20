@@ -350,6 +350,7 @@ public partial class ModelView : UserControl
 
     private void Clear()
     {
+        StopWalk();
         _opaque.Children.Clear();
         _transparent.Children.Clear();
         _spaces.Children.Clear();
@@ -479,12 +480,15 @@ public partial class ModelView : UserControl
     private void Viewport_MouseDown(object sender, MouseButtonEventArgs e)
     {
         _downPos = e.GetPosition(Viewport);
-        if (SectionMouseDown(e) || BoxMouseDown(e) || DrawingMouseDown(e)) { _downPos = null; return; }
+        if (SectionMouseDown(e)) { _downPos = null; return; }
+        if (WalkMouseDown(e)) return; // walking: a drag looks around, a click still selects
+        if (BoxMouseDown(e) || DrawingMouseDown(e)) { _downPos = null; return; }
         PivotAtMouse(e.GetPosition(Viewport.Viewport)); // a left drag rotates around the point under the mouse
     }
 
     private void Viewport_MouseUp(object sender, MouseButtonEventArgs e)
     {
+        WalkMouseUp();
         if (SectionMouseUp() || BoxMouseUp(e)) { _downPos = null; return; }
         if (_downPos is not { } down) return;
         _downPos = null;

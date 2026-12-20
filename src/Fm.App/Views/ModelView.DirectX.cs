@@ -67,6 +67,7 @@ public partial class ModelView
         SceneRoot.Content = null;                  // WPF does not draw the model any more
         Viewport.CameraChanged += (_, _) => SyncDxCamera();
         DxView.SizeChanged += (_, _) => SyncDxCamera();
+        DxView.OnRendered += (_, _) => DxFrameRendered();
         SyncDxCamera();
     }
 
@@ -159,6 +160,8 @@ public partial class ModelView
         _dxLayers.Clear();
         _dxEdges.Geometry = null;
         _dxSceneBounds = Rect3D.Empty;
+        _dxEdgesTooSlow = false;
+        _dxFrameMs = 0;
     }
 
     private void DxSetModelVisible(bool visible)
@@ -297,6 +300,165 @@ public partial class ModelView
             idx.Add(pos.Count); pos.Add(new Vector3((float)b.X, (float)b.Y, (float)b.Z));
         }
         _dxEdges.Geometry = new DxGeometry.LineGeometry3D { Positions = pos, Indices = idx };
+    }
+
+    // ---------- A slow graphics card: edges only when the view stands still ----------
+
+    private readonly System.Diagnostics.Stopwatch _dxClock = System.Diagnostics.Stopwatch.StartNew();
+    private double _dxLastFrame = -1, _dxLastMove = -1e9, _dxFrameMs;
+    private bool _dxEdgesTooSlow, _dxEdgesHiddenForMove;
+    private System.Windows.Threading.DispatcherTimer? _dxMoveTimer;
+
+    /// <summary>Time between frames while the view moves (smoothed).</summary>
+    internal double DirectXFrameMs => _dxFrameMs;
+
+    private void DxFrameRendered()
+    {
+        var now = _dxClock.Elapsed.TotalMilliseconds;
+        if (_dxLastFrame >= 0 && now - _dxLastMove < 150)
+        {
+            var dt = now - _dxLastFrame;
+            if (dt < 2000) _dxFrameMs = _dxFrameMs <= 0 ? dt : _dxFrameMs * 0.7 + dt * 0.3;
+            // Slower than about 20 frames a second with very many edges: from now on they rest while the view moves
+            if (_dxFrameMs > 50 && EdgeSegmentCount > EdgesHiddenWhileMovingAbove) _dxEdgesTooSlow = true;
+        }
+        _dxLastFrame = now;
+    }
+
+    private void DxCameraMoving()
+    {
+        _dxLastMove = _dxClock.Elapsed.TotalMilliseconds;
+        if (!_dxEdgesTooSlow || _dxEdges.Visibility != Visibility.Visible && !_dxEdgesHiddenForMove) return;
+        if (!_dxEdgesHiddenForMove)
+        {
+            _dxEdges.Visibility = Visibility.Collapsed;
+            _dxEdgesHiddenForMove = true;
+        }
+        _dxMoveTimer ??= new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(250),
+            System.Windows.Threading.DispatcherPriority.Background, (_, _) =>
+            {
+                _dxMoveTimer!.Stop();
+                if (System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed
+                    || System.Windows.Input.Mouse.RightButton == System.Windows.Input.MouseButtonState.Pressed
+                    || System.Windows.Input.Mouse.MiddleButton == System.Windows.Input.MouseButtonState.Pressed || _walking && _lookFrom is not null)
+                {
+                    _dxMoveTimer.Start(); // still moving
+                    return;
+                }
+                _dxEdges.Visibility = Visibility.Visible;
+                _dxEdgesHiddenForMove = false;
+            }, Dispatcher);
+        _dxMoveTimer.Stop();
+        _dxMoveTimer.Start();
+    }
+
+    // ---------- Sections and plans ----------
+
+    private readonly Dx.GroupModel3D _dxSections = new();
+    private readonly Dx.GroupModel3D _dxDrawings = new();
+    private readonly Dictionary<long, (string Key, Dx.GroupModel3D Group)> _dxDrawingCache = new();
+
+    /// <summary>The section planes: a see-through fill and the outline (the arrows stay on the WPF view, on top).</summary>
+    private void DxSyncSections()
+    {
+        if (!IsDirectX) return;
+        if (!DxView.Items.Contains(_dxSections)) DxView.Items.Add(_dxSections);
+        _dxSections.Children.Clear();
+        foreach (var sec in _sections)
+        {
+            if (!sec.IsOn || sec.Outline.Length < 3) continue;
+            bool active = ReferenceEquals(sec, _activeSection);
+            var color = active ? SectionBlue : SectionGrey;
+            var pos = new HelixToolkit.Vector3Collection(sec.Outline.Length);
+            foreach (var p in sec.Outline) pos.Add(new Vector3((float)p.X, (float)p.Y, (float)p.Z));
+            var idx = new HelixToolkit.IntCollection();
+            for (int i = 1; i + 1 < sec.Outline.Length; i++) { idx.Add(0); idx.Add(i); idx.Add(i + 1); }
+            var n = sec.Normal;
+            var nor = new HelixToolkit.Vector3Collection(Enumerable.Repeat(new Vector3((float)n.X, (float)n.Y, (float)n.Z), pos.Count));
+            var fillColor = Color.FromArgb(active ? (byte)0x2E : (byte)0x18, color.R, color.G, color.B);
+            _dxSections.Children.Add(new Dx.MeshGeometryModel3D
+            {
+                Geometry = new DxGeometry.MeshGeometry3D { Positions = pos, Normals = nor, TriangleIndices = idx },
+                Material = new Dx.PhongMaterial { DiffuseColor = ToColor4(fillColor), AmbientColor = ToColor4(fillColor), EmissiveColor = ToColor4(Color.FromArgb(0x30, color.R, color.G, color.B)) },
+                CullMode = SharpDX.Direct3D11.CullMode.None,
+                IsTransparent = true,
+                IsHitTestVisible = false,
+            });
+            var lpos = new HelixToolkit.Vector3Collection(pos.Count * 2);
+            var lidx = new HelixToolkit.IntCollection(pos.Count * 2);
+            for (int i = 0; i < pos.Count; i++)
+            {
+                lidx.Add(lpos.Count); lpos.Add(pos[i]);
+                lidx.Add(lpos.Count); lpos.Add(pos[(i + 1) % pos.Count]);
+            }
+            _dxSections.Children.Add(new Dx.LineGeometryModel3D
+            {
+                Geometry = new DxGeometry.LineGeometry3D { Positions = lpos, Indices = lidx },
+                Color = color,
+                Thickness = active ? 2 : 1,
+                IsHitTestVisible = false,
+            });
+        }
+    }
+
+    /// <summary>
+    /// The plans (DWG/DXF) that are shown: their lines as real lines, about 1.3 pixels wide at any zoom,
+    /// placed by the same transform as the WPF strips. Built once per plan (and again when its layers change).
+    /// </summary>
+    private void DxSyncDrawings()
+    {
+        if (!IsDirectX) return;
+        if (!DxView.Items.Contains(_dxDrawings)) DxView.Items.Add(_dxDrawings);
+        var shown = new List<Dx.Element3D>();
+        foreach (var d in _drawings.Values)
+        {
+            if (!_drawingGroup.Children.Contains(d.Group)) continue;
+            var hidden = d.Info.HiddenLayerSet;
+            var key = string.Join("|", hidden.OrderBy(x => x, StringComparer.Ordinal)) + "#" + d.Info.Opacity.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+            if (!_dxDrawingCache.TryGetValue(d.Info.Id, out var cached) || cached.Key != key)
+            {
+                cached = (key, DxPlanLines(d, hidden));
+                _dxDrawingCache[d.Info.Id] = cached;
+            }
+            cached.Group.Transform = d.Group.Transform;
+            shown.Add(cached.Group);
+        }
+        foreach (var id in _dxDrawingCache.Keys.Where(id => !_drawings.ContainsKey(id)).ToList()) _dxDrawingCache.Remove(id);
+        _dxDrawings.Children.Clear();
+        foreach (var g in shown) _dxDrawings.Children.Add(g);
+    }
+
+    private static Dx.GroupModel3D DxPlanLines(LoadedDrawing d, IReadOnlySet<string> hidden)
+    {
+        var group = new Dx.GroupModel3D();
+        var data = d.Data;
+        double ox = data.MinX, oy = data.MinY; // relative to the lower-left corner, as the WPF strips
+        var alpha = (byte)Math.Round(255 * Math.Clamp(d.Info.Opacity, 0, 1));
+        foreach (var byColor in data.Lines.Where(l => !hidden.Contains(data.Layers[l.Layer].Name)).GroupBy(l => (l.R, l.G, l.B)))
+        {
+            var pos = new HelixToolkit.Vector3Collection();
+            var idx = new HelixToolkit.IntCollection();
+            foreach (var line in byColor)
+            {
+                var p = line.Points;
+                for (int i = 2; i < p.Length; i += 2)
+                {
+                    idx.Add(pos.Count); pos.Add(new Vector3((float)(p[i - 2] - ox), (float)(p[i - 1] - oy), 0));
+                    idx.Add(pos.Count); pos.Add(new Vector3((float)(p[i] - ox), (float)(p[i + 1] - oy), 0));
+                }
+            }
+            if (pos.Count == 0) continue;
+            var c = PlanMesh.LineColor(byColor.Key.R, byColor.Key.G, byColor.Key.B);
+            group.Children.Add(new Dx.LineGeometryModel3D
+            {
+                Geometry = new DxGeometry.LineGeometry3D { Positions = pos, Indices = idx },
+                Color = Color.FromArgb(alpha, c.R, c.G, c.B),
+                Thickness = 1.3,
+                DepthBias = -400,
+                IsHitTestVisible = false,
+            });
+        }
+        return group;
     }
 
     // ---------- Pictures ----------

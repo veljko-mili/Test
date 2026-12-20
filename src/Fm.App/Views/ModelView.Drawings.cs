@@ -95,7 +95,7 @@ public partial class ModelView
 
     private void InitDrawings()
     {
-        DrawingRoot.Content = _drawingGroup;
+        DrawingRoot.Content = IsDirectX ? null : _drawingGroup; // with DirectX, the plans are drawn as lines there
         Viewport.CameraChanged += (_, _) => OnCameraChanged();
         Viewport.SizeChanged += (_, _) => OnCameraChanged();
     }
@@ -106,6 +106,7 @@ public partial class ModelView
         CancelAlignment();
         _drawingGroup.Children.Clear();
         _drawings.Clear();
+        DxSyncDrawings();
         DrawingList.ItemsSource = null;
         UpdateDrawingDetails();
     }
@@ -303,6 +304,7 @@ public partial class ModelView
         if (_updatingDrawingUi || SelectedDrawing is not { } d) return;
         d.Info.Opacity = e.NewValue;
         ApplyMaterials(d);
+        DxSyncDrawings();
         Save(d);
     }
 
@@ -349,6 +351,7 @@ public partial class ModelView
         _vm?.Db?.DeleteDrawing(d.Info.Id);
         _drawingGroup.Children.Remove(d.Group);
         _drawings.Remove(d.Info.Id);
+        DxSyncDrawings();
         RefreshDrawingList();
     }
 
@@ -484,7 +487,7 @@ public partial class ModelView
     /// <summary>When zooming has stopped, rebuilds plans whose lines got clearly too thin or too thick.</summary>
     private void OnCameraChanged()
     {
-        if (_drawings.Count == 0) return;
+        if (_drawings.Count == 0 || IsDirectX) return; // DirectX lines keep their width in pixels by themselves
         _penTimer ??= new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(300),
             System.Windows.Threading.DispatcherPriority.Background, (_, _) =>
             {
@@ -541,6 +544,7 @@ public partial class ModelView
             if (show && !shown) _drawingGroup.Children.Add(d.Group);
             else if (!show && shown) _drawingGroup.Children.Remove(d.Group);
         }
+        DxSyncDrawings();
     }
 
     // ---------- Two-point alignment ----------
@@ -612,7 +616,7 @@ public partial class ModelView
 
     private void Viewport_MouseMove(object sender, MouseEventArgs e)
     {
-        if (SectionMouseMove(e) || BoxMouseMove(e)) return;
+        if (WalkMouseMove(e) || SectionMouseMove(e) || BoxMouseMove(e)) return;
         HoverMouseMove(e);
         if (_alignStep == AlignStep.None || SelectedDrawing is not { } d) return;
         var pick = PickAlignPoint(d, e.GetPosition(Viewport.Viewport));

@@ -559,6 +559,53 @@ public class MainWindowTests
             Assert.Equal(allParts, mv.VisiblePartCount);
             mv.Viewport.Children.Add(mv.DrawingRoot);
 
+            // ---- v0.1.6: walking through the building ----
+            Console.WriteLine($"Renderer: {mv.RendererInfo}");
+            var slab = model.Elements.Values
+                .Where(e => e.IfcType.StartsWith("IFCSLAB") && mv.PartCountOf(e.Label) > 0)
+                .Select(e => (El: e, Box: mv.BoundsOfElement(e.Label)))
+                .Where(x => !x.Box.IsEmpty && x.Box.SizeX > 3 && x.Box.SizeY > 3)
+                .OrderBy(x => x.Box.Z).First();
+            var floorTop = slab.Box.Z + slab.Box.SizeZ;
+            var mid = new System.Windows.Media.Media3D.Point3D(slab.Box.X + slab.Box.SizeX / 2, slab.Box.Y + slab.Box.SizeY / 2, floorTop + 1.2);
+            Assert.True(mv.StartWalkAt(mid, new System.Windows.Media.Media3D.Vector3D(1, 0, 0)));
+            Assert.True(mv.IsWalking);
+            for (int i = 0; i < 40; i++) mv.WalkStep(0, 0, 0.05);
+            Console.WriteLine($"Walk: floor {floorTop:0.00}, eye {mv.WalkEye.Z:0.00}, level {mv.WalkLevel}");
+            Assert.InRange(mv.WalkEye.Z - 1.7, floorTop - 0.05, floorTop + 0.05); // standing on the floor
+            Assert.False(string.IsNullOrEmpty(mv.WalkLevel));
+            // Walls stop you (most of them: a door in the middle of a wall lets you through)
+            int walkWalls = 0, walkStopped = 0;
+            foreach (var walkWall in model.Elements.Values.Where(e => e.IfcType.StartsWith("IFCWALL") && mv.PartCountOf(e.Label) > 0))
+            {
+                var wb = mv.BoundsOfElement(walkWall.Label);
+                if (wb.IsEmpty || Math.Max(wb.SizeX, wb.SizeY) < 2 || wb.SizeZ < 2) continue;
+                bool alongY = wb.SizeX < wb.SizeY;
+                var normal = alongY ? new System.Windows.Media.Media3D.Vector3D(1, 0, 0) : new System.Windows.Media.Media3D.Vector3D(0, 1, 0);
+                var c = new System.Windows.Media.Media3D.Point3D(wb.X + wb.SizeX / 2, wb.Y + wb.SizeY / 2, wb.Z + 0.3);
+                var start = c - normal * 1.5;
+                mv.StartWalkAt(start, normal);
+                var from = mv.WalkEye;
+                for (int i = 0; i < 50; i++) mv.WalkStep(1, 0, 0.05);
+                var went = System.Windows.Media.Media3D.Vector3D.DotProduct(mv.WalkEye - from, normal);
+                walkWalls++;
+                if (went < 1.5) walkStopped++;
+            }
+            Console.WriteLine($"Walk: walkStopped by {walkStopped} of {walkWalls} walkWalls");
+            Assert.True(walkWalls > 0 && walkStopped * 2 >= walkWalls, $"Walls did not stop the person ({walkStopped} of {walkWalls})");
+            // Look around the ground floor and take a picture with the banner
+            mv.StartWalkAt(mid, new System.Windows.Media.Media3D.Vector3D(1, 0.3, 0));
+            for (int i = 0; i < 10; i++) mv.WalkStep(-1, 0, 0.05);
+            Pump(400);
+            Assert.Equal(Visibility.Visible, mv.WalkBanner.Visibility);
+            Screenshot((FrameworkElement)w.Content, "24-walk");
+            mv.StopWalk();
+            Assert.False(mv.IsWalking);
+            Assert.True(mv.Viewport.IsRotationEnabled);
+            Assert.Equal(Visibility.Collapsed, mv.WalkBanner.Visibility);
+            mv.FitSmart();
+            Pump(300);
+
             // ---- v0.1.4: Documentation ----
             var incoming = Path.Combine(folder, "incoming");
             Directory.CreateDirectory(incoming);

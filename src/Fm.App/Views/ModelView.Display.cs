@@ -239,7 +239,7 @@ public partial class ModelView
     /// <summary>Very many edge lines are recomputed for every frame: they are left out while the camera moves.</summary>
     private void CameraMoving()
     {
-        if (IsDirectX) return; // the graphics card draws edges while turning as well
+        if (IsDirectX) { DxCameraMoving(); return; }
         if (!_edgesHiddenForMove && EdgeSegmentCount > EdgesHiddenWhileMovingAbove && Viewport.Children.Contains(_edgeLines))
         {
             Viewport.Children.Remove(_edgeLines);

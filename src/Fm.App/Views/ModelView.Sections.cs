@@ -96,6 +96,7 @@ public partial class ModelView
         if (ReferenceEquals(_dragSection, sec)) EndSectionDrag();
         _sections.Remove(sec);
         _sectionVisual.Children.Remove(sec.Visual);
+        DxSyncSections();
         if (ReferenceEquals(_activeSection, sec)) SelectSection(null);
         UpdateSectionListHint();
         RequestClip();
@@ -106,6 +107,7 @@ public partial class ModelView
         EndSectionDrag();
         _sections.Clear();
         _sectionVisual.Children.Clear();
+        DxSyncSections();
         _activeSection = null;
         _sectionNumber = 0;
         if (SectionButton is not null) SectionButton.IsChecked = false;
@@ -211,15 +213,16 @@ public partial class ModelView
     {
         sec.Visual.Children.Clear();
         sec.Visual.Content = null;
-        if (!sec.IsOn || _modelBox.IsEmpty) { sec.Outline = Array.Empty<Point3D>(); PlaceArrows(); return; }
+        if (!sec.IsOn || _modelBox.IsEmpty) { sec.Outline = Array.Empty<Point3D>(); DxSyncSections(); PlaceArrows(); return; }
 
         bool active = ReferenceEquals(sec, _activeSection);
         var outline = PlaneOutline(sec.Origin, sec.Normal, _modelBox);
         sec.Outline = outline;
-        if (outline.Length < 3) { PlaceArrows(); return; }
+        if (outline.Length < 3) { DxSyncSections(); PlaceArrows(); return; }
         sec.Center = new Point3D(outline.Average(p => p.X), outline.Average(p => p.Y), outline.Average(p => p.Z));
 
         var color = active ? SectionBlue : SectionGrey;
+        if (IsDirectX) { DxSyncSections(); PlaceArrows(); return; } // drawn by the graphics card
         var mesh = new MeshGeometry3D { Positions = new Point3DCollection(outline) };
         for (int i = 1; i + 1 < outline.Length; i++) { mesh.TriangleIndices.Add(0); mesh.TriangleIndices.Add(i); mesh.TriangleIndices.Add(i + 1); }
         var fill = Solid(Color.FromArgb(active ? (byte)0x2E : (byte)0x18, color.R, color.G, color.B));
