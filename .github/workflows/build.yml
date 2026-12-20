@@ -29,6 +29,8 @@ jobs:
           # A large model (73 MB) to measure opening times; the tests skip it if the download fails
           try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com/ThatOpen/engine_web-ifc/main/tests/ifcfiles/public/ISSUE_098_R8_F1_MAB_AR_M3_XX_XXX_MO_7000.ifc" -OutFile tests/data/big.ifc } catch { Write-Host "Big model not downloaded: $_" }
           if (Test-Path tests/data/big.ifc) { Write-Host ("big.ifc: " + (Get-Item tests/data/big.ifc).Length + " bytes"); Get-Content tests/data/big.ifc -TotalCount 3 }
+          # A second building, to show several models together
+          try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com/ThatOpen/engine_web-ifc/main/tests/ifcfiles/public/duplex.ifc" -OutFile tests/data/second.ifc } catch { Write-Host "Second model not downloaded: $_" }
 
       - name: Build
         run: dotnet build FmMaintenance.sln -c Release
@@ -49,7 +51,7 @@ jobs:
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Drawing
-          foreach ($n in @("05-model","09-plan-view","10-heavy-plan","16-sections","24-walk","22-big-model")) {
+          foreach ($n in @("05-model","09-plan-view","10-heavy-plan","16-sections","24-walk","25-two-models","22-big-model")) {
             $f = "TestResults/screenshots/$n.png"
             if (!(Test-Path $f)) { continue }
             $img = [System.Drawing.Image]::FromFile((Resolve-Path $f))

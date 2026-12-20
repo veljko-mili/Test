@@ -7,6 +7,7 @@ using Fm.App;
 using Fm.App.ViewModels;
 using Fm.App.Views;
 using Fm.Core;
+using Fm.Ifc;
 
 /// <summary>
 /// Runs the real WPF window (without a user): checks that the XAML, dialogs and the 3D model load,
@@ -97,6 +98,14 @@ public class MainWindowTests
     {
         var sample = SamplePath();
         var p = sample is null ? null : Path.Combine(Path.GetDirectoryName(sample)!, "big.ifc");
+        return p is not null && File.Exists(p) ? p : null;
+    }
+
+    /// <summary>A second public model (a different building), for showing several models together.</summary>
+    private static string? SecondSamplePath()
+    {
+        var sample = SamplePath();
+        var p = sample is null ? null : Path.Combine(Path.GetDirectoryName(sample)!, "second.ifc");
         return p is not null && File.Exists(p) ? p : null;
     }
 
@@ -779,7 +788,7 @@ public class MainWindowTests
             w.ModelView.RightTabs.SelectedItem = w.ModelView.ModelsTab;
             PumpUntil(() => w.ModelView.Summary is not null, TimeSpan.FromMinutes(1));
             Assert.True(w.ModelView.Summary!.Elements > 50);
-            Assert.Equal(Visibility.Visible, w.ModelView.ModelCard.Visibility);
+            Assert.Single(w.ModelView.ModelRows);
             Pump(300);
             Screenshot((FrameworkElement)w.Content, "12-models");
 
@@ -806,6 +815,61 @@ public class MainWindowTests
             Screenshot((FrameworkElement)w.Content, "13-models-versions");
             File.Delete(export2);
             Assert.True(File.Exists(ProjectCard.ThumbnailPath(project)), "No picture of the model for the start screen");
+
+            // ---- v0.1.6: several models at once ----
+            Assert.Throws<InvalidOperationException>(() => vm.ImportModel(sample)); // same file name: that is an update
+            var secondIfc = SecondSamplePath();
+            if (secondIfc is not null)
+            {
+                var first = w.ModelView.LoadedModel!.Models[0];
+                int firstElements = first.Elements.Count, firstMeshes = w.ModelView.MeshCount;
+                var adding = w.ModelView.AddModelAsync(secondIfc, ask: false);
+                PumpUntil(() => adding.IsCompleted, TimeSpan.FromMinutes(5));
+                Assert.True(adding.Result);
+                var set = w.ModelView.LoadedModel!;
+                Assert.Equal(2, set.Models.Count);
+                Assert.Same(first, set.Models[0]); // the open model is kept, only the new one is read
+                Assert.Equal(firstElements + set.Models[1].Elements.Count, set.Elements.Count);
+                Assert.True(w.ModelView.MeshCount > firstMeshes, "The second model has no 3D parts");
+                Assert.Equal(2, w.ModelView.Tree.Items.Count); // a branch per model
+                Assert.Equal(2, w.ModelView.ModelRows.Count);
+                Console.WriteLine($"Two models: {w.ModelView.StatusText.Text}");
+
+                // An element of the second model: selected by its GlobalId (as from a work order), with its properties
+                var other = set.Models[1].Elements.Values.First(e => w.ModelView.BoundsOfElement(e.Label) is { IsEmpty: false });
+                w.ModelView.SelectByGuids(new[] { other.GlobalId });
+                Pump(300);
+                Assert.Equal(new[] { other.Label }, w.ModelView.Selection);
+                Assert.Equal(1, ModelSet.IndexOf(other.Label));
+                Assert.Contains(w.ModelView.ModelRows[1].Name, w.ModelView.ElSub.Text);
+                Assert.NotEmpty(set.GetProperties(other.Label));
+                w.ModelView.FitSmart();
+                w.ModelView.ClearSelection_ForTests();
+                Pump(300);
+                w.ModelView.RightTabs.SelectedItem = w.ModelView.ModelsTab;
+                w.ModelView.FitSmart();
+                Pump(500);
+                Screenshot((FrameworkElement)w.Content, "25-two-models");
+
+                // Switching the second model off hides its elements (and is remembered)
+                var everything = new Rect(0, 0, w.ModelView.Viewport.ActualWidth, w.ModelView.Viewport.ActualHeight);
+                Assert.Contains(w.ModelView.ElementsInBox(everything, crossing: true), l => ModelSet.IndexOf(l) == 1);
+                w.ModelView.SetModelVisible(w.ModelView.ModelRows[1].Info, false);
+                Pump(300);
+                Assert.DoesNotContain(w.ModelView.ElementsInBox(everything, crossing: true), l => ModelSet.IndexOf(l) == 1);
+                Assert.Contains(w.ModelView.ElementsInBox(everything, crossing: true), l => ModelSet.IndexOf(l) == 0);
+                Assert.False(vm.Models[1].Visible);
+                w.ModelView.SetModelVisible(w.ModelView.ModelRows[1].Info, true);
+                Pump(300);
+                Assert.Contains(w.ModelView.ElementsInBox(everything, crossing: true), l => ModelSet.IndexOf(l) == 1);
+
+                var remove = w.ModelView.RemoveModelAsync(vm.Models[1]);
+                PumpUntil(() => remove.IsCompleted, TimeSpan.FromMinutes(2));
+                Assert.Single(w.ModelView.LoadedModel!.Models);
+                Assert.Same(first, w.ModelView.LoadedModel!.Models[0]);
+                Assert.Equal(firstElements, w.ModelView.LoadedModel!.Elements.Count);
+                Assert.Single(vm.Models);
+            }
         }
 
         // ---- v0.1.5: the 3D cache, and opening times ----
@@ -816,6 +880,7 @@ public class MainWindowTests
             var big = BigSamplePath();
             if (big is not null)
             {
+                foreach (var m in vm.Models) vm.RemoveModel(m); // the big model alone
                 vm.ImportModel(big);
                 MeasureOpening(w, "big model", TimeSpan.FromMinutes(15));
                 MeasureTurning(w, "big model");

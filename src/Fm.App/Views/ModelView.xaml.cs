@@ -16,8 +16,7 @@ namespace Fm.App.Views;
 public partial class ModelView : UserControl
 {
     private MainViewModel? _vm;
-    private IfcModel? _model;
-    private ModelGeometry? _geometry;
+    private ModelSet? _model;
     private string? _loadedPath;
     private List<string>? _pendingGuids;
     private Point? _downPos;
@@ -74,7 +73,7 @@ public partial class ModelView : UserControl
     // For tests
     internal bool IsModelLoaded => _model is not null;
     internal int MeshCount => _labelByModel.Count;
-    internal IfcModel? LoadedModel => _model;
+    internal ModelSet? LoadedModel => _model;
     internal IReadOnlyCollection<int> Selection => _selection;
     internal bool IsPicking => _pickDone is not null;
 
@@ -113,29 +112,40 @@ public partial class ModelView : UserControl
     /// <summary>Loads the model again from its file (for tests and measurements).</summary>
     internal Task ReloadModelAsync()
     {
-        _loadedPath = null;
+        Clear(); // nothing is kept: every file is read again
         return EnsureLoadedAsync();
     }
 
-    /// <summary>Loads the project's model if it is not loaded yet.</summary>
+    /// <summary>The project's models with their files (in the order they were added).</summary>
+    private List<(ModelInfo Info, string Path)> ProjectModelFiles() =>
+        _vm?.Models.Select(m => (Info: m, Path: _vm.ProjectPath(m.Path)!)).Where(f => f.Path is not null).ToList() ?? new();
+
+    private static string LoadKey(IEnumerable<(ModelInfo Info, string Path)> files) =>
+        string.Join("|", files.Select(f => $"{f.Info.Id}={f.Path}"));
+
+    /// <summary>Loads the project's models if they are not loaded yet.</summary>
     public async Task EnsureLoadedAsync()
     {
-        var path = _vm?.ModelPath;
-        if (path is null)
+        var files = ProjectModelFiles();
+        if (files.Count == 0)
         {
             Clear();
             StatusText.Text = _vm?.HasProject == true ? "The project has no model yet. Add it in the Models tab." : "";
             ReloadDrawings();
             return;
         }
-        if (string.Equals(path, _loadedPath, StringComparison.OrdinalIgnoreCase)) return;
-        if (!File.Exists(path))
+        var key = LoadKey(files);
+        if (string.Equals(key, _loadedPath, StringComparison.OrdinalIgnoreCase)) return;
+        var present = files.Where(f => File.Exists(f.Path)).ToList();
+        if (present.Count == 0)
         {
             Clear();
-            StatusText.Text = $"Model not found: {path}";
+            StatusText.Text = $"Model not found: {files[0].Path}";
+            _loadedPath = key;
+            RefreshModelPanel();
             return;
         }
-        await LoadAsync(path);
+        await LoadAsync(present, key, files.Count - present.Count);
     }
 
     private async void LoadIfc_Click(object sender, RoutedEventArgs e)
@@ -145,102 +155,188 @@ public partial class ModelView : UserControl
             Ui.Show(Owner, "Open or create a project first.", "Model", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        var dlg = new OpenFileDialog { Filter = "IFC model (*.ifc)|*.ifc", Title = "Choose an IFC model exported from Revit" };
-        if (dlg.ShowDialog(Owner) != true) return;
-
-        string path;
-        try { path = _vm.ImportModel(dlg.FileName); }
-        catch (Exception ex)
+        var dlg = new OpenFileDialog
         {
-            Ui.Show(Owner, "The model could not be copied into the project:\n" + ex.Message, "Model", MessageBoxButton.OK, MessageBoxImage.Error);
-            return;
-        }
-        _loadedPath = null;
-        await LoadAsync(path);
+            Filter = "IFC model (*.ifc)|*.ifc",
+            Title = _vm.Models.Count == 0 ? "Choose an IFC model exported from Revit" : "Choose another IFC model to show with the others",
+        };
+        if (dlg.ShowDialog(Owner) != true) return;
+        await AddModelAsync(dlg.FileName, ask: true);
     }
 
-    private async Task LoadAsync(string path)
+    /// <summary>
+    /// Adds an IFC to the project's models and loads it with the others. A file with the name of a model's file is a
+    /// new export of that model: it is offered as an update.
+    /// </summary>
+    internal async Task<bool> AddModelAsync(string file, bool ask)
+    {
+        if (_vm is null) return false;
+        if (_vm.ModelWithFileName(file) is { } same)
+        {
+            if (ask && Ui.Show(Owner, $"The model \"{same.Name}\" already uses a file called {Path.GetFileName(file)}.\n\nLoad this file as its new version (Update)?",
+                    "Add model", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return false;
+            return await UpdateModelAsync(same, file, confirm: ask);
+        }
+        try { _vm.ImportModel(file); }
+        catch (Exception ex)
+        {
+            Ui.Show(Owner, "The model could not be added to the project:\n" + ex.Message, "Model", MessageBoxButton.OK, MessageBoxImage.Error);
+            return false;
+        }
+        await EnsureLoadedAsync();
+        return true;
+    }
+
+    /// <summary>A model shown in the view: its project row, file, IFC and 3D geometry.</summary>
+    public sealed class LoadedFile
+    {
+        public required ModelInfo Info { get; init; }
+        public required string Path { get; init; }
+        public required int Index { get; init; }
+        public required IfcModel Model { get; init; }
+        public ModelGeometry? Geometry { get; init; }
+        public string? GeometryError { get; init; }
+        public ModelSummary? Summary { get; set; }
+        public bool Visible => Info.Visible;
+    }
+
+    private List<LoadedFile> _files = new();
+    /// <summary>The shift of all models' coordinates (that of the first model with geometry), in metres.</summary>
+    private (double X, double Y, double Z) _offset;
+    internal IReadOnlyList<LoadedFile> LoadedFiles => _files;
+
+    private async Task LoadAsync(List<(ModelInfo Info, string Path)> files, string key, int missing)
     {
         _loadCts?.Cancel();
         var cts = _loadCts = new CancellationTokenSource();
+
+        // Models already open at the same position are kept (e.g. when another model is added)
+        var keep = _files.Where(f => f.Index < files.Count && files[f.Index].Info.Id == f.Info.Id
+                                     && string.Equals(files[f.Index].Path, f.Path, StringComparison.OrdinalIgnoreCase)
+                                     && f.GeometryError is null)
+            .ToDictionary(f => f.Index);
+        foreach (var f in _files) if (!keep.ContainsKey(f.Index)) f.Model.Dispose();
+        _files = new();
+        _model = null; // disposed above (or kept)
         Clear();
+
         EmptyText.Visibility = Visibility.Collapsed;
-        StatusText.Text = $"Loading {Path.GetFileName(path)}…";
+        var names = files.Count == 1 ? Path.GetFileName(files[0].Path) : $"{files.Count} models";
+        StatusText.Text = $"Loading {names}…";
         Progress.Value = 0;
         Progress.Visibility = Visibility.Visible;
         RefreshModelPanel();
         // Progress is reported from a background thread, so the bar is updated through the Dispatcher
         StatusText.ToolTip = null;
-        var file = Path.GetFileName(path);
-        string phase = $"Reading {file}…";
+        string phase = $"Reading {Path.GetFileName(files[0].Path)}…";
         IProgress<int> report = new DispatcherProgress(p =>
         {
             Progress.Value = p;
             if (ReferenceEquals(_loadCts, cts)) StatusText.Text = $"{phase} {p}%";
         }, Dispatcher);
         var sw = Stopwatch.StartNew();
-        var times = new LoadTimings();
+        var times = new LoadTimings { FromCache = true };
         LastLoadTimings = times;
         _cacheSaveTask = null;
 
+        var loaded = new List<LoadedFile>();
+        void DisposeLoaded() // after a failure or a newer load: this load owns the models it opened or kept
+        {
+            foreach (var f in loaded) f.Model.Dispose();
+            foreach (var f in keep.Values) if (!loaded.Any(l => ReferenceEquals(l.Model, f.Model))) f.Model.Dispose();
+        }
         try
         {
-            string logPath = path + ".3d-log.txt";
-            var (model, geometry, meshes, geometryError) = await Task.Run(() =>
+            var meshes = await Task.Run(() =>
             {
-                // The saved geometry (if any) is read while the IFC file is being read
-                var cacheTask = Task.Run(() =>
+                var list = new List<(int Label, ElementMesh Mesh, MeshGeometry3D Geometry)>();
+                (double X, double Y, double Z)? common = null;
+                int n = files.Count;
+                for (int i = 0; i < n; i++)
                 {
-                    var t = Stopwatch.StartNew();
-                    var cached = GeometryCache.TryLoad(path, cts.Token);
-                    times.CacheRead = t.Elapsed;
-                    return cached;
-                });
-                var t0 = Stopwatch.StartNew();
-                var m = IfcModel.Open(path, p => report.Report(Math.Clamp(p, 0, 100) / 5));
-                times.ReadFile = t0.Elapsed;
+                    cts.Token.ThrowIfCancellationRequested();
+                    var (info, path) = files[i];
+                    var file = Path.GetFileName(path);
+                    int lo = i * 100 / n, span = 100 / n;
+                    void Report(int p) => report.Report(lo + Math.Clamp(p, 0, 100) * span / 100);
+                    phase = n == 1 ? $"Reading {file}…" : $"Model {i + 1} of {n}: reading {file}…";
 
-                var list = new List<(ElementMesh Mesh, MeshGeometry3D Geometry)>();
-                ModelGeometry? geo = null;
-                string? error = null;
-                try
-                {
-                    geo = cacheTask.GetAwaiter().GetResult();
-                    if (geo is null)
+                    IfcModel m;
+                    ModelGeometry? geo;
+                    string? error = null;
+                    if (keep.TryGetValue(i, out var kept))
                     {
-                        phase = "Creating 3D geometry (first opening; it is saved for the next time)…";
-                        var t1 = Stopwatch.StartNew();
-                        geo = GeometryBuilder.Build(m, p => report.Report(20 + p * 7 / 10), cts.Token, logPath);
-                        times.Geometry = t1.Elapsed;
+                        m = kept.Model;
+                        geo = kept.Geometry;
+                        times.FromCache &= geo?.FromCache ?? true;
                     }
-                    else times.FromCache = true;
+                    else
+                    {
+                        // The saved geometry (if any) is read while the IFC file is being read
+                        var cacheTask = Task.Run(() =>
+                        {
+                            var t = Stopwatch.StartNew();
+                            var cached = GeometryCache.TryLoad(path, cts.Token);
+                            times.CacheRead += t.Elapsed;
+                            return cached;
+                        });
+                        var t0 = Stopwatch.StartNew();
+                        try { m = IfcModel.Open(path, p => Report(p / 5), ModelSet.OffsetOf(i)); }
+                        catch (Exception ex) when (n > 1 && ex is not OperationCanceledException)
+                        {
+                            throw new InvalidOperationException($"{file}: {ex.Message}", ex);
+                        }
+                        times.ReadFile += t0.Elapsed;
+                        geo = null;
+                        try
+                        {
+                            geo = cacheTask.GetAwaiter().GetResult();
+                            if (geo is null)
+                            {
+                                phase = (n == 1 ? "" : $"Model {i + 1} of {n}: ") + "Creating 3D geometry (first opening; it is saved for the next time)…";
+                                var t1 = Stopwatch.StartNew();
+                                geo = GeometryBuilder.Build(m, p => Report(20 + p * 7 / 10), cts.Token, path + ".3d-log.txt");
+                                times.Geometry += t1.Elapsed;
+                                times.FromCache = false;
+                            }
+                        }
+                        catch (OperationCanceledException) { m.Dispose(); throw; }
+                        catch (Exception ex) { error = ex.Message; }
+                    }
+                    loaded.Add(new LoadedFile { Info = info, Path = path, Index = i, Model = m, Geometry = geo, GeometryError = error });
+                    if (geo is null) continue;
 
-                    phase = "Preparing the view…";
+                    // All models share one shift of their (possibly huge) coordinates: that of the first one.
+                    phase = n == 1 ? "Preparing the view…" : $"Model {i + 1} of {n}: preparing the view…";
+                    if (geo.Meshes.Count > 0) common ??= geo.Offset;
+                    var c = common ?? geo.Offset;
+                    var shift = new Vector3D(geo.Offset.X - c.X, geo.Offset.Y - c.Y, geo.Offset.Z - c.Z);
                     var t2 = Stopwatch.StartNew();
-                    var meshCount = geo.Meshes.Count;
-                    for (int i = 0; i < meshCount; i++)
+                    int offset = ModelSet.OffsetOf(i), meshCount = geo.Meshes.Count;
+                    for (int k = 0; k < meshCount; k++)
                     {
-                        list.Add((geo.Meshes[i], ToWpf(geo.Meshes[i])));
-                        if ((i & 255) == 0) report.Report(90 + i * 10 / Math.Max(1, meshCount));
+                        list.Add((offset + geo.Meshes[k].Label, geo.Meshes[k], ToWpf(geo.Meshes[k], shift)));
+                        if ((k & 255) == 0) Report(90 + k * 10 / Math.Max(1, meshCount));
                     }
-                    times.Convert = t2.Elapsed;
-                    if (list.Count == 0) error = "The model contains no 3D geometry.";
+                    times.Convert += t2.Elapsed;
                 }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex) { error = ex.Message; }
-                return (m, geo, list, error);
+                _offset = common ?? (0, 0, 0);
+                return list;
             }, cts.Token);
             times.Background = sw.Elapsed;
             var tShow = Stopwatch.StartNew();
 
-            if (cts.IsCancellationRequested) { model.Dispose(); return; }
+            if (cts.IsCancellationRequested) { DisposeLoaded(); return; }
 
+            var model = new ModelSet(loaded.Select(f => f.Model).ToList());
             _model?.Dispose();
             _model = model;
-            _geometry = geometry;
-            _loadedPath = path;
+            _files = loaded;
+            _loadedPath = key;
+            _hiddenModels.Clear();
+            foreach (var f in loaded) if (!f.Visible) _hiddenModels.Add(f.Index);
 
-            foreach (var (em, mesh) in meshes)
+            foreach (var (label, em, mesh) in meshes)
             {
                 var mat = MaterialFor(em);
                 var gm = new GeometryModel3D(mesh, mat) { BackMaterial = mat };
@@ -251,9 +347,9 @@ public partial class ModelView : UserControl
                     _ => em.A < 0.99f ? _transparent : _opaque,
                 };
                 group.Children.Add(gm);
-                _labelByModel[gm] = em.Label;
+                _labelByModel[gm] = label;
                 RegisterPart(gm, mesh, em.IfcType == "IFCGRID");
-                if (!_parts.TryGetValue(em.Label, out var list)) _parts[em.Label] = list = new();
+                if (!_parts.TryGetValue(label, out var list)) _parts[label] = list = new();
                 list.Add((gm, mat));
             }
 
@@ -273,32 +369,39 @@ public partial class ModelView : UserControl
             times.Total = sw.Elapsed;
             times.Elements = model.Elements.Count;
             times.Meshes = meshes.Count;
-            StatusText.Text = $"{Path.GetFileName(path)} · {model.Elements.Count} elements · opened in {sw.Elapsed.TotalSeconds:0.0} s"
+            StatusText.Text = $"{names} · {model.Elements.Count} elements · opened in {sw.Elapsed.TotalSeconds:0.0} s"
                               + (times.FromCache ? " (saved 3D)" : "");
+            if (missing > 0) StatusText.Text += $" · {Plural(missing, "model file")} not found (see the Models tab)";
             StatusText.ToolTip = times.ToString();
-            if (geometry is { FromCache: false } && geometryError is null && meshes.Count > 0)
+            var toSave = loaded.Where(f => !keep.ContainsKey(f.Index) && f.Geometry is { FromCache: false, Meshes.Count: > 0 } && f.GeometryError is null).ToList();
+            if (toSave.Count > 0)
                 _cacheSaveTask = Task.Run(() =>
                 {
                     var t = Stopwatch.StartNew();
-                    var saved = GeometryCache.Save(path, geometry);
+                    bool saved = true;
+                    foreach (var f in toSave) saved &= GeometryCache.Save(f.Path, f.Geometry!);
                     times.CacheWrite = t.Elapsed;
                     return saved;
                 });
-            if (geometry is { SkippedShapes: > 0 } g)
-                StatusText.Text += $" · 3D: {Plural(g.SkippedShapes, "shape")} skipped (see the Models tab)";
-            if (geometryError is not null)
+            int skippedShapes = loaded.Sum(f => f.Geometry?.SkippedShapes ?? 0);
+            if (skippedShapes > 0)
+                StatusText.Text += $" · 3D: {Plural(skippedShapes, "shape")} skipped (see the Models tab)";
+            var noGeometry = loaded.Where(f => f.GeometryError is not null || f.Geometry is { Meshes.Count: 0 }).ToList();
+            if (noGeometry.Count > 0)
             {
-                StatusText.Text += " · 3D not available";
+                StatusText.Text += " · 3D not available" + (files.Count > 1 ? $" for {string.Join(", ", noGeometry.Select(f => f.Info.Name))}" : "");
                 Ui.Show(Owner,
                     "The element tree and properties are loaded, but the 3D geometry could not be created:\n"
-                    + geometryError + (File.Exists(logPath) ? "\n\nDetails: " + logPath : ""),
+                    + string.Join("\n", noGeometry.Select(f => (files.Count > 1 ? Path.GetFileName(f.Path) + ": " : "")
+                        + (f.GeometryError ?? "The model contains no 3D geometry.")
+                        + (File.Exists(f.Path + ".3d-log.txt") ? "\nDetails: " + f.Path + ".3d-log.txt" : ""))),
                     "Model", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
 
             RefreshModelPanel();
             ReloadDrawings();
             _ = RelinkStaleElementsAsync();
-            _ = SummarizeModelAsync(model);
+            _ = SummarizeModelsAsync(model);
             Dispatcher.BeginInvoke(SaveThumbnail, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
             if (_pendingGuids is { } pending)
@@ -307,9 +410,10 @@ public partial class ModelView : UserControl
                 SelectByGuids(pending);
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) { if (!ReferenceEquals(_files, loaded)) DisposeLoaded(); }
         catch (Exception ex)
         {
+            if (!ReferenceEquals(_files, loaded)) DisposeLoaded();
             StatusText.Text = "The model could not be loaded.";
             EmptyText.Visibility = Visibility.Visible;
             Ui.Show(Owner, "The IFC model could not be loaded:\n" + ex.Message, "Model", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -324,14 +428,14 @@ public partial class ModelView : UserControl
         }
     }
 
-    private static MeshGeometry3D ToWpf(ElementMesh m)
+    private static MeshGeometry3D ToWpf(ElementMesh m, Vector3D shift)
     {
         int n = m.Positions.Length / 3;
         var pos = new Point3DCollection(n);
         var nor = new Vector3DCollection(n);
         for (int i = 0; i < n; i++)
         {
-            pos.Add(new Point3D(m.Positions[i * 3], m.Positions[i * 3 + 1], m.Positions[i * 3 + 2]));
+            pos.Add(new Point3D(m.Positions[i * 3] + shift.X, m.Positions[i * 3 + 1] + shift.Y, m.Positions[i * 3 + 2] + shift.Z));
             nor.Add(new Vector3D(m.Normals[i * 3], m.Normals[i * 3 + 1], m.Normals[i * 3 + 2]));
         }
         var mesh = new MeshGeometry3D { Positions = pos, Normals = nor, TriangleIndices = new Int32Collection(m.Indices) };
@@ -369,22 +473,24 @@ public partial class ModelView : UserControl
         TreeSearch.Text = "";
         _model?.Dispose();
         _model = null;
-        _geometry = null;
+        _files = new();
+        _hiddenModels.Clear();
         _loadedPath = null;
         EmptyText.Visibility = Visibility.Visible;
         ClearDrawingScene();
         ClearHidden();
         ClearEdges();
-        _summary = null;
         SetModelVisible(true);
         ShowSelection();
         RefreshModelPanel();
     }
 
     // ---------- Element tree ----------
-    private void BuildTree(IfcModel model)
+    private void BuildTree(ModelSet model)
     {
-        _treeRoots = TreeNodeVm.Build(model.Tree);
+        // With several models, each model is a branch of its own (with its levels below it)
+        _treeRoots = model.Models.Count == 1 ? TreeNodeVm.Build(model.Tree)
+            : _files.Select(f => TreeNodeVm.Group(f.Info.Name, f.Model.Tree)).ToList();
         _nodeByLabel.Clear();
         foreach (var n in _treeRoots.SelectMany(r => r.Descendants()).Where(n => n.IsElement))
             _nodeByLabel.TryAdd(n.Element!.Label, n);
@@ -666,7 +772,7 @@ public partial class ModelView : UserControl
         _model!.Elements.TryGetValue(label, out var el);
         if (_selection.Contains(label)) overrideMat = SelectedMaterial;
         else if (el is not null && _alarms.TryGetValue(el.GlobalId, out var pr)) overrideMat = AlarmMaterials[pr];
-        bool hidden = _hidden.Contains(label);
+        bool hidden = IsHidden(label);
         bool hover = _hoverLabel == label;
         foreach (var (m, baseMat) in parts)
         {
@@ -719,8 +825,10 @@ public partial class ModelView : UserControl
         NoSelectionText.Visibility = Visibility.Collapsed;
         SelectionPanel.Visibility = Visibility.Visible;
         SingleButtons.Visibility = IsPicking ? Visibility.Collapsed : Visibility.Visible;
+        NoRevitNote.Visibility = SummaryOf(el.Label) is { HasRevitParameters: false } ? Visibility.Visible : Visibility.Collapsed;
         ElName.Text = el.DisplayName;
-        ElSub.Text = el.Category + (string.IsNullOrEmpty(el.Storey) ? "" : " · " + el.Storey);
+        ElSub.Text = el.Category + (string.IsNullOrEmpty(el.Storey) ? "" : " · " + el.Storey)
+                     + (_files.Count > 1 && _files.FirstOrDefault(f => f.Index == ModelSet.IndexOf(el.Label)) is { } mf ? " · " + mf.Info.Name : "");
         IdType.Text = el.IfcType;
         IdGuid.Text = el.GlobalId;
         IdTag.Text = el.Tag ?? "";

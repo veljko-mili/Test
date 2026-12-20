@@ -60,10 +60,8 @@ public partial class ModelView
     private double LevelZ(string level)
     {
         var fromGeometry = LevelElevation(level);
-        if (_model is null || _geometry is null) return fromGeometry;
-        var node = _model.Tree.FirstOrDefault(s => s.Name == level);
-        if (node is null) return fromGeometry;
-        var fromIfc = node.Elevation / _model.Store.ModelFactors.OneMeter - _geometry.Offset.Z;
+        if (_model?.LevelElevation(level) is not { } elevation) return fromGeometry;
+        var fromIfc = elevation - _offset.Z;
         return Math.Abs(fromIfc - fromGeometry) < 1.5 ? fromIfc : fromGeometry;
     }
 

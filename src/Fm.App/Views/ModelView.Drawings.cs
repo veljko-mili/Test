@@ -725,7 +725,7 @@ public partial class ModelView
     }
 
     // ---------- Plan view ----------
-    private void FillPlanLevels(IfcModel model)
+    private void FillPlanLevels(ModelSet model)
     {
         PlanLevelBox.ItemsSource = model.Tree.Select(s => s.Name).ToList();
         PlanLevelBox.SelectedIndex = model.Tree.Count > 0 ? 0 : -1;

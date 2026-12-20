@@ -89,7 +89,7 @@ public sealed class DrawingInfo
     public DrawingInfo Clone() => (DrawingInfo)MemberwiseClone();
 }
 
-/// <summary>An IFC model of the project (the database can hold several; the program shows one for now).</summary>
+/// <summary>An IFC model of the project; a project can have several, shown together.</summary>
 public sealed class ModelInfo
 {
     public long Id { get; set; }

@@ -128,9 +128,10 @@ public partial class MainViewModel : ObservableObject
         Refresh();
     }
 
-    /// <summary>Full path of the project's IFC model (stored relative to the project file).</summary>
-    /// <summary>The project's model (the database can hold several; the program shows the first).</summary>
-    public ModelInfo? CurrentModel => Db?.GetModels().FirstOrDefault();
+    /// <summary>The project's models, shown together in the 3D view (in the order they were added).</summary>
+    public List<ModelInfo> Models => Db?.GetModels() ?? new();
+    /// <summary>The first model (most projects have one).</summary>
+    public ModelInfo? CurrentModel => Models.FirstOrDefault();
     public string? ModelPath => ProjectPath(CurrentModel?.Path);
     public const int KeptModelVersions = 3;
 
@@ -153,29 +154,41 @@ public partial class MainViewModel : ObservableObject
         return target;
     }
 
-    /// <summary>Copies an IFC file into the project's Models folder and makes it the project model.</summary>
-    public string ImportModel(string sourcePath)
+    /// <summary>The model whose current file has this name (a new export of it would replace its file).</summary>
+    public ModelInfo? ModelWithFileName(string fileName) => Models.FirstOrDefault(m =>
+        string.Equals(Path.GetFileName(m.Path), Path.GetFileName(fileName), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Copies an IFC file into the project's Models folder and adds it as a model of the project.</summary>
+    public ModelInfo ImportModel(string sourcePath)
     {
+        if (Db is null) throw new InvalidOperationException("No project is open.");
+        if (ModelWithFileName(sourcePath) is { } same)
+            throw new InvalidOperationException($"The model \"{same.Name}\" already uses a file with this name. Use Update on that model to load a new export of it.");
+        if (Models.Count >= Fm.Ifc.ModelSet.MaxModels)
+            throw new InvalidOperationException($"A project can show at most {Fm.Ifc.ModelSet.MaxModels} models.");
         var target = CopyIntoProject(sourcePath, "Models");
         var now = DateTime.Now;
-        var m = CurrentModel ?? new ModelInfo { AddedAt = now };
-        m.Path = Path.GetRelativePath(Db!.ProjectFolder, target);
-        m.Name = Path.GetFileNameWithoutExtension(target);
-        m.UpdatedAt = now;
-        Db.SaveModel(m);
-        return target;
+        var m = new ModelInfo
+        {
+            AddedAt = now,
+            UpdatedAt = now,
+            Path = Path.GetRelativePath(Db.ProjectFolder, target),
+            Name = Path.GetFileNameWithoutExtension(target),
+        };
+        return Db.SaveModel(m);
     }
 
     /// <summary>
-    /// Replaces the model with a new export. The current file is kept in Models/versions (the newest
+    /// Replaces a model's file with a new export. The current file is kept in Models/versions (the newest
     /// <see cref="KeptModelVersions"/> are kept) so the update can be undone.
     /// </summary>
-    public string UpdateModel(string sourcePath)
+    public string UpdateModel(ModelInfo m, string sourcePath)
     {
-        var m = CurrentModel ?? throw new InvalidOperationException("The project has no model to update.");
         var current = ProjectPath(m.Path);
         if (current is not null && string.Equals(Path.GetFullPath(sourcePath), current, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("This is the file the project already uses. Choose the new export from Revit.");
+        if (ModelWithFileName(sourcePath) is { } other && other.Id != m.Id)
+            throw new InvalidOperationException($"The model \"{other.Name}\" already uses a file with this name.");
         var now = DateTime.Now;
         ArchiveCurrentModel(m, now);
         var target = CopyIntoProject(sourcePath, "Models");
@@ -186,10 +199,12 @@ public partial class MainViewModel : ObservableObject
         return target;
     }
 
+    public string UpdateModel(string sourcePath) =>
+        UpdateModel(CurrentModel ?? throw new InvalidOperationException("The project has no model to update."), sourcePath);
+
     /// <summary>Goes back to an earlier file of the model; the current one becomes a version.</summary>
-    public string RestoreModelVersion(ModelVersion version)
+    public string RestoreModelVersion(ModelInfo m, ModelVersion version)
     {
-        var m = CurrentModel ?? throw new InvalidOperationException("The project has no model.");
         var file = ProjectPath(version.Path);
         if (file is null || !File.Exists(file)) throw new FileNotFoundException("The file of this version is missing.", file);
         var now = DateTime.Now;
@@ -202,12 +217,21 @@ public partial class MainViewModel : ObservableObject
         return file;
     }
 
-    public List<ModelVersion> ModelVersions() => CurrentModel is { } m ? Db!.GetModelVersions(m.Id) : new();
+    public string RestoreModelVersion(ModelVersion version) =>
+        RestoreModelVersion(Models.FirstOrDefault(m => m.Id == version.ModelId) ?? throw new InvalidOperationException("The project has no model."), version);
 
-    /// <summary>Removes the model from the project (its files stay in the Models folder).</summary>
-    public void RemoveModel()
+    public List<ModelVersion> ModelVersions(ModelInfo m) => Db?.GetModelVersions(m.Id) ?? new();
+    public List<ModelVersion> ModelVersions() => CurrentModel is { } m ? ModelVersions(m) : new();
+
+    /// <summary>Removes a model from the project (its files stay in the Models folder).</summary>
+    public void RemoveModel(ModelInfo m) => Db?.DeleteModel(m.Id);
+
+    /// <summary>Shows or hides a model in the 3D view (remembered in the project).</summary>
+    public void SetModelVisible(ModelInfo m, bool visible)
     {
-        if (CurrentModel is { } m) Db!.DeleteModel(m.Id);
+        if (Db is null || m.Visible == visible) return;
+        m.Visible = visible;
+        Db.SaveModel(m);
     }
 
     private void ArchiveCurrentModel(ModelInfo m, DateTime now)
@@ -236,7 +260,7 @@ public partial class MainViewModel : ObservableObject
     private void PruneModelVersions(ModelInfo m)
     {
         foreach (var old in Db!.PruneModelVersions(m.Id, KeptModelVersions))
-            if (ProjectPath(old.Path) is { } f && !string.Equals(f, ModelPath, StringComparison.OrdinalIgnoreCase))
+            if (ProjectPath(old.Path) is { } f && !Models.Any(x => string.Equals(f, ProjectPath(x.Path), StringComparison.OrdinalIgnoreCase)))
             {
                 DeleteQuietly(f);
                 DeleteQuietly(f + Fm.Ifc.GeometryCache.Extension);

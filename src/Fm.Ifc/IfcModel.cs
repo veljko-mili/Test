@@ -57,10 +57,16 @@ public sealed class IfcModel : IDisposable
     public IReadOnlyList<StoreyNode> Tree { get; }
     public IReadOnlyDictionary<int, ElementInfo> Elements { get; }
     public IReadOnlyDictionary<string, ElementInfo> ByGlobalId { get; }
+    /// <summary>
+    /// Added to every entity label of this file, so the elements of several models loaded together have different
+    /// labels (see <see cref="ModelSet"/>). Element labels are offset; labels of shapes (representation items) are not.
+    /// </summary>
+    public int LabelOffset { get; }
 
-    private IfcModel(IfcStore store, string path, List<StoreyNode> tree, Dictionary<int, ElementInfo> elements)
+    private IfcModel(IfcStore store, string path, List<StoreyNode> tree, Dictionary<int, ElementInfo> elements, int labelOffset)
     {
         Store = store;
+        LabelOffset = labelOffset;
         FilePath = path;
         Tree = tree;
         Elements = elements;
@@ -87,14 +93,16 @@ public sealed class IfcModel : IDisposable
         }
     }
 
-    public static IfcModel Open(string path, Action<int>? progress = null)
+    public static IfcModel Open(string path, Action<int>? progress = null, int labelOffset = 0)
     {
         EnsureInitialized();
         var store = IfcStore.Open(path, null, -1, (p, _) => progress?.Invoke(p));
         try
         {
-            var (tree, elements) = BuildTree(store);
-            return new IfcModel(store, Path.GetFullPath(path), tree, elements);
+            if (labelOffset != 0 && store.Instances.Count >= ModelSet.MaxLabel)
+                throw new InvalidOperationException("The model is too large to be loaded together with other models.");
+            var (tree, elements) = BuildTree(store, labelOffset);
+            return new IfcModel(store, Path.GetFullPath(path), tree, elements, labelOffset);
         }
         catch
         {
@@ -107,7 +115,14 @@ public sealed class IfcModel : IDisposable
     public ElementInfo? Find(int label)
     {
         if (Elements.TryGetValue(label, out var e)) return e;
-        return Store.Instances[label] is IIfcProduct p ? Info(p) : null;
+        return Entity(label) is IIfcProduct p ? Info(p, LabelOffset) : null;
+    }
+
+    /// <summary>The entity of an (offset) element label, or null when the label is not of this file.</summary>
+    private IPersistEntity? Entity(int label)
+    {
+        int local = label - LabelOffset;
+        return local > 0 && local < ModelSet.MaxLabel ? Store.Instances[local] : null;
     }
 
     // ---------- Tree ----------
@@ -116,9 +131,9 @@ public sealed class IfcModel : IDisposable
         "IFCOPENINGELEMENT", "IFCANNOTATION", "IFCGRID", "IFCVIRTUALELEMENT",
     };
 
-    private static ElementInfo Info(IIfcProduct p) => new()
+    private static ElementInfo Info(IIfcProduct p, int offset) => new()
     {
-        Label = p.EntityLabel,
+        Label = offset + p.EntityLabel,
         GlobalId = p.GlobalId.ToString() ?? "",
         Name = p.Name?.ToString() ?? "",
         IfcType = p.ExpressType.ExpressNameUpper,
@@ -126,7 +141,7 @@ public sealed class IfcModel : IDisposable
         Tag = (p as IIfcElement)?.Tag?.ToString(),
     };
 
-    private static (List<StoreyNode>, Dictionary<int, ElementInfo>) BuildTree(IfcStore store)
+    private static (List<StoreyNode>, Dictionary<int, ElementInfo>) BuildTree(IfcStore store, int offset)
     {
         var elements = new Dictionary<int, ElementInfo>();
         var placed = new HashSet<int>();
@@ -135,7 +150,7 @@ public sealed class IfcModel : IDisposable
         foreach (var s in store.Instances.OfType<IIfcBuildingStorey>())
         {
             var items = new List<ElementInfo>();
-            CollectContained(s, items, placed, elements);
+            CollectContained(s, items, placed, elements, offset);
             var name = s.Name?.ToString();
             if (string.IsNullOrWhiteSpace(name)) name = s.LongName?.ToString();
             if (string.IsNullOrWhiteSpace(name)) name = $"Level #{s.EntityLabel}";
@@ -149,7 +164,7 @@ public sealed class IfcModel : IDisposable
         {
             if (placed.Contains(p.EntityLabel) || p is IIfcSpatialStructureElement and not IIfcSpace and not IIfcSite) continue;
             if (p.Representation is null || SkipTypes.Contains(p.ExpressType.ExpressNameUpper)) continue;
-            var info = Info(p);
+            var info = Info(p, offset);
             elements[info.Label] = info;
             rest.Add(info);
         }
@@ -163,12 +178,12 @@ public sealed class IfcModel : IDisposable
         return (tree, elements);
     }
 
-    private static void CollectContained(IIfcSpatialElement spatial, List<ElementInfo> items, HashSet<int> placed, Dictionary<int, ElementInfo> elements)
+    private static void CollectContained(IIfcSpatialElement spatial, List<ElementInfo> items, HashSet<int> placed, Dictionary<int, ElementInfo> elements, int offset)
     {
         void Add(IIfcProduct p)
         {
             if (SkipTypes.Contains(p.ExpressType.ExpressNameUpper) || !placed.Add(p.EntityLabel)) return;
-            var info = Info(p);
+            var info = Info(p, offset);
             elements[info.Label] = info;
             items.Add(info);
             // Parts of assemblies (e.g. curtain walls, stairs)
@@ -181,7 +196,7 @@ public sealed class IfcModel : IDisposable
         foreach (var child in spatial.IsDecomposedBy.SelectMany(r => r.RelatedObjects).OfType<IIfcSpatialElement>())
         {
             if (child is IIfcSpace space) Add(space);
-            CollectContained(child, items, placed, elements);
+            CollectContained(child, items, placed, elements, offset);
         }
     }
 
@@ -204,17 +219,17 @@ public sealed class IfcModel : IDisposable
     /// </summary>
     public (string Key, string Name)? RevitType(int label)
     {
-        if (Store.Instances[label] is not IIfcObject obj) return null;
+        if (Entity(label) is not IIfcObject obj) return null;
         var type = obj.IsTypedBy.Select(r => r.RelatingType).FirstOrDefault();
         if (type is not null)
         {
             var name = type.Name?.ToString();
             if (string.IsNullOrWhiteSpace(name)) name = obj.ObjectType?.ToString();
-            return ($"type#{type.EntityLabel}", string.IsNullOrWhiteSpace(name) ? type.ExpressType.Name : name!);
+            return ($"type#{LabelOffset + type.EntityLabel}", string.IsNullOrWhiteSpace(name) ? type.ExpressType.Name : name!);
         }
         var objectType = obj.ObjectType?.ToString();
         if (string.IsNullOrWhiteSpace(objectType)) return null;
-        return ($"{obj.ExpressType.ExpressNameUpper}|{objectType}", objectType!);
+        return ($"{LabelOffset}|{obj.ExpressType.ExpressNameUpper}|{objectType}", objectType!);
     }
 
     /// <summary>Elements of the same Revit type as any of the given ones.</summary>
@@ -229,7 +244,7 @@ public sealed class IfcModel : IDisposable
     public IReadOnlyList<PropertyGroup> GetProperties(int label)
     {
         var groups = new List<PropertyGroup>();
-        if (Store.Instances[label] is not IIfcObject obj) return groups;
+        if (Entity(label) is not IIfcObject obj) return groups;
 
         foreach (var def in obj.IsDefinedBy.Select(r => r.RelatingPropertyDefinition))
         {
@@ -331,7 +346,7 @@ public sealed class IfcModel : IDisposable
             }
             reps = next;
         }
-        return products.Select(Find).OfType<ElementInfo>().OrderBy(e => e.DisplayName, NaturalComparer.Instance).ToList();
+        return products.Select(p => Find(LabelOffset + p)).OfType<ElementInfo>().OrderBy(e => e.DisplayName, NaturalComparer.Instance).ToList();
     }
 
     public void Dispose() => Store.Dispose();

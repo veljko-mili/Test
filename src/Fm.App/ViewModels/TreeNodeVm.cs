@@ -18,7 +18,7 @@ public sealed partial class TreeNodeVm : ObservableObject
     public TreeNodeVm? Parent { get; }
     public List<TreeNodeVm> Children { get; } = new();
     public bool IsElement => Element is not null;
-    public bool IsLevel => Parent is null && Element is null;
+    public bool IsTopLevel => Parent is null && Element is null;
 
     /// <summary>Number of elements below this node (computed once the tree is built).</summary>
     public int Count { get; set; }
@@ -43,12 +43,12 @@ public sealed partial class TreeNodeVm : ObservableObject
         IsElement ? new[] { Element! } : Descendants().Where(d => d.IsElement).Select(d => d.Element!);
 
     /// <summary>Builds the view-model tree from the model's level → category → element tree.</summary>
-    public static List<TreeNodeVm> Build(IEnumerable<StoreyNode> levels)
+    public static List<TreeNodeVm> Build(IEnumerable<StoreyNode> levels, TreeNodeVm? parent = null)
     {
         var roots = new List<TreeNodeVm>();
         foreach (var s in levels)
         {
-            var level = new TreeNodeVm(s.Name);
+            var level = new TreeNodeVm(s.Name, null, parent);
             foreach (var c in s.Categories)
             {
                 var cat = new TreeNodeVm(c.Name, null, level);
@@ -60,5 +60,14 @@ public sealed partial class TreeNodeVm : ObservableObject
             roots.Add(level);
         }
         return roots;
+    }
+
+    /// <summary>A model as a branch of the tree (when several models are shown), with its levels below it.</summary>
+    public static TreeNodeVm Group(string name, IEnumerable<StoreyNode> levels)
+    {
+        var node = new TreeNodeVm(name);
+        node.Children.AddRange(Build(levels, node));
+        node.Count = node.Children.Sum(c => c.Count);
+        return node;
     }
 }

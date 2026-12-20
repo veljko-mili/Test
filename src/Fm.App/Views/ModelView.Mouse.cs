@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
+using Fm.Ifc;
 using HelixToolkit.Wpf;
 
 namespace Fm.App.Views;
@@ -14,6 +15,10 @@ namespace Fm.App.Views;
 public partial class ModelView
 {
     private readonly HashSet<int> _hidden = new();
+    /// <summary>Positions of the models switched off in the Models tab (see <see cref="ModelSet"/>).</summary>
+    private readonly HashSet<int> _hiddenModels = new();
+
+    private bool IsHidden(int label) => _hidden.Contains(label) || (_hiddenModels.Count > 0 && _hiddenModels.Contains(ModelSet.IndexOf(label)));
     private Point? _boxStart;
     private Point? _rightDown;
 
@@ -101,7 +106,7 @@ public partial class ModelView
         bool spaces = ShowSpacesBox.IsChecked == true, grids = ShowGridsBox.IsChecked == true;
         foreach (var (label, parts) in _parts)
         {
-            if (_hidden.Contains(label)) continue;
+            if (IsHidden(label)) continue;
             var type = _model?.Elements.TryGetValue(label, out var el) == true ? el.IfcType : null;
             if (type == "IFCSPACE" && !spaces) continue;
             if (type == "IFCGRID" && !grids) continue;
@@ -240,7 +245,7 @@ public partial class ModelView
     internal void SelectSimilar()
     {
         if (_model is null || _selection.Count == 0) return;
-        var labels = _model.SameType(_selection).Where(l => !_hidden.Contains(l)).ToList();
+        var labels = _model.SameType(_selection).Where(l => !IsHidden(l)).ToList();
         if (labels.Count == 0) return;
         SetSelection(labels);
         var name = _model.RevitType(labels[0])?.Name;

@@ -128,7 +128,7 @@
                         IsHitTestVisible="False">
                     <StackPanel>
                         <TextBlock x:Name="WalkTitle" FontWeight="SemiBold" Text="🚶 Walking"/>
-                        <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,2,0,0"
+                        <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="420"
                                    Text="W A S D or arrows: walk · Shift: run · Left drag: look around · Wheel: speed · Click: select · Alt or Esc: stop"/>
                     </StackPanel>
                 </Border>
@@ -271,65 +271,76 @@
                 <TabItem x:Name="ModelsTab" Header="Models">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="12">
-                            <TextBlock Text="IFC MODEL" Style="{StaticResource SectionTitle}" Margin="0,4,0,6"/>
+                            <DockPanel Margin="0,4,0,6">
+                                <Button x:Name="AddModelButton" DockPanel.Dock="Right" Content="+ Add model…" MinWidth="0" Padding="8,2" Click="LoadIfc_Click"
+                                        ToolTip="Add another IFC (e.g. structure or building services); all models are shown together"/>
+                                <TextBlock Text="IFC MODELS" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" Margin="0"/>
+                            </DockPanel>
                             <StackPanel x:Name="NoModelPanel">
                                 <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8"
                                            Text="No model yet. Add the IFC exported from Revit (File → Export → IFC, with &quot;Export Revit property sets&quot; on)."/>
                                 <Button Content="+ Add IFC model…" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Click="LoadIfc_Click"/>
                             </StackPanel>
-                            <Border x:Name="ModelCard" Visibility="Collapsed" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10">
-                                <StackPanel>
-                                    <DockPanel>
-                                        <CheckBox x:Name="ModelVisibleBox" VerticalAlignment="Center" Margin="0,0,6,0" IsChecked="True"
-                                                  Click="ModelVisible_Click" ToolTip="Show / hide the model"/>
-                                        <TextBlock x:Name="ModelNameText" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                    </DockPanel>
-                                    <TextBlock x:Name="ModelFileText" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                                    <TextBlock x:Name="ModelInfoText" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                                    <Border x:Name="RevitWarning" Visibility="Collapsed" Background="#FFF4D6" BorderBrush="#E8C766" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,8,0,0">
-                                        <TextBlock TextWrapping="Wrap">
-                                            <Run FontWeight="SemiBold" Text="No Revit parameters in this IFC."/>
-                                            <Run Text="Only standard IFC parameters were exported. In Revit: Export → IFC → Modify setup → Property Sets → tick &quot;Export Revit property sets&quot;, then export again and use Update."/>
-                                        </TextBlock>
-                                    </Border>
-                                    <StackPanel x:Name="SkippedPanel" Visibility="Collapsed" Margin="0,8,0,0">
-                                        <TextBlock x:Name="SkippedText" TextWrapping="Wrap" Foreground="{StaticResource OrangeBrush}"/>
-                                        <ItemsControl x:Name="SkippedList" Margin="0,4,0,0">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <TextBlock Margin="0,1"><Hyperlink Click="SkippedElement_Click" Tag="{Binding}"><Run Text="{Binding LongName, Mode=OneWay}"/></Hyperlink></TextBlock>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                        <TextBlock Margin="0,4,0,0"><Hyperlink Click="OpenGeometryLog_Click">Open the 3D log</Hyperlink></TextBlock>
-                                    </StackPanel>
-                                    <WrapPanel Margin="0,10,0,0">
-                                        <Button Content="⟳ Update…" Style="{StaticResource PrimaryButton}" Margin="0,0,6,6" Click="UpdateModel_Click"
-                                                ToolTip="Load a new export of this model; work orders stay linked, and you see what changed"/>
-                                        <Button Content="↺ Reload" Margin="0,0,6,6" Click="ReloadModel_Click"/>
-                                        <Button Content="Remove" Foreground="{StaticResource RedBrush}" Margin="0,0,6,6" Click="RemoveModel_Click"/>
-                                    </WrapPanel>
-                                </StackPanel>
-                            </Border>
-
-                            <StackPanel x:Name="VersionsPanel" Visibility="Collapsed" Margin="0,14,0,0">
-                                <TextBlock Text="EARLIER VERSIONS" Style="{StaticResource SectionTitle}"/>
-                                <ItemsControl x:Name="VersionList">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <DockPanel Margin="0,0,0,6">
-                                                <Button DockPanel.Dock="Right" Content="Restore" MinWidth="0" Padding="8,2" Margin="6,0,0,0" Click="RestoreVersion_Click" Tag="{Binding Version}"/>
-                                                <StackPanel>
-                                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold"/>
-                                                    <TextBlock Text="{Binding Sub}" Foreground="{StaticResource MutedBrush}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                            <ItemsControl x:Name="ModelCards">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+                                            <StackPanel>
+                                                <DockPanel>
+                                                    <CheckBox VerticalAlignment="Center" Margin="0,0,6,0" IsChecked="{Binding Visible, Mode=OneWay}"
+                                                              Click="ModelVisible_Click" Tag="{Binding}" ToolTip="Show / hide the model"/>
+                                                    <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                </DockPanel>
+                                                <TextBlock Text="{Binding FileText}" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                <TextBlock Text="{Binding InfoText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                <Border Visibility="{Binding RevitWarning}" Background="#FFF4D6" BorderBrush="#E8C766" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,8,0,0">
+                                                    <TextBlock TextWrapping="Wrap">
+                                                        <Run FontWeight="SemiBold" Text="No Revit parameters in this IFC."/>
+                                                        <Run Text="Only standard IFC parameters were exported. In Revit: Export → IFC → Modify setup → Property Sets → tick &quot;Export Revit property sets&quot;, then export again and use Update."/>
+                                                    </TextBlock>
+                                                </Border>
+                                                <StackPanel Visibility="{Binding SkippedVisibility}" Margin="0,8,0,0">
+                                                    <TextBlock Text="{Binding SkippedText}" TextWrapping="Wrap" Foreground="{StaticResource OrangeBrush}"/>
+                                                    <ItemsControl ItemsSource="{Binding Skipped}" Margin="0,4,0,0">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <TextBlock Margin="0,1"><Hyperlink Click="SkippedElement_Click" Tag="{Binding}"><Run Text="{Binding LongName, Mode=OneWay}"/></Hyperlink></TextBlock>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                    <TextBlock Margin="0,4,0,0"><Hyperlink Click="OpenGeometryLog_Click" Tag="{Binding}">Open the 3D log</Hyperlink></TextBlock>
                                                 </StackPanel>
-                                            </DockPanel>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                                <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="11" TextWrapping="Wrap"
-                                           Text="The last 3 versions are kept in the project's Models\versions folder."/>
-                            </StackPanel>
+                                                <WrapPanel Margin="0,10,0,0">
+                                                    <Button Content="⟳ Update…" Style="{StaticResource PrimaryButton}" Margin="0,0,6,6" Click="UpdateModel_Click" Tag="{Binding}"
+                                                            ToolTip="Load a new export of this model; work orders stay linked, and you see what changed"/>
+                                                    <Button Content="↺ Reload" Margin="0,0,6,6" Click="ReloadModel_Click" ToolTip="Read all models again from their files"/>
+                                                    <Button Content="Remove" Foreground="{StaticResource RedBrush}" Margin="0,0,6,6" Click="RemoveModel_Click" Tag="{Binding}"/>
+                                                </WrapPanel>
+                                                <StackPanel Visibility="{Binding VersionsVisibility}" Margin="0,8,0,0">
+                                                    <TextBlock Text="EARLIER VERSIONS" Style="{StaticResource SectionTitle}"/>
+                                                    <ItemsControl ItemsSource="{Binding Versions}">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <DockPanel Margin="0,0,0,6">
+                                                                    <Button DockPanel.Dock="Right" Content="Restore" MinWidth="0" Padding="8,2" Margin="6,0,0,0" Click="RestoreVersion_Click" Tag="{Binding Version}"/>
+                                                                    <StackPanel>
+                                                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold"/>
+                                                                        <TextBlock Text="{Binding Sub}" Foreground="{StaticResource MutedBrush}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                                                                    </StackPanel>
+                                                                </DockPanel>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                    <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="11" TextWrapping="Wrap"
+                                                               Text="The last 3 versions are kept in the project's Models\versions folder."/>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock x:Name="SeveralModelsNote" Visibility="Collapsed" Foreground="{StaticResource MutedBrush}" FontSize="11" TextWrapping="Wrap"
+                                       Text="All models are shown together, placed by their IFC coordinates. Levels with the same name are one level in the element tree and in the plan view."/>
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>

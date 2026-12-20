@@ -13,16 +13,34 @@ namespace Fm.App.Views;
 /// <summary>The Models tab: what is loaded, update to a new export with a change report, earlier versions.</summary>
 public partial class ModelView
 {
-    private ModelSummary? _summary;
     private IReadOnlyList<PropertyGroup> _shownGroups = Array.Empty<PropertyGroup>();
 
-    /// <summary>A row of the earlier versions list.</summary>
+    /// <summary>A row of a model's earlier versions.</summary>
     public sealed record VersionRow(ModelVersion Version, string Title, string Sub);
 
+    /// <summary>A model's card in the Models tab.</summary>
+    public sealed class ModelRow
+    {
+        public required ModelInfo Info { get; init; }
+        public LoadedFile? File { get; init; }
+        public string Name => Info.Name;
+        public bool Visible => Info.Visible;
+        public string FileText { get; init; } = "";
+        public string InfoText { get; init; } = "";
+        public Visibility RevitWarning { get; init; } = Visibility.Collapsed;
+        public string SkippedText { get; init; } = "";
+        public IReadOnlyList<ElementInfo> Skipped { get; init; } = Array.Empty<ElementInfo>();
+        public Visibility SkippedVisibility { get; init; } = Visibility.Collapsed;
+        public IReadOnlyList<VersionRow> Versions { get; init; } = Array.Empty<VersionRow>();
+        public Visibility VersionsVisibility => Versions.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     // For tests
-    internal ModelSummary? Summary => _summary;
-    internal IReadOnlyList<ElementInfo> SkippedElements => SkippedElementsOf(_model, _geometry);
+    /// <summary>The summary of the first model.</summary>
+    internal ModelSummary? Summary => _files.FirstOrDefault()?.Summary;
+    internal IReadOnlyList<ElementInfo> SkippedElements => _files.SelectMany(SkippedElementsOf).ToList();
     internal ModelChanges? LastChanges { get; private set; }
+    internal IReadOnlyList<ModelRow> ModelRows => ModelCards.ItemsSource as IReadOnlyList<ModelRow> ?? Array.Empty<ModelRow>();
 
     internal static string Plural(int n, string word) => n == 1 ? $"1 {word}" : $"{n} {word}s";
 
@@ -32,26 +50,34 @@ public partial class ModelView
         RefreshModelPanel();
     }
 
-    private async Task SummarizeModelAsync(IfcModel model)
+    private async Task SummarizeModelsAsync(ModelSet model)
     {
-        ModelSummary? s;
-        try { s = await Task.Run(() => ModelSummary.Of(model)); }
-        catch (Exception) { s = null; }
-        if (!ReferenceEquals(model, _model)) return;
-        _summary = s;
+        foreach (var f in _files.ToList())
+        {
+            if (f.Summary is not null) continue;
+            ModelSummary? s;
+            try { s = await Task.Run(() => ModelSummary.Of(f.Model)); }
+            catch (Exception) { s = null; }
+            if (!ReferenceEquals(model, _model)) return;
+            f.Summary = s;
+        }
         RefreshModelPanel();
         ShowSelection();
     }
 
-    private static List<ElementInfo> SkippedElementsOf(IfcModel? model, ModelGeometry? geometry)
+    /// <summary>The summary of the model an element is in.</summary>
+    private ModelSummary? SummaryOf(int label) =>
+        _files.FirstOrDefault(f => f.Index == ModelSet.IndexOf(label))?.Summary;
+
+    private static List<ElementInfo> SkippedElementsOf(LoadedFile file)
     {
-        if (model is null || geometry is null) return new();
+        if (file.Geometry is null) return new();
         var list = new List<ElementInfo>();
         var seen = new HashSet<int>();
-        foreach (var label in geometry.SkippedShapeLabels)
+        foreach (var label in file.Geometry.SkippedShapeLabels)
         {
             IReadOnlyList<ElementInfo> users;
-            try { users = model.ElementsUsingShape(label); }
+            try { users = file.Model.ElementsUsingShape(label); }
             catch (Exception) { continue; }
             foreach (var el in users)
                 if (seen.Add(el.Label)) list.Add(el);
@@ -59,50 +85,57 @@ public partial class ModelView
         return list;
     }
 
-    /// <summary>Fills the Models tab from the project's model row and the loaded model.</summary>
+    /// <summary>Fills the Models tab from the project's models and the loaded files.</summary>
     internal void RefreshModelPanel()
     {
-        var info = _vm?.CurrentModel;
-        NoModelPanel.Visibility = info is null ? Visibility.Visible : Visibility.Collapsed;
-        ModelCard.Visibility = info is null ? Visibility.Collapsed : Visibility.Visible;
-        NoRevitNote.Visibility = _summary is { HasRevitParameters: false } ? Visibility.Visible : Visibility.Collapsed;
-        if (info is null || _vm is null)
+        var models = _vm?.Models ?? new();
+        NoModelPanel.Visibility = models.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        AddModelButton.Visibility = models.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        SeveralModelsNote.Visibility = models.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        NoRevitNote.Visibility = Focused is { } fe && SummaryOf(fe.Label) is { HasRevitParameters: false } ? Visibility.Visible : Visibility.Collapsed;
+        if (_vm is null || models.Count == 0)
         {
-            VersionsPanel.Visibility = Visibility.Collapsed;
+            ModelCards.ItemsSource = null;
             return;
         }
-
-        var path = _vm.ModelPath;
-        ModelNameText.Text = info.Name;
-        var file = path is not null ? new FileInfo(path) : null;
-        ModelFileText.Text = file is { Exists: true }
-            ? $"{file.Name} · {FileSize(file.Length)} · updated {info.UpdatedAt:g}"
-            : $"{info.Path} · the file is missing";
-
-        var lines = new List<string>();
-        if (_model is null) lines.Add(_loadCts is { IsCancellationRequested: false } && Progress.Visibility == Visibility.Visible ? "Loading…" : "Not loaded.");
-        else if (_summary is { } s)
+        bool loading = _loadCts is { IsCancellationRequested: false } && Progress.Visibility == Visibility.Visible;
+        ModelCards.ItemsSource = models.Select(info =>
         {
-            lines.Add($"{s.Schema.ToUpperInvariant()} · {(string.IsNullOrWhiteSpace(s.Application) ? "unknown application" : s.Application)}");
-            lines.Add($"{Plural(s.Elements, "element")} · {Plural(s.Levels, "level")}");
-        }
-        else lines.Add($"{Plural(_model.Elements.Count, "element")}");
-        lines.Add($"Added {info.AddedAt:d}");
-        ModelInfoText.Text = string.Join("\n", lines);
-        RevitWarning.Visibility = _summary is { HasRevitParameters: false } ? Visibility.Visible : Visibility.Collapsed;
+            var loaded = _files.FirstOrDefault(f => f.Info.Id == info.Id);
+            var path = _vm.ProjectPath(info.Path);
+            var file = path is not null ? new FileInfo(path) : null;
+            var lines = new List<string>();
+            if (loaded is null) lines.Add(loading ? "Loading…" : file is { Exists: true } ? "Not loaded." : "Not loaded: the file is missing.");
+            else if (loaded.Summary is { } s)
+            {
+                lines.Add($"{s.Schema.ToUpperInvariant()} · {(string.IsNullOrWhiteSpace(s.Application) ? "unknown application" : s.Application)}");
+                lines.Add($"{Plural(s.Elements, "element")} · {Plural(s.Levels, "level")}");
+            }
+            else lines.Add($"{Plural(loaded.Model.Elements.Count, "element")}");
+            if (loaded is { GeometryError: not null } || loaded?.Geometry is { Meshes.Count: 0 }) lines.Add("3D not available: " + (loaded.GeometryError ?? "no 3D geometry"));
+            lines.Add($"Added {info.AddedAt:d}");
 
-        var skipped = SkippedElementsOf(_model, _geometry);
-        int shapes = _geometry?.SkippedShapes ?? 0;
-        SkippedPanel.Visibility = shapes > 0 ? Visibility.Visible : Visibility.Collapsed;
-        SkippedText.Text = shapes == 0 ? "" :
-            $"3D: {Plural(shapes, "shape")} could not be built" + (skipped.Count > 0 ? $"; {(skipped.Count == 1 ? "this element is" : "these elements are")} incomplete:" : ".");
-        SkippedList.ItemsSource = skipped;
-
-        var versions = _vm.ModelVersions();
-        VersionsPanel.Visibility = versions.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        VersionList.ItemsSource = versions.Select(v => new VersionRow(v,
-            $"Loaded {v.LoadedAt:g}",
-            $"replaced {v.ReplacedAt:g} · {Path.GetFileName(v.Path)}" + (File.Exists(_vm.ProjectPath(v.Path)) ? "" : " · missing"))).ToList();
+            var skipped = loaded is null ? new List<ElementInfo>() : SkippedElementsOf(loaded);
+            int shapes = loaded?.Geometry?.SkippedShapes ?? 0;
+            var versions = _vm.ModelVersions(info);
+            return new ModelRow
+            {
+                Info = info,
+                File = loaded,
+                FileText = file is { Exists: true }
+                    ? $"{file.Name} · {FileSize(file.Length)} · updated {info.UpdatedAt:g}"
+                    : $"{info.Path} · the file is missing",
+                InfoText = string.Join("\n", lines),
+                RevitWarning = loaded?.Summary is { HasRevitParameters: false } ? Visibility.Visible : Visibility.Collapsed,
+                SkippedVisibility = shapes > 0 ? Visibility.Visible : Visibility.Collapsed,
+                SkippedText = shapes == 0 ? "" :
+                    $"3D: {Plural(shapes, "shape")} could not be built" + (skipped.Count > 0 ? $"; {(skipped.Count == 1 ? "this element is" : "these elements are")} incomplete:" : "."),
+                Skipped = skipped,
+                Versions = versions.Select(v => new VersionRow(v,
+                    $"Loaded {v.LoadedAt:g}",
+                    $"replaced {v.ReplacedAt:g} · {Path.GetFileName(v.Path)}" + (File.Exists(_vm.ProjectPath(v.Path)) ? "" : " · missing"))).ToList(),
+            };
+        }).ToList();
     }
 
     private static string FileSize(long bytes) => bytes switch
@@ -121,8 +154,8 @@ public partial class ModelView
 
     private void OpenGeometryLog_Click(object sender, RoutedEventArgs e)
     {
-        if (_loadedPath is null) return;
-        var log = _loadedPath + ".3d-log.txt";
+        if (sender is not FrameworkContentElement { Tag: ModelRow { File: { } f } }) return;
+        var log = f.Path + ".3d-log.txt";
         if (!File.Exists(log)) return;
         try { Process.Start(new ProcessStartInfo(log) { UseShellExecute = true }); }
         catch (Exception ex) { Ui.Show(Owner, ex.Message, "3D log", MessageBoxButton.OK, MessageBoxImage.Error); }
@@ -192,28 +225,55 @@ public partial class ModelView
     {
         SceneRoot.Content = visible && !IsDirectX ? _display : null;
         DxSetModelVisible(visible);
-        ModelVisibleBox.IsChecked = visible;
     }
 
-    private void ModelVisible_Click(object sender, RoutedEventArgs e) => SetModelVisible(ModelVisibleBox.IsChecked == true);
-
-    private async void ReloadModel_Click(object sender, RoutedEventArgs e)
+    /// <summary>Shows or hides one of the models (remembered in the project).</summary>
+    internal void SetModelVisible(ModelInfo info, bool visible)
     {
-        if (_vm?.ModelPath is not { } path) return;
-        _loadedPath = null;
-        if (!File.Exists(path)) { RefreshModelPanel(); return; }
-        await LoadAsync(path);
+        _vm?.SetModelVisible(info, visible);
+        if (_files.FirstOrDefault(f => f.Info.Id == info.Id) is { } f)
+        {
+            if (visible) _hiddenModels.Remove(f.Index);
+            else
+            {
+                _hiddenModels.Add(f.Index);
+                // What cannot be seen is not selected
+                if (_selection.RemoveWhere(l => ModelSet.IndexOf(l) == f.Index) > 0)
+                {
+                    if (_focused is { } fl && !_selection.Contains(fl)) _focused = _selection.Count > 0 ? _selection.Last() : null;
+                    SelectionChanged();
+                }
+            }
+            Recolor();
+            RefreshEdges();
+        }
+        RefreshModelPanel();
     }
 
-    private void RemoveModel_Click(object sender, RoutedEventArgs e)
+    private void ModelVisible_Click(object sender, RoutedEventArgs e)
     {
-        if (_vm?.CurrentModel is not { } m) return;
+        if (sender is CheckBox { Tag: ModelRow row } box) SetModelVisible(row.Info, box.IsChecked == true);
+    }
+
+    private async void ReloadModel_Click(object sender, RoutedEventArgs e) => await ReloadModelAsync();
+
+    private async void RemoveModel_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm is null || sender is not FrameworkElement { Tag: ModelRow row }) return;
+        var m = row.Info;
         if (Ui.Show(Owner, $"Remove the model \"{m.Name}\" from the project?\n\nWork orders keep their element links, and the files stay in the project's Models folder.",
                 "Remove model", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        await RemoveModelAsync(m);
+    }
+
+    internal async Task RemoveModelAsync(ModelInfo m)
+    {
+        if (_vm is null) return;
         _loadCts?.Cancel();
-        _vm.RemoveModel();
-        Clear();
-        StatusText.Text = "The model was removed from the project.";
+        _vm.RemoveModel(m);
+        if (_vm.Models.Count == 0) Clear();
+        await EnsureLoadedAsync();
+        StatusText.Text = $"The model \"{m.Name}\" was removed from the project." + (_model is null ? "" : " " + StatusText.Text);
         RefreshModelPanel();
     }
 
@@ -224,34 +284,37 @@ public partial class ModelView
         if (_vm is null || sender is not FrameworkElement { Tag: ModelVersion v }) return;
         if (Ui.Show(Owner, $"Go back to the version loaded {v.LoadedAt:g}?\n\nThe current file is kept as a version, so you can come back to it.",
                 "Restore version", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-        string path;
-        try { path = _vm.RestoreModelVersion(v); }
+        try { _vm.RestoreModelVersion(v); }
         catch (Exception ex)
         {
             Ui.Show(Owner, ex.Message, "Restore version", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
-        _loadedPath = null;
-        await LoadAsync(path);
+        await EnsureLoadedAsync();
     }
 
     // ---------- Update ----------
 
     private async void UpdateModel_Click(object sender, RoutedEventArgs e)
     {
-        if (_vm?.CurrentModel is null) return;
-        var dlg = new OpenFileDialog { Filter = "IFC model (*.ifc)|*.ifc", Title = "Choose the new IFC export of this model" };
+        if (_vm is null || sender is not FrameworkElement { Tag: ModelRow row }) return;
+        var dlg = new OpenFileDialog { Filter = "IFC model (*.ifc)|*.ifc", Title = $"Choose the new IFC export of \"{row.Name}\"" };
         if (dlg.ShowDialog(Owner) != true) return;
-        await UpdateModelAsync(dlg.FileName, confirm: true);
+        await UpdateModelAsync(row.Info, dlg.FileName, confirm: true);
     }
+
+    internal Task<bool> UpdateModelAsync(string file, bool confirm) =>
+        _vm?.CurrentModel is { } m ? UpdateModelAsync(m, file, confirm) : Task.FromResult(false);
 
     /// <summary>
     /// Compares a new export with the loaded model, shows what changed and (when accepted) makes it the project model.
     /// </summary>
-    internal async Task<bool> UpdateModelAsync(string file, bool confirm)
+    internal async Task<bool> UpdateModelAsync(ModelInfo info, string file, bool confirm)
     {
         if (_vm is null) return false;
-        var oldModel = _model;
+        var set = _model;
+        var loaded = _files.FirstOrDefault(f => f.Info.Id == info.Id);
+        var oldModel = loaded?.Model;
         ModelChanges? changes = null;
         Mouse.OverrideCursor = Cursors.AppStarting;
         var status = StatusText.Text;
@@ -261,11 +324,12 @@ public partial class ModelView
             {
                 StatusText.Text = $"Comparing {Path.GetFileName(file)} with the current model…";
                 var oldIndex = await EnsureIndexAsync();
-                if (oldIndex is not null && ReferenceEquals(oldModel, _model))
+                if (oldIndex is not null && ReferenceEquals(set, _model))
                 {
                     changes = await Task.Run(() =>
                     {
-                        using var newModel = IfcModel.Open(file);
+                        // Opened at the same position as the old one, so the parameter indexes use the same labels
+                        using var newModel = IfcModel.Open(file, null, oldModel.LabelOffset);
                         var newIndex = ParameterIndex.Build(newModel);
                         return ModelChanges.Compare(oldModel, oldIndex, newModel, newIndex);
                     });
@@ -288,15 +352,13 @@ public partial class ModelView
             if (!AskApplyUpdate(file, report)) return false;
         }
 
-        string path;
-        try { path = _vm.UpdateModel(file); }
+        try { _vm.UpdateModel(info, file); }
         catch (Exception ex)
         {
             Ui.Show(Owner, ex.Message, "Update model", MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
         }
-        _loadedPath = null;
-        await LoadAsync(path);
+        await EnsureLoadedAsync();
         if (changes is not null)
             StatusText.Text += $" · updated: {changes.Added.Count} added, {changes.Removed.Count} removed, {changes.Changed.Count} changed";
         return true;

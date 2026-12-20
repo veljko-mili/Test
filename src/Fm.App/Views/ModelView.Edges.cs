@@ -103,7 +103,7 @@ public partial class ModelView
         var pts = new Point3DCollection();
         foreach (var (label, parts) in _parts)
         {
-            if (_hidden.Contains(label)) continue;
+            if (IsHidden(label)) continue;
             if (!spaces && _model?.Elements.TryGetValue(label, out var el) == true && el.IfcType == "IFCSPACE") continue;
             foreach (var (gm, _) in parts)
             {

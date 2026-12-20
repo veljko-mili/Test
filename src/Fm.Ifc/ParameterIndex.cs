@@ -31,11 +31,18 @@ public sealed class ParameterIndex
     public int ElementCount => _values.Count;
     public IEnumerable<int> Labels => _values.Keys;
 
-    public static ParameterIndex Build(IfcModel model, CancellationToken ct = default)
+    public static ParameterIndex Build(IfcModel model, CancellationToken ct = default) =>
+        Build(model.Elements.Values, model.GetProperties, model.Elements.Count, ct);
+
+    /// <summary>The parameters of all models shown together.</summary>
+    public static ParameterIndex Build(ModelSet models, CancellationToken ct = default) =>
+        Build(models.Elements.Values, models.GetProperties, models.Elements.Count, ct);
+
+    private static ParameterIndex Build(IEnumerable<ElementInfo> elements, Func<int, IReadOnlyList<PropertyGroup>> properties, int count, CancellationToken ct)
     {
-        var values = new Dictionary<int, Dictionary<string, string>>(model.Elements.Count);
+        var values = new Dictionary<int, Dictionary<string, string>>(count);
         var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var el in model.Elements.Values)
+        foreach (var el in elements)
         {
             ct.ThrowIfCancellationRequested();
             var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -49,7 +56,7 @@ public sealed class ParameterIndex
             if (!string.IsNullOrEmpty(el.Tag)) map[TagParam] = el.Tag;
 
             IReadOnlyList<PropertyGroup> groups;
-            try { groups = model.GetProperties(el.Label); }
+            try { groups = properties(el.Label); }
             catch (Exception) { groups = Array.Empty<PropertyGroup>(); }
             // Instance sets come first in GetProperties, so TryAdd keeps the instance value.
             foreach (var g in groups)
