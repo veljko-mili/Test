@@ -479,7 +479,8 @@ public partial class ModelView : UserControl
     private void Viewport_MouseDown(object sender, MouseButtonEventArgs e)
     {
         _downPos = e.GetPosition(Viewport);
-        if (SectionMouseDown(e) || BoxMouseDown(e) || DrawingMouseDown(e)) _downPos = null;
+        if (SectionMouseDown(e) || BoxMouseDown(e) || DrawingMouseDown(e)) { _downPos = null; return; }
+        PivotAtMouse(e.GetPosition(Viewport.Viewport)); // a left drag rotates around the point under the mouse
     }
 
     private void Viewport_MouseUp(object sender, MouseButtonEventArgs e)
@@ -561,6 +562,21 @@ public partial class ModelView : UserControl
     }
 
     private static Point3D Center(Rect3D b) => new(b.X + b.SizeX / 2, b.Y + b.SizeY / 2, b.Z + b.SizeZ / 2);
+
+    /// <summary>
+    /// With nothing selected, the view rotates around the point of the model under the mouse (where the drag
+    /// starts); away from the model, around the middle of the model. With a selection, around the selection.
+    /// </summary>
+    private void PivotAtMouse(Point viewportPoint)
+    {
+        if (_selection.Count > 0 || _model is null) return;
+        if (Pick(viewportPoint) is { } hit)
+        {
+            Viewport.FixedRotationPoint = hit.Point;
+            Viewport.FixedRotationPointEnabled = true;
+        }
+        else UpdateRotationPoint();
+    }
 
     /// <summary>The view rotates around the selected elements, or around the model when nothing is selected.</summary>
     private void UpdateRotationPoint()

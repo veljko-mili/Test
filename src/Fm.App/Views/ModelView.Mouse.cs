@@ -28,7 +28,11 @@ public partial class ModelView
         Viewport.RotateGesture2 = new MouseGesture(MouseAction.RightClick, ModifierKeys.Shift);
         Viewport.PanGesture = new MouseGesture(MouseAction.RightClick);
         Viewport.PanGesture2 = new MouseGesture(MouseAction.MiddleClick);
-        Viewport.PreviewMouseRightButtonDown += (_, e) => _rightDown = e.GetPosition(Viewport);
+        Viewport.PreviewMouseRightButtonDown += (_, e) =>
+        {
+            _rightDown = e.GetPosition(Viewport);
+            if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) PivotAtMouse(e.GetPosition(Viewport.Viewport)); // Shift + right drag rotates too
+        };
         Viewport.PreviewMouseRightButtonUp += Viewport_RightUp;
     }
 

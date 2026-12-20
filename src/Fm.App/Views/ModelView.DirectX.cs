@@ -35,7 +35,7 @@ public partial class ModelView
     private Rect3D _dxSceneBounds = Rect3D.Empty;
 
     /// <summary>True when the graphics card draws the model.</summary>
-    internal bool IsDirectX => UseDirectX && DxView.EffectsManager is not null;
+    internal bool IsDirectX => UseDirectX && DxView?.EffectsManager is not null;
 
     private void InitDirectX()
     {
