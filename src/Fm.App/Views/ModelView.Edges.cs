@@ -32,7 +32,7 @@ public partial class ModelView
 
     private void InitEdges()
     {
-        Viewport.Children.Add(_edgeLines);
+        if (!IsDirectX) Viewport.Children.Add(_edgeLines);
         Viewport.MouseLeave += (_, _) => SetHover(null);
     }
 
@@ -40,7 +40,7 @@ public partial class ModelView
     {
         _edgesCts?.Cancel();
         _edges.Clear();
-        _edgeLines.Points = new Point3DCollection();
+        SetEdgePoints(new Point3DCollection());
         _appliedPlanes = Array.Empty<ClipPlane>();
         _hoverLabel = null;
     }
@@ -96,7 +96,7 @@ public partial class ModelView
     {
         if (ShowEdgesBox.IsChecked != true || _edges.Count == 0)
         {
-            if (_edgeLines.Points.Count > 0) _edgeLines.Points = new Point3DCollection();
+            if (_edgeLines.Points.Count > 0) SetEdgePoints(new Point3DCollection());
             return;
         }
         bool spaces = ShowSpacesBox.IsChecked == true;
@@ -112,7 +112,7 @@ public partial class ModelView
                 else foreach (var p in segs) pts.Add(p);
             }
         }
-        _edgeLines.Points = pts;
+        SetEdgePoints(pts);
     }
 
     private void ShowEdges_Changed(object sender, RoutedEventArgs e)

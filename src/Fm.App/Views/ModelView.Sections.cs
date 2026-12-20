@@ -467,25 +467,11 @@ public partial class ModelView
     /// <summary>The surface under the mouse: the point and the normal of the face, turned towards the viewer.</summary>
     private (Point3D Point, Vector3D Normal)? SurfaceAt(Point p)
     {
-        (Point3D, Vector3D)? found = null;
-        VisualTreeHelper.HitTest(Viewport.Viewport, ModelOnly, r =>
-        {
-            if (r is RayMeshGeometry3DHitTestResult rm && PartOf(rm) is { } gm)
-            {
-                var pos = rm.MeshHit.Positions;
-                var a = pos[rm.VertexIndex1];
-                var n = Vector3D.CrossProduct(pos[rm.VertexIndex2] - a, pos[rm.VertexIndex3] - a);
-                if (n.LengthSquared < 1e-12) return HitTestResultBehavior.Continue;
-                n.Normalize();
-                if (Viewport.Camera is ProjectionCamera cam && Vector3D.DotProduct(n, cam.LookDirection) > 0) n = -n;
-                // Nearly axis-aligned faces are made exactly axis-aligned (a tidy cut); sloped ones stay as they are.
-                n = Snap(n);
-                found = (rm.PointHit, n);
-                return HitTestResultBehavior.Stop;
-            }
-            return HitTestResultBehavior.Continue;
-        }, new PointHitTestParameters(p));
-        return found;
+        if (Pick(p) is not { } hit || hit.Normal.LengthSquared < 0.5) return null;
+        var n = hit.Normal;
+        if (Viewport.Camera is ProjectionCamera cam && Vector3D.DotProduct(n, cam.LookDirection) > 0) n = -n;
+        // Nearly axis-aligned faces are made exactly axis-aligned (a tidy cut); sloped ones stay as they are.
+        return (hit.Point, Snap(n));
 
         static Vector3D Snap(Vector3D n)
         {

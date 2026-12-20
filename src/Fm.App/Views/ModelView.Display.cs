@@ -18,6 +18,11 @@ public partial class ModelView
         public required List<GeometryModel3D> Parts { get; init; }
         public Model3DGroup Group { get; } = new();
         public bool Dirty;
+        /// <summary>The chunk as drawn by DirectX (ModelView.DirectX.cs).</summary>
+        public HelixToolkit.Wpf.SharpDX.GroupModel3D? DxGroup;
+        /// <summary>Bounds of its shown parts (for picking).</summary>
+        public Rect3D Bounds = Rect3D.Empty;
+        public required Model3DGroup Layer { get; init; }
     }
 
     /// <summary>For each merged mesh: where each part's vertices start, and the parts (to know what was clicked).</summary>
@@ -28,6 +33,7 @@ public partial class ModelView
     private readonly Dictionary<GeometryModel3D, Chunk> _chunkOf = new();
     private readonly List<Chunk> _dirtyChunks = new();
     private readonly Dictionary<MeshGeometry3D, MergedInfo> _merged = new();
+    private readonly List<Chunk> _chunks = new();
     private bool _flushQueued;
 
     internal int DisplayMeshCount => _displayLayers.Values.Sum(l => l.Children.OfType<Model3DGroup>().Sum(c => c.Children.Count));
@@ -43,6 +49,7 @@ public partial class ModelView
         {
             var shown = new Model3DGroup();
             _displayLayers[layer] = shown;
+            DxAddLayer(shown);
             // Spatial order (Morton code of the part's centre), so a chunk is a compact piece of the building:
             // WPF's hit test then skips whole chunks by their bounds, and a change touches few chunks.
             var parts = layer.Children.OfType<GeometryModel3D>()
@@ -71,9 +78,11 @@ public partial class ModelView
 
     private void AddChunk(Model3DGroup layer, List<GeometryModel3D> parts)
     {
-        var c = new Chunk { Parts = parts, Dirty = true };
+        var c = new Chunk { Parts = parts, Dirty = true, Layer = layer };
         foreach (var gm in parts) _chunkOf[gm] = c;
         layer.Children.Add(c.Group);
+        _chunks.Add(c);
+        DxAddChunk(layer, c);
         _dirtyChunks.Add(c);
     }
 
@@ -83,6 +92,7 @@ public partial class ModelView
         _display.Children.Clear();
         foreach (var layer in _root.Children.OfType<Model3DGroup>())
             if (_displayLayers.TryGetValue(layer, out var shown)) _display.Children.Add(shown);
+        DxSyncLayers();
     }
 
     private void ClearDisplay()
@@ -92,6 +102,8 @@ public partial class ModelView
         _chunkOf.Clear();
         _dirtyChunks.Clear();
         _merged.Clear();
+        _chunks.Clear();
+        DxClear();
     }
 
     /// <summary>A part changed (material or geometry): its chunk is merged again before the next frame.</summary>
@@ -121,12 +133,23 @@ public partial class ModelView
 
         var byMaterial = new Dictionary<(Material, Material?), List<GeometryModel3D>>();
         var order = new List<(Material, Material?)>();
+        var bounds = Rect3D.Empty;
         foreach (var gm in c.Parts)
         {
-            if (gm.Material is null || gm.Geometry is not MeshGeometry3D) continue;
+            if (gm.Material is null || gm.Geometry is not MeshGeometry3D mesh) continue;
             var key = (gm.Material, gm.BackMaterial);
             if (!byMaterial.TryGetValue(key, out var list)) { byMaterial[key] = list = new(); order.Add(key); }
             list.Add(gm);
+            bounds.Union(mesh.Bounds);
+        }
+        c.Bounds = bounds;
+
+        if (IsDirectX)
+        {
+            // The graphics card draws it; WPF keeps no merged copy
+            c.Group.Children.Clear();
+            DxMergeChunk(c, order.Select(k => (byMaterial[k], k.Item1, k.Item2)).ToList());
+            return;
         }
 
         var children = new Model3DCollection(order.Count);
@@ -216,6 +239,7 @@ public partial class ModelView
     /// <summary>Very many edge lines are recomputed for every frame: they are left out while the camera moves.</summary>
     private void CameraMoving()
     {
+        if (IsDirectX) return; // the graphics card draws edges while turning as well
         if (!_edgesHiddenForMove && EdgeSegmentCount > EdgesHiddenWhileMovingAbove && Viewport.Children.Contains(_edgeLines))
         {
             Viewport.Children.Remove(_edgeLines);

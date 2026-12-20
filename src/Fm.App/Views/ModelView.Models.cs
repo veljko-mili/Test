@@ -138,7 +138,9 @@ public partial class ModelView
             if (Window.GetWindow(this)?.Content is not FrameworkElement top) return;
             var area = Viewport.TransformToAncestor(top).TransformBounds(ThumbnailArea());
             var full = new System.Windows.Media.Imaging.RenderTargetBitmap((int)top.ActualWidth, (int)top.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-            full.Render(top);
+            ShowDirectXSnapshot(true);
+            try { full.Render(top); }
+            finally { ShowDirectXSnapshot(false); }
             var crop = new Int32Rect((int)Math.Max(0, area.X), (int)Math.Max(0, area.Y),
                 (int)Math.Min(area.Width, top.ActualWidth - Math.Max(0, area.X)), (int)Math.Min(area.Height, top.ActualHeight - Math.Max(0, area.Y)));
             if (crop.Width < 50 || crop.Height < 50) return;
@@ -188,7 +190,8 @@ public partial class ModelView
 
     private void SetModelVisible(bool visible)
     {
-        SceneRoot.Content = visible ? _display : null;
+        SceneRoot.Content = visible && !IsDirectX ? _display : null;
+        DxSetModelVisible(visible);
         ModelVisibleBox.IsChecked = visible;
     }
 

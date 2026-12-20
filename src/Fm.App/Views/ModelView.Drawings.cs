@@ -663,34 +663,12 @@ public partial class ModelView
     }
 
     /// <summary>The first visible model point under the mouse.</summary>
-    private Point3D? ModelPointAt(Point p)
-    {
-        Point3D? found = null;
-        VisualTreeHelper.HitTest(Viewport.Viewport, ModelOnly, r =>
-        {
-            if (r is RayMeshGeometry3DHitTestResult rm && PartOf(rm) is { } gm)
-            {
-                found = rm.PointHit;
-                return HitTestResultBehavior.Stop;
-            }
-            return HitTestResultBehavior.Continue;
-        }, new PointHitTestParameters(p));
-        return found;
-    }
+    private Point3D? ModelPointAt(Point p) => Pick(p)?.Point;
 
     /// <summary>The nearest corner of the hit element within the radius (so the click lands exactly on a corner).</summary>
     private Point3D? SnapToModelVertex(Point screen, Point3D hit, double radius)
     {
-        GeometryModel3D? model = null;
-        VisualTreeHelper.HitTest(Viewport.Viewport, ModelOnly, r =>
-        {
-            if (r is RayMeshGeometry3DHitTestResult rm && PartOf(rm) is { } gm)
-            {
-                model = gm;
-                return HitTestResultBehavior.Stop;
-            }
-            return HitTestResultBehavior.Continue;
-        }, new PointHitTestParameters(screen));
+        var model = Pick(screen)?.Part;
         if (model?.Geometry is not MeshGeometry3D mesh) return null;
         Point3D? best = null;
         double bestD = radius * radius;

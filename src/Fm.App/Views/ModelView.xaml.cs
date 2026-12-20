@@ -84,6 +84,7 @@ public partial class ModelView : UserControl
         _root.Children.Add(_opaque);
         _root.Children.Add(_transparent); // transparent elements are drawn after the opaque ones
         SceneRoot.Content = _display; // drawn: merged chunks of _root (see ModelView.Display.cs)
+        InitDirectX();                // ... or by the graphics card (ModelView.DirectX.cs)
         InitDrawings();
         Viewport.CameraChanged += (_, _) => CameraMoving();
         Viewport.Children.Add(_sectionVisual);
@@ -499,20 +500,8 @@ public partial class ModelView : UserControl
         if (hit is not null && !IsAligning) RightTabs.SelectedItem = PropertiesTab;
     }
 
-    private int? HitTest(Point p)
-    {
-        int? found = null;
-        VisualTreeHelper.HitTest(Viewport.Viewport, ModelOnly, r =>
-        {
-            if (r is RayMeshGeometry3DHitTestResult rm && PartOf(rm) is { } gm && _labelByModel.TryGetValue(gm, out var label))
-            {
-                found = label;
-                return HitTestResultBehavior.Stop;
-            }
-            return HitTestResultBehavior.Continue;
-        }, new PointHitTestParameters(p));
-        return found;
-    }
+    /// <summary>The element under a point of the 3D view (see ModelView.Picking.cs).</summary>
+    private int? HitTest(Point p) => PickLabel(p);
 
     private void SelectOnly(int label)
     {

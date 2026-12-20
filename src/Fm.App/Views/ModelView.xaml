@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:h="http://helix-toolkit.org/wpf"
+             xmlns:dx="http://helix-toolkit.org/wpf/SharpDX"
              xmlns:vm="clr-namespace:Fm.App.ViewModels">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
@@ -99,6 +100,13 @@
                 </DockPanel>
             </Border>
             <Grid>
+                <!-- The model, drawn by the graphics card; the WPF view on top of it has the camera and the mouse -->
+                <dx:Viewport3DX x:Name="DxView" BackgroundColor="#E9EDF2" IsHitTestVisible="False" Focusable="False"
+                                ShowViewCube="False" ShowCoordinateSystem="False" UseDefaultGestures="False"
+                                IsRotationEnabled="False" IsPanEnabled="False" IsZoomEnabled="False" IsMoveEnabled="False"
+                                IsChangeFieldOfViewEnabled="False" ZoomExtentsWhenLoaded="False" EnableRenderFrustum="True"
+                                MSAA="Four" FXAALevel="None"/>
+                <Image x:Name="DxSnapshot" Stretch="Fill" Visibility="Collapsed" IsHitTestVisible="False"/>
                 <h:HelixViewport3D x:Name="Viewport" Background="#E9EDF2" ShowViewCube="True" ShowCoordinateSystem="True"
                                    ZoomExtentsWhenLoaded="False" IsHeadLightEnabled="True"
                                    PreviewMouseLeftButtonDown="Viewport_MouseDown" PreviewMouseLeftButtonUp="Viewport_MouseUp"

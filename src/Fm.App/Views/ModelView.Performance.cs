@@ -35,6 +35,30 @@ public partial class ModelView
         return tcs.Task;
     }
 
+    /// <summary>
+    /// Frames per second of the graphics card alone: the camera turns and DirectX draws a frame each step
+    /// (without waiting for the screen). 0 when WPF draws the model.
+    /// </summary>
+    internal double MeasureDirectXFps(int frames = 60, double degreesPerFrame = 2)
+    {
+        if (!IsDirectX || DxView.RenderHost is not { } host || Viewport.Camera is not ProjectionCamera cam) return 0;
+        var target = cam.Position + cam.LookDirection;
+        var sw = new Stopwatch();
+        for (int i = -3; i < frames; i++)
+        {
+            if (i == 0) sw.Start();
+            var rot = new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 0, 1), degreesPerFrame), target);
+            var pos = rot.Transform(cam.Position);
+            cam.Position = pos;
+            cam.LookDirection = target - pos;
+            SyncDxCamera();
+            host.UpdateAndRender();
+        }
+        // The last frame must really be finished: reading it back waits for the graphics card
+        _ = HelixToolkit.Wpf.SharpDX.ViewportExtensions.RenderBitmap(DxView);
+        return frames / sw.Elapsed.TotalSeconds;
+    }
+
     internal IEnumerable<int> ElementLabels() => _parts.Keys;
     internal void FlushDisplay_ForTests() => FlushDisplay();
 
@@ -47,6 +71,7 @@ public partial class ModelView
     /// <summary>For measurements: shows or hides the edge lines without rebuilding them.</summary>
     internal void ShowEdgeLines_ForTests(bool show)
     {
+        if (IsDirectX) { _dxEdges.Visibility = show ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed; return; }
         if (show && !Viewport.Children.Contains(_edgeLines)) Viewport.Children.Add(_edgeLines);
         if (!show) Viewport.Children.Remove(_edgeLines);
     }

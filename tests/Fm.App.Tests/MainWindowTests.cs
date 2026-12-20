@@ -166,6 +166,7 @@ public class MainWindowTests
         Pump(200);
         Console.WriteLine($"Drawn as {mv.DisplayMeshCount} meshes; selecting one element {select:0} ms, redrawing everything {all:0} ms");
         Console.WriteLine($"FPS {name}: {normal:0.0} (edges hidden while turning) · without edges {noEdges:0.0}");
+        Console.WriteLine($"Renderer: {mv.RendererInfo}; DirectX alone: {mv.MeasureDirectXFps():0.0} fps");
     }
 
     private static string ScreenshotDir()
@@ -215,6 +216,23 @@ public class MainWindowTests
     }
 
     private static void Screenshot(FrameworkElement element, string name)
+    {
+        // What the graphics card draws is put into the picture as an image (see ModelView.ShowDirectXSnapshot)
+        var views = FindAll<ModelView>(element).Where(v => v.IsVisible).ToList();
+        foreach (var v in views) v.ShowDirectXSnapshot(true);
+        try { ScreenshotCore(element, name); }
+        finally { foreach (var v in views) v.ShowDirectXSnapshot(false); }
+    }
+
+    private static IEnumerable<T> FindAll<T>(DependencyObject root) where T : DependencyObject
+    {
+        if (root is T t) yield return t;
+        int n = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < n; i++)
+            foreach (var c in FindAll<T>(VisualTreeHelper.GetChild(root, i))) yield return c;
+    }
+
+    private static void ScreenshotCore(FrameworkElement element, string name)
     {
         element.UpdateLayout();
         var w = (int)Math.Max(1, element.ActualWidth);
