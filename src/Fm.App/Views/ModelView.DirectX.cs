@@ -101,6 +101,7 @@ public partial class ModelView
         target.NearPlaneDistance = near;
         target.FarPlaneDistance = far;
         if (_dxHeadLight is not null) _dxHeadLight.Direction = cam.LookDirection;
+        CameraChangedForCulling();
     }
 
     /// <summary>Near and far planes around the model (WPF works these out itself; DirectX needs them).</summary>
@@ -161,6 +162,7 @@ public partial class ModelView
         _dxEdges.Geometry = null;
         _dxSceneBounds = Rect3D.Empty;
         _dxEdgesTooSlow = false;
+        ClearCulling();
         _dxFrameMs = 0;
     }
 
@@ -171,14 +173,53 @@ public partial class ModelView
         _dxEdges.Visibility = _dxScene.Visibility;
     }
 
-    /// <summary>Replaces the DirectX meshes of a chunk: one merged mesh per material.</summary>
+    /// <summary>
+    /// Replaces the DirectX meshes of a chunk: one merged mesh per material, and the same with the coarse copies of
+    /// its complex parts for far away (when that saves enough triangles).
+    /// </summary>
     private void DxMergeChunk(Chunk c, IReadOnlyList<(List<GeometryModel3D> Parts, Material Front, Material? Back)> groups)
     {
         if (c.DxGroup is null) return;
-        var models = new List<Dx.Element3D>(groups.Count);
+        if (c.DxFull is null)
+        {
+            c.DxFull = new Dx.GroupModel3D();
+            c.DxCoarse = new Dx.GroupModel3D { Visibility = Visibility.Collapsed };
+            c.DxGroup.Children.Add(c.DxFull);
+            c.DxGroup.Children.Add(c.DxCoarse);
+        }
+        Fill(c.DxFull, groups.Select(g => (g.Parts.Select(p => (MeshGeometry3D)p.Geometry).ToList(), g.Front, g.Back)));
+
+        // The coarse copy: parts that are not cut by a section, with their coarse mesh if they have one
+        int full = 0, coarse = 0;
+        var coarseGroups = new List<(List<MeshGeometry3D>, Material, Material?)>();
         foreach (var (parts, front, back) in groups)
         {
-            var geometry = ToDx(parts);
+            var meshes = new List<MeshGeometry3D>(parts.Count);
+            foreach (var gm in parts)
+            {
+                var m = (MeshGeometry3D)gm.Geometry;
+                full += m.TriangleIndices.Count;
+                bool uncut = _originals.TryGetValue(gm, out var o) && ReferenceEquals(o.Mesh, m);
+                var use = uncut && _coarse.TryGetValue(gm, out var cm) ? cm : m;
+                coarse += use.TriangleIndices.Count;
+                meshes.Add(use);
+            }
+            coarseGroups.Add((meshes, front, back));
+        }
+        if (coarse < full * 0.75) Fill(c.DxCoarse!, coarseGroups);
+        else c.DxCoarse!.Children.Clear();
+        c.CoarseTriangles = coarse / 3;
+        c.FullTriangles = full / 3;
+        ApplyChunkCulling(c);
+        ChunkMergedForCulling();
+    }
+
+    private void Fill(Dx.GroupModel3D target, IEnumerable<(List<MeshGeometry3D> Meshes, Material Front, Material? Back)> groups)
+    {
+        var models = new List<Dx.Element3D>();
+        foreach (var (meshes, front, back) in groups)
+        {
+            var geometry = ToDx(meshes);
             if (back is null || ReferenceEquals(back, front))
                 models.Add(DxModel(geometry, front, back is null ? SharpDX.Direct3D11.CullMode.Back : SharpDX.Direct3D11.CullMode.None));
             else
@@ -188,8 +229,8 @@ public partial class ModelView
                 models.Add(DxModel(geometry, back, SharpDX.Direct3D11.CullMode.Front));
             }
         }
-        c.DxGroup.Children.Clear();
-        foreach (var m in models) c.DxGroup.Children.Add(m);
+        target.Children.Clear();
+        foreach (var m in models) target.Children.Add(m);
     }
 
     private Dx.MeshGeometryModel3D DxModel(DxGeometry.MeshGeometry3D geometry, Material material, SharpDX.Direct3D11.CullMode cull)
@@ -206,21 +247,19 @@ public partial class ModelView
     }
 
     /// <summary>The parts' meshes as one DirectX mesh.</summary>
-    private static DxGeometry.MeshGeometry3D ToDx(List<GeometryModel3D> parts)
+    private static DxGeometry.MeshGeometry3D ToDx(List<MeshGeometry3D> parts)
     {
         int nv = 0, ni = 0;
-        foreach (var gm in parts)
+        foreach (var m in parts)
         {
-            var m = (MeshGeometry3D)gm.Geometry;
             nv += m.Positions.Count;
             ni += m.TriangleIndices.Count;
         }
         var pos = new HelixToolkit.Vector3Collection(nv);
         var nor = new HelixToolkit.Vector3Collection(nv);
         var idx = new HelixToolkit.IntCollection(ni);
-        foreach (var gm in parts)
+        foreach (var m in parts)
         {
-            var m = (MeshGeometry3D)gm.Geometry;
             int start = pos.Count;
             var p = m.Positions;
             var n = m.Normals;

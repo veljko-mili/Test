@@ -36,6 +36,8 @@
                              ToolTip="Height of the cut above the level (like the cut plane of a Revit view range)"/>
                     <TextBlock Text="m" VerticalAlignment="Center" Margin="3,0,0,0" Foreground="{StaticResource MutedBrush}"/>
                 </StackPanel>
+                <CheckBox x:Name="ShowStatsBox" DockPanel.Dock="Right" Content="FPS" VerticalAlignment="Center" Margin="6,0,0,0"
+                          Checked="ShowStats_Changed" Unchecked="ShowStats_Changed" ToolTip="Show how fast the view is drawn and how much of the model is drawn"/>
                 <CheckBox x:Name="ShowGridsBox" DockPanel.Dock="Right" Content="Grid" VerticalAlignment="Center" Margin="6,0,0,0" IsChecked="True"
                           Checked="ShowGrids_Changed" Unchecked="ShowGrids_Changed" ToolTip="Show the grid lines (axes) from Revit"/>
                 <CheckBox x:Name="ShowEdgesBox" DockPanel.Dock="Right" Content="Edges" VerticalAlignment="Center" Margin="6,0,0,0" IsChecked="True"
@@ -125,6 +127,14 @@
                 <TextBlock x:Name="EmptyText" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
                            Foreground="{StaticResource MutedBrush}" FontSize="14" IsHitTestVisible="False"
                            Text="Load an IFC model exported from Revit&#x0a;(Revit: File → Export → IFC)"/>
+                <Border x:Name="StatsPanel" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
+                        Background="#E6FFFFFF" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,5">
+                    <StackPanel>
+                        <TextBlock x:Name="StatsText" FontSize="11" FontFamily="Consolas"/>
+                        <CheckBox x:Name="CullingBox" Content="Draw less (far, small and hidden things)" IsChecked="True" FontSize="11" Margin="0,4,0,0"
+                                  Click="Culling_Click" ToolTip="Turn off to compare the speed with everything drawn"/>
+                    </StackPanel>
+                </Border>
                 <TextBlock x:Name="HintText" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" Foreground="{StaticResource MutedBrush}" FontSize="11"
                            IsHitTestVisible="False" Text="Left drag: rotate · Right drag: pan · Shift+right drag: rotate · Wheel: zoom · Click: select (Ctrl: add) · Shift+drag: box select · Right click: menu · Space: fit"/>
                 <Border x:Name="WalkBanner" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8"

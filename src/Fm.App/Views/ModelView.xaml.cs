@@ -328,7 +328,8 @@ public partial class ModelView : UserControl
         {
             var meshes = await Task.Run(() =>
             {
-                var list = new List<(int Label, ElementMesh Mesh, MeshGeometry3D Geometry)>();
+                var list = new List<(int Label, ElementMesh Mesh, MeshGeometry3D Geometry, MeshGeometry3D? Coarse)>();
+                bool coarse = UseDirectX; // the coarse copies for far away are only drawn by DirectX
                 (double X, double Y, double Z)? common = null;
                 int n = files.Count;
                 for (int i = 0; i < n; i++)
@@ -397,7 +398,8 @@ public partial class ModelView : UserControl
                     int offset = ModelSet.OffsetOf(slot), meshCount = geo.Meshes.Count;
                     for (int k = 0; k < meshCount; k++)
                     {
-                        list.Add((offset + geo.Meshes[k].Label, geo.Meshes[k], ToWpf(geo.Meshes[k], shift)));
+                        list.Add((offset + geo.Meshes[k].Label, geo.Meshes[k], ToWpf(geo.Meshes[k], shift),
+                                  coarse ? MeshSimplifier.Coarse(geo.Meshes[k], shift) : null));
                         if ((k & 255) == 0) Report(90 + k * 10 / Math.Max(1, meshCount));
                     }
                     times.Convert += t2.Elapsed;
@@ -422,7 +424,7 @@ public partial class ModelView : UserControl
             _hiddenModels.Clear();
             foreach (var f in loaded) if (!f.Visible) _hiddenModels.Add(f.Index);
 
-            foreach (var (label, em, mesh) in meshes)
+            foreach (var (label, em, mesh, coarseMesh) in meshes)
             {
                 var mat = MaterialFor(em);
                 var gm = new GeometryModel3D(mesh, mat) { BackMaterial = mat };
@@ -435,6 +437,7 @@ public partial class ModelView : UserControl
                 group.Children.Add(gm);
                 _labelByModel[gm] = label;
                 RegisterPart(gm, mesh, em.IfcType == "IFCGRID");
+                if (coarseMesh is not null) _coarse[gm] = coarseMesh;
                 if (!_parts.TryGetValue(label, out var list)) _parts[label] = list = new();
                 list.Add((gm, mat));
             }

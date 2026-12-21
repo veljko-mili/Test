@@ -23,6 +23,15 @@ public partial class ModelView
         /// <summary>Bounds of its shown parts (for picking).</summary>
         public Rect3D Bounds = Rect3D.Empty;
         public required Model3DGroup Layer { get; init; }
+        /// <summary>The largest part of the chunk (the diagonal of its box): how big the chunk's things look on screen.</summary>
+        public double MaxPartSize;
+        /// <summary>Has selected or work-order-coloured parts: never left out because it is small.</summary>
+        public bool Important;
+        /// <summary>The same chunk, coarser, for far away (null when not worth it); and the full one.</summary>
+        public HelixToolkit.Wpf.SharpDX.GroupModel3D? DxFull, DxCoarse;
+        /// <summary>What the last culling decided (ModelView.Culling.cs).</summary>
+        public bool TooSmall, Occluded, ShowsCoarse;
+        public int FullTriangles, CoarseTriangles;
     }
 
     /// <summary>For each merged mesh: where each part's vertices start, and the parts (to know what was clicked).</summary>
@@ -52,21 +61,26 @@ public partial class ModelView
             DxAddLayer(shown);
             // Spatial order (Morton code of the part's centre), so a chunk is a compact piece of the building:
             // WPF's hit test then skips whole chunks by their bounds, and a change touches few chunks.
+            // Parts of a similar size go together, so chunks of small things can be left out from far away.
             var parts = layer.Children.OfType<GeometryModel3D>()
-                .Select(gm => (Gm: gm, Key: _originals.TryGetValue(gm, out var o) ? Morton(o.Box, all) : 0UL))
-                .OrderBy(x => x.Key).Select(x => x.Gm).ToList();
+                .Select(gm => (Gm: gm, Size: _originals.TryGetValue(gm, out var o) ? SizeClass(o.Box) : 3,
+                               Key: _originals.TryGetValue(gm, out var o2) ? Morton(o2.Box, all) : 0UL))
+                .OrderBy(x => x.Size).ThenBy(x => x.Key).Select(x => x.Gm).ToList();
             var current = new List<GeometryModel3D>();
             int vertices = 0;
+            int currentClass = -1;
             foreach (var gm in parts)
             {
                 var n = (gm.Geometry as MeshGeometry3D)?.Positions.Count ?? 0;
-                if (current.Count > 0 && (current.Count >= ChunkMaxParts || vertices + n > ChunkMaxVertices))
+                var sizeClass = _originals.TryGetValue(gm, out var ob) ? SizeClass(ob.Box) : 3;
+                if (current.Count > 0 && (current.Count >= ChunkMaxParts || vertices + n > ChunkMaxVertices || sizeClass != currentClass))
                 {
                     AddChunk(shown, current);
                     current = new();
                     vertices = 0;
                 }
                 current.Add(gm);
+                currentClass = sizeClass;
                 vertices += n;
             }
             if (current.Count > 0) AddChunk(shown, current);
@@ -79,6 +93,8 @@ public partial class ModelView
     private void AddChunk(Model3DGroup layer, List<GeometryModel3D> parts)
     {
         var c = new Chunk { Parts = parts, Dirty = true, Layer = layer };
+        foreach (var gm in parts)
+            if (_originals.TryGetValue(gm, out var o)) c.MaxPartSize = Math.Max(c.MaxPartSize, Diagonal(o.Box));
         foreach (var gm in parts) _chunkOf[gm] = c;
         layer.Children.Add(c.Group);
         _chunks.Add(c);
@@ -87,6 +103,11 @@ public partial class ModelView
     }
 
     /// <summary>Draws the same layers as the scene has now (rooms and grids can be switched off), in the same order.</summary>
+    private static double Diagonal(Rect3D b) => Math.Sqrt(b.SizeX * b.SizeX + b.SizeY * b.SizeY + b.SizeZ * b.SizeZ);
+
+    /// <summary>0: smaller than 30 cm (fittings, sockets…), 1: up to 1 m, 2: up to 3 m, 3: larger (walls, slabs).</summary>
+    private static int SizeClass(Rect3D b) => Diagonal(b) switch { < 0.3 => 0, < 1 => 1, < 3 => 2, _ => 3 };
+
     private void SyncDisplayLayers()
     {
         _display.Children.Clear();
@@ -134,9 +155,11 @@ public partial class ModelView
         var byMaterial = new Dictionary<(Material, Material?), List<GeometryModel3D>>();
         var order = new List<(Material, Material?)>();
         var bounds = Rect3D.Empty;
+        c.Important = false;
         foreach (var gm in c.Parts)
         {
             if (gm.Material is null || gm.Geometry is not MeshGeometry3D mesh) continue;
+            if (IsHighlightMaterial(gm.Material)) c.Important = true;
             var key = (gm.Material, gm.BackMaterial);
             if (!byMaterial.TryGetValue(key, out var list)) { byMaterial[key] = list = new(); order.Add(key); }
             list.Add(gm);

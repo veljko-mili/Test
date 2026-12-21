@@ -176,6 +176,33 @@ public class MainWindowTests
         Console.WriteLine($"Drawn as {mv.DisplayMeshCount} meshes; selecting one element {select:0} ms, redrawing everything {all:0} ms");
         Console.WriteLine($"FPS {name}: {normal:0.0} (edges hidden while turning) · without edges {noEdges:0.0}");
         Console.WriteLine($"Renderer: {mv.RendererInfo}; DirectX alone: {mv.MeasureDirectXFps():0.0} fps");
+
+        // v0.1.7: drawing less (far and small, simplified, hidden behind others)
+        if (mv.IsDirectX)
+        {
+            mv.FitSmart();
+            Pump(300);
+            mv.SetCulling(false);
+            var everything = mv.MeasureDirectXFps();
+            mv.SetCulling(true);
+            var less = mv.MeasureDirectXFps();
+            mv.FitSmart();
+            Pump(300);
+            mv.CullNow();
+            var st = mv.CullingStats;
+            Console.WriteLine($"Culling {name}: {st.Drawn} of {st.Chunks} pieces drawn, {st.TooSmall} far and small, {st.Occluded} hidden, {st.Coarse} simplified; "
+                              + $"{st.Triangles / 1000}k of {st.AllTriangles / 1000}k triangles; hidden check {mv.OcclusionMs:0} ms");
+            Console.WriteLine($"FPS {name} (DirectX): everything {everything:0.0} · drawing less {less:0.0}");
+            var diff = mv.CullingPixelDifference();
+            Console.WriteLine($"Culling {name}: {diff:P2} of the pixels differ");
+            Assert.True(st.Drawn > 0);
+            Assert.True(diff < 0.03, $"Drawing less changed {diff:P1} of the picture");
+            mv.ShowStatsBox.IsChecked = true;
+            mv.CullNow();
+            Pump(700);
+            Screenshot((FrameworkElement)w.Content, "26-" + name.Replace(' ', '-') + "-stats");
+            mv.ShowStatsBox.IsChecked = false;
+        }
     }
 
     private static string ScreenshotDir()

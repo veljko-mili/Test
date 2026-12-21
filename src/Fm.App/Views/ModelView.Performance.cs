@@ -39,6 +39,45 @@ public partial class ModelView
     /// Frames per second of the graphics card alone: the camera turns and DirectX draws a frame each step
     /// (without waiting for the screen). 0 when WPF draws the model.
     /// </summary>
+    /// <summary>Culling for the current camera, done now (not in the background).</summary>
+    internal void CullNow()
+    {
+        if (!IsDirectX || !_cullingOn || CullCamera() is not { } cam || Viewport.Camera is not ProjectionCamera pc) return;
+        UpdateSizeCulling();
+        if (_occludersDirty || _occluders is null) CollectOccluders();
+        var chunks = _chunks.Where(c => !c.Bounds.IsEmpty).ToList();
+        var view = new DepthView(pc.Position, pc.LookDirection, pc.UpDirection, cam.Ortho, cam.PixelsPerMetre, Viewport.ActualWidth, Viewport.ActualHeight);
+        var sw = Stopwatch.StartNew();
+        var hidden = OcclusionTest(_occluders!, chunks.Select(c => c.Bounds).ToArray(), view);
+        _occlusionMs = sw.Elapsed.TotalMilliseconds;
+        for (int i = 0; i < chunks.Count; i++) { chunks[i].Occluded = hidden[i]; ApplyChunkCulling(chunks[i]); }
+    }
+
+    /// <summary>
+    /// The share of pixels that differ between the view drawn with everything and drawn with less (far, small and
+    /// hidden things left out): it should be tiny.
+    /// </summary>
+    internal double CullingPixelDifference()
+    {
+        if (!IsDirectX) return 0;
+        var was = _cullingOn;
+        SetCulling(false);
+        var all = HelixToolkit.Wpf.SharpDX.ViewportExtensions.RenderBitmap(DxView);
+        SetCulling(true);
+        CullNow();
+        var less = HelixToolkit.Wpf.SharpDX.ViewportExtensions.RenderBitmap(DxView);
+        SetCulling(was);
+        int w = all.PixelWidth, h = all.PixelHeight, stride = w * 4;
+        var a = new byte[stride * h];
+        var b = new byte[stride * h];
+        all.CopyPixels(a, stride, 0);
+        less.CopyPixels(b, stride, 0);
+        int diff = 0;
+        for (int i = 0; i < a.Length; i += 4)
+            if (Math.Abs(a[i] - b[i]) > 40 || Math.Abs(a[i + 1] - b[i + 1]) > 40 || Math.Abs(a[i + 2] - b[i + 2]) > 40) diff++;
+        return diff / (double)(w * h);
+    }
+
     internal double MeasureDirectXFps(int frames = 60, double degreesPerFrame = 2)
     {
         if (!IsDirectX || DxView.RenderHost is not { } host || Viewport.Camera is not ProjectionCamera cam) return 0;
@@ -52,6 +91,7 @@ public partial class ModelView
             cam.Position = pos;
             cam.LookDirection = target - pos;
             SyncDxCamera();
+            CullNow(); // what the background check would decide for this view
             host.UpdateAndRender();
         }
         // The last frame must really be finished: reading it back waits for the graphics card

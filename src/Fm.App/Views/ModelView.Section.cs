@@ -44,6 +44,7 @@ public partial class ModelView
     private void ClearSection()
     {
         _originals.Clear();
+        _coarse.Clear();
         _gridModels.Clear();
         _clippedOut.Clear();
         _cutModels.Clear();
