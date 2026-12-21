@@ -7,6 +7,6 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <Company>FM Maintenance</Company>
     <Product>FM Maintenance</Product>
-    <Version>0.1.7</Version>
+    <Version>0.1.8</Version>
   </PropertyGroup>
 </Project>

@@ -56,7 +56,7 @@ internal static class ViewCubeLabels
         grid.Children.Add(new Viewbox
         {
             Stretch = Stretch.Uniform,
-            Margin = new Thickness(9, 30, 9, 30),
+            Margin = new Thickness(6, 24, 6, 24),
             Child = new TextBlock { Text = look.Text.Text, FontWeight = FontWeights.Bold, Foreground = look.Text.Foreground },
         });
         grid.Measure(new Size(100, 100));

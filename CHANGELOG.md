@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.1.8
+
+### New – edges do not cover the model any more
+- **Far elements have lighter edges**, and the edges of far and small elements are left out. Near elements keep their edges as before. On a large model seen from afar the colours of the model show again instead of a dark mass of lines.
+- With **"Draw less"** on, elements that are left out (far and small, or hidden behind others) have no edges either.
+- A **slider next to "Edges"** sets how strong the edges are: to the left lighter, to the right darker. It starts a little lighter than before (80%).
+
+### New – view cube with words
+- The sides of the view cube say **TOP, BOTTOM, LEFT, RIGHT, FRONT and BACK** instead of single letters, and the cube is a little bigger.
+
+### Fixed
+- The model's toolbar goes on to a second row when the window is narrow, instead of cutting off the check boxes on the right (Rooms, Edges, Grid, FPS).
+
+### Note
+- The project file format is the same as in v0.1.5 (version 5).
+
 ## v0.1.7
 
 ### New – adding several models at once

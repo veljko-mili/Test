@@ -20,7 +20,8 @@ A Windows desktop program for facility-management maintenance tracking, with the
   - Space zooms to the selection (or the whole model); the view rotates around the selection, or around the point under the mouse;
   - plan view cut like a Revit view range, and sections placed by clicking a surface (several at once, also sloped);
   - the mouse as in Revit: box selection with Shift, a right-click menu with Hide, Isolate, Show all and Select similar;
-  - thin edges on the elements, and the element under the mouse lights up; the grid on/off;
+  - thin edges on the elements (lighter far away, with a slider for how strong they are), and the element under the mouse lights up; the grid on/off;
+  - a view cube with TOP, BOTTOM, LEFT, RIGHT, FRONT and BACK;
   - Models tab: the project's models, **Update** each to a new export with a change report, and the last 3 versions to go back to.
 - **Documentation**: manuals, warranties, certificates, designs, contracts, photos… in a folder tree as in Explorer (your own folders and sub-folders, moved by dragging), added with a button or by dragging files in. Search, an optional expiry date with a warning 30 days before, links to model elements (shown in the element's Properties) and attachments to work orders.
 - **Linking orders to elements**: one order can have many elements. You can link them in several ways:
