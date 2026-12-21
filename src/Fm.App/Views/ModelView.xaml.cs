@@ -158,34 +158,107 @@ public partial class ModelView : UserControl
         var dlg = new OpenFileDialog
         {
             Filter = "IFC model (*.ifc)|*.ifc",
-            Title = _vm.Models.Count == 0 ? "Choose an IFC model exported from Revit" : "Choose another IFC model to show with the others",
+            Multiselect = true,
+            Title = _vm.Models.Count == 0 ? "Choose the IFC models exported from Revit (several with Ctrl or Shift)"
+                                          : "Choose IFC models to show with the others (several with Ctrl or Shift)",
         };
         if (dlg.ShowDialog(Owner) != true) return;
-        await AddModelAsync(dlg.FileName, ask: true);
+        await AddModelsAsync(dlg.FileNames, ask: true);
     }
 
+    internal Task<bool> AddModelAsync(string file, bool ask) => AddModelsAsync(new[] { file }, ask);
+
     /// <summary>
-    /// Adds an IFC to the project's models and loads it with the others. A file with the name of a model's file is a
-    /// new export of that model: it is offered as an update.
+    /// Adds IFC files to the project's models and loads them with the others in one go. A file with the name of a
+    /// model's file is a new export of that model: it is offered as an update (one question for all of them).
+    /// Files that cannot be read are not added; the others are, and the failures are reported at the end.
     /// </summary>
-    internal async Task<bool> AddModelAsync(string file, bool ask)
+    internal async Task<bool> AddModelsAsync(IReadOnlyList<string> files, bool ask)
     {
-        if (_vm is null) return false;
-        if (_vm.ModelWithFileName(file) is { } same)
+        if (_vm is null || files.Count == 0) return false;
+        var problems = new List<string>();
+        var updates = new List<(ModelInfo Model, string File)>();
+        var added = new List<ModelInfo>();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files)
         {
-            if (ask && Ui.Show(Owner, $"The model \"{same.Name}\" already uses a file called {Path.GetFileName(file)}.\n\nLoad this file as its new version (Update)?",
-                    "Add model", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return false;
-            return await UpdateModelAsync(same, file, confirm: ask);
+            if (!names.Add(Path.GetFileName(file)))
+            {
+                problems.Add($"{Path.GetFileName(file)}: chosen twice (from different folders); only the first one is used.");
+                continue;
+            }
+            if (_vm.ModelWithFileName(file) is { } same) updates.Add((same, file));
         }
-        try { _vm.ImportModel(file); }
-        catch (Exception ex)
+
+        if (updates.Count > 0 && ask)
         {
-            Ui.Show(Owner, "The model could not be added to the project:\n" + ex.Message, "Model", MessageBoxButton.OK, MessageBoxImage.Error);
+            var list = string.Join("\n", updates.Select(u => $"  • {Path.GetFileName(u.File)} → \"{u.Model.Name}\""));
+            var answer = Ui.Show(Owner, (updates.Count == 1 ? "This file is a new export of a model already in the project:" : "These files are new exports of models already in the project:")
+                    + $"\n\n{list}\n\nLoad {(updates.Count == 1 ? "it as its new version" : "them as their new versions")} (Update)?"
+                    + (updates.Count < names.Count ? "\n\nNo: only the other files are added." : ""),
+                "Add models", updates.Count < names.Count ? MessageBoxButton.YesNoCancel : MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer == MessageBoxResult.Cancel || (answer == MessageBoxResult.No && updates.Count == names.Count)) return false;
+            if (answer == MessageBoxResult.No) updates.Clear();
+        }
+
+        // A single update keeps its change report; several are applied and summed up at the end.
+        if (updates.Count == 1 && names.Count == 1)
+            return await UpdateModelAsync(updates[0].Model, updates[0].File, confirm: ask);
+
+        var updated = new List<string>();
+        foreach (var (model, file) in updates)
+        {
+            var (changes, error) = await CompareWithLoadedAsync(model, file);
+            if (error is not null)
+            {
+                problems.Add($"{Path.GetFileName(file)}: {error}");
+                continue;
+            }
+            try { _vm.UpdateModel(model, file); }
+            catch (Exception ex)
+            {
+                problems.Add($"{Path.GetFileName(file)}: {ex.Message}");
+                continue;
+            }
+            updated.Add($"\"{model.Name}\" updated" + (changes is null ? "" : $": {changes.Added.Count} added, {changes.Removed.Count} removed, {changes.Changed.Count} changed"));
+        }
+        foreach (var file in files.Where(f => names.Contains(Path.GetFileName(f))).DistinctBy(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase))
+        {
+            if (_vm.ModelWithFileName(file) is not null) continue; // an update (done or declined above)
+            try { added.Add(_vm.ImportModel(file)); }
+            catch (Exception ex) { problems.Add($"{Path.GetFileName(file)}: {ex.Message}"); }
+        }
+        if (added.Count == 0 && updated.Count == 0)
+        {
+            if (problems.Count > 0 && ask) Ui.Show(Owner, "No model was added:\n\n" + string.Join("\n", problems), "Add models", MessageBoxButton.OK, MessageBoxImage.Warning);
             return false;
         }
-        await EnsureLoadedAsync();
-        return true;
+
+        QuietLoad = true;
+        try { await EnsureLoadedAsync(); }
+        finally { QuietLoad = false; }
+
+        // New files that could not be read are taken out of the project again
+        foreach (var m in added.Where(m => _failed.ContainsKey(m.Id)).ToList())
+        {
+            problems.Add($"{Path.GetFileName(m.Path)}: {_failed[m.Id]}");
+            _vm.RemoveModel(m);
+            added.Remove(m);
+        }
+        problems.AddRange(_failed.Where(f => added.All(a => a.Id != f.Key))
+            .Select(f => $"{_vm.Models.FirstOrDefault(m => m.Id == f.Key)?.Name ?? "A model"}: {f.Value}").Where(t => !problems.Contains(t)));
+        var report = new List<string>();
+        if (added.Count > 0) report.Add($"Added: {string.Join(", ", added.Select(m => m.Name))}");
+        report.AddRange(updated);
+        LastAddReport = string.Join("\n", report) + (problems.Count > 0 ? "\n\nNot added:\n" + string.Join("\n", problems) : "");
+        if (problems.Count > 0 && ask)
+            Ui.Show(Owner, LastAddReport, "Add models", MessageBoxButton.OK, MessageBoxImage.Warning);
+        RefreshModelPanel();
+        return added.Count + updated.Count > 0;
     }
+
+    /// <summary>What the last "Add models" did (for tests).</summary>
+    internal string? LastAddReport { get; private set; }
 
     /// <summary>A model shown in the view: its project row, file, IFC and 3D geometry.</summary>
     public sealed class LoadedFile
@@ -201,6 +274,11 @@ public partial class ModelView : UserControl
     }
 
     private List<LoadedFile> _files = new();
+    /// <summary>Models whose file could not be read in the last loading (by model id), with the reason.</summary>
+    private Dictionary<long, string> _failed = new();
+    internal IReadOnlyDictionary<long, string> FailedModels => _failed;
+    /// <summary>No message boxes about failed files (the caller reports them).</summary>
+    private bool QuietLoad;
     /// <summary>The shift of all models' coordinates (that of the first model with geometry), in metres.</summary>
     private (double X, double Y, double Z) _offset;
     internal IReadOnlyList<LoadedFile> LoadedFiles => _files;
@@ -240,6 +318,7 @@ public partial class ModelView : UserControl
         _cacheSaveTask = null;
 
         var loaded = new List<LoadedFile>();
+        var failed = new List<(ModelInfo Info, string Path, string Error)>();
         void DisposeLoaded() // after a failure or a newer load: this load owns the models it opened or kept
         {
             foreach (var f in loaded) f.Model.Dispose();
@@ -264,7 +343,8 @@ public partial class ModelView : UserControl
                     IfcModel m;
                     ModelGeometry? geo;
                     string? error = null;
-                    if (keep.TryGetValue(i, out var kept))
+                    int slot = loaded.Count; // a file that cannot be read takes no place: the next one moves up
+                    if (slot == i && keep.TryGetValue(i, out var kept))
                     {
                         m = kept.Model;
                         geo = kept.Geometry;
@@ -281,10 +361,12 @@ public partial class ModelView : UserControl
                             return cached;
                         });
                         var t0 = Stopwatch.StartNew();
-                        try { m = IfcModel.Open(path, p => Report(p / 5), ModelSet.OffsetOf(i)); }
-                        catch (Exception ex) when (n > 1 && ex is not OperationCanceledException)
+                        try { m = IfcModel.Open(path, p => Report(p / 5), ModelSet.OffsetOf(slot)); }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
                         {
-                            throw new InvalidOperationException($"{file}: {ex.Message}", ex);
+                            // The other models are still loaded; this one is reported
+                            failed.Add((info, path, ex.Message));
+                            continue;
                         }
                         times.ReadFile += t0.Elapsed;
                         geo = null;
@@ -303,7 +385,7 @@ public partial class ModelView : UserControl
                         catch (OperationCanceledException) { m.Dispose(); throw; }
                         catch (Exception ex) { error = ex.Message; }
                     }
-                    loaded.Add(new LoadedFile { Info = info, Path = path, Index = i, Model = m, Geometry = geo, GeometryError = error });
+                    loaded.Add(new LoadedFile { Info = info, Path = path, Index = slot, Model = m, Geometry = geo, GeometryError = error });
                     if (geo is null) continue;
 
                     // All models share one shift of their (possibly huge) coordinates: that of the first one.
@@ -312,7 +394,7 @@ public partial class ModelView : UserControl
                     var c = common ?? geo.Offset;
                     var shift = new Vector3D(geo.Offset.X - c.X, geo.Offset.Y - c.Y, geo.Offset.Z - c.Z);
                     var t2 = Stopwatch.StartNew();
-                    int offset = ModelSet.OffsetOf(i), meshCount = geo.Meshes.Count;
+                    int offset = ModelSet.OffsetOf(slot), meshCount = geo.Meshes.Count;
                     for (int k = 0; k < meshCount; k++)
                     {
                         list.Add((offset + geo.Meshes[k].Label, geo.Meshes[k], ToWpf(geo.Meshes[k], shift)));
@@ -321,6 +403,8 @@ public partial class ModelView : UserControl
                     times.Convert += t2.Elapsed;
                 }
                 _offset = common ?? (0, 0, 0);
+                if (loaded.Count == 0)
+                    throw new InvalidOperationException(string.Join("\n", failed.Select(f => (n > 1 ? Path.GetFileName(f.Path) + ": " : "") + f.Error)));
                 return list;
             }, cts.Token);
             times.Background = sw.Elapsed;
@@ -328,7 +412,9 @@ public partial class ModelView : UserControl
 
             if (cts.IsCancellationRequested) { DisposeLoaded(); return; }
 
+            foreach (var f in keep.Values) if (!loaded.Any(l => ReferenceEquals(l.Model, f.Model))) f.Model.Dispose();
             var model = new ModelSet(loaded.Select(f => f.Model).ToList());
+            _failed = failed.ToDictionary(f => f.Info.Id, f => f.Error);
             _model?.Dispose();
             _model = model;
             _files = loaded;
@@ -372,6 +458,14 @@ public partial class ModelView : UserControl
             StatusText.Text = $"{names} · {model.Elements.Count} elements · opened in {sw.Elapsed.TotalSeconds:0.0} s"
                               + (times.FromCache ? " (saved 3D)" : "");
             if (missing > 0) StatusText.Text += $" · {Plural(missing, "model file")} not found (see the Models tab)";
+            if (failed.Count > 0)
+            {
+                StatusText.Text += $" · {Plural(failed.Count, "model")} could not be read";
+                if (!QuietLoad)
+                    Ui.Show(Owner, "These models could not be read; the others are loaded:\n\n"
+                        + string.Join("\n", failed.Select(f => $"{Path.GetFileName(f.Path)}: {f.Error}")),
+                        "Model", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
             StatusText.ToolTip = times.ToString();
             var toSave = loaded.Where(f => !keep.ContainsKey(f.Index) && f.Geometry is { FromCache: false, Meshes.Count: > 0 } && f.GeometryError is null).ToList();
             if (toSave.Count > 0)
@@ -474,6 +568,7 @@ public partial class ModelView : UserControl
         _model?.Dispose();
         _model = null;
         _files = new();
+        _failed = new();
         _hiddenModels.Clear();
         _loadedPath = null;
         EmptyText.Visibility = Visibility.Visible;

@@ -55,6 +55,15 @@ public class IfcModelTests
     }
 
     [Fact]
+    public void A_file_that_is_not_a_model_cannot_be_opened()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"not-a-model-{Guid.NewGuid():N}.ifc");
+        File.WriteAllText(file, "ISO-10303-21;\nthis is not a model\n");
+        try { Assert.ThrowsAny<Exception>(() => IfcModel.Open(file).Dispose()); }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
     public void Category_names_fall_back_to_readable_ifc_name()
     {
         Assert.Equal("Walls", Categories.Of("IFCWALLSTANDARDCASE"));

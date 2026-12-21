@@ -11,6 +11,8 @@ namespace Fm.App.Views;
 /// Walking through the building as a person: Alt (or 🚶 Walk) puts you on the floor under the mouse with your eyes
 /// at 1.7 m. W A S D or the arrows walk, Shift runs, a left drag looks around, the wheel changes the speed.
 /// You stay on the floor (stairs and ramps up and down), walls stop you, doors and windows let you through.
+/// The level box chooses the level to start on (Page Up / Page Down change it while walking); Ghost (G) flies
+/// through everything, E up and Q down.
 /// </summary>
 public partial class ModelView
 {
@@ -39,11 +41,16 @@ public partial class ModelView
     private string? _walkLevel;
     private (bool Rotate, bool Pan, bool Zoom, bool Move, double Fov)? _beforeWalk;
     private bool _altAlone;
+    private bool _ghost;
+    private bool _fillingWalkLevels;
+    private const string UnderTheMouse = "Under the mouse";
+    private const double GhostVerticalSpeed = 1.6; // m/s, E up and Q down
 
     // For tests
     internal bool IsWalking => _walking;
     internal Point3D WalkEye => _eye;
     internal string? WalkLevel => _walkLevel;
+    internal bool IsGhost => _ghost;
 
     // ---------- Start and stop ----------
 
@@ -86,10 +93,11 @@ public partial class ModelView
         return true; // the menu does not open on Alt
     }
 
-    /// <summary>Starts walking on the floor under a point of the 3D view.</summary>
+    /// <summary>Starts walking on the level chosen in the level box, or else on the floor under a point of the 3D view.</summary>
     internal bool StartWalk(Point screen)
     {
         if (_model is null || Viewport.Camera is not ProjectionCamera cam) return false;
+        if (ChosenWalkLevel is { } chosen) return WalkToLevel(chosen);
         var dir = cam.LookDirection;
         Point3D at;
         if (Pick(screen) is { } hit)
@@ -171,6 +179,105 @@ public partial class ModelView
         UpdateWalkBanner();
     }
 
+    // ---------- Levels ----------
+
+    /// <summary>The level chosen in the level box (null: the floor under the mouse).</summary>
+    private string? ChosenWalkLevel => WalkLevelBox.SelectedItem is string l && l != UnderTheMouse ? l : null;
+
+    /// <summary>The levels of the models, lowest first (not "No level").</summary>
+    private List<string> WalkLevels() =>
+        _model?.Tree.Where(t => t.Name != Fm.Ifc.IfcModel.NoLevel).Select(t => t.Name).ToList() ?? new();
+
+    private void FillWalkLevels()
+    {
+        _fillingWalkLevels = true;
+        try
+        {
+            var items = new List<string> { UnderTheMouse };
+            items.AddRange(WalkLevels());
+            WalkLevelBox.ItemsSource = items;
+            WalkLevelBox.SelectedIndex = 0;
+        }
+        finally { _fillingWalkLevels = false; }
+    }
+
+    private void WalkLevel_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_fillingWalkLevels || !_walking || ChosenWalkLevel is not { } level) return;
+        WalkToLevel(level);
+        Keyboard.Focus(Viewport);
+    }
+
+    /// <summary>
+    /// Puts you on a level: at the place of the building nearest to what you look at now, on a floor of that level.
+    /// </summary>
+    internal bool WalkToLevel(string level)
+    {
+        if (_model is null || Viewport.Camera is not ProjectionCamera cam) return false;
+        var box = LevelBounds(level);
+        var z = LevelZ(level);
+        // Where you look now: the point of the model in the middle of the view (or in front of you)
+        var center = new Point(Viewport.Viewport.ActualWidth / 2, Viewport.Viewport.ActualHeight / 2);
+        var target = _walking ? _eye : Pick(center)?.Point ?? cam.Position + cam.LookDirection;
+        var inner = box;
+        if (inner.Width > 2 && inner.Height > 2) inner.Inflate(-1, -1);
+        var start = new Point(Math.Clamp(target.X, inner.Left, inner.Right), Math.Clamp(target.Y, inner.Top, inner.Bottom));
+
+        // A floor of this level near that place (searched outwards in rings of 1 m)
+        Point3D? at = null;
+        for (int ring = 0; ring <= 40 && at is null; ring++)
+        {
+            int steps = Math.Max(1, ring * 8);
+            for (int k = 0; k < steps && at is null; k++)
+            {
+                double a = 2 * Math.PI * k / steps;
+                var x = start.X + ring * Math.Cos(a);
+                var y = start.Y + ring * Math.Sin(a);
+                if (!box.Contains(new Point(x, y))) continue;
+                if (FloorBelow(new Point3D(x, y, z + 1.2), 2.0) is { } g && Math.Abs(g - z) < 1.0) at = new Point3D(x, y, g);
+            }
+        }
+        at ??= new Point3D(start.X, start.Y, z);
+        var look = cam.LookDirection;
+        look.Z = 0;
+        if (look.LengthSquared < 1e-9) look = new Vector3D(1, 0, 0);
+        var keepYaw = _walking ? _yaw : (double?)null;
+        _walkLevel = level;
+        var ok = StartWalkAt(at.Value + new Vector3D(0, 0, 0.05), look);
+        if (keepYaw is { } yaw) { _yaw = yaw; ApplyWalkCamera(); }
+        _walkLevel = level;
+        UpdateWalkBanner();
+        return ok;
+    }
+
+    /// <summary>Page Up / Page Down: the level above or below.</summary>
+    private void WalkLevelStep(int direction)
+    {
+        var levels = WalkLevels();
+        if (levels.Count == 0) return;
+        int i = _walkLevel is { } l ? levels.IndexOf(l) : -1;
+        int next = i < 0 ? (direction > 0 ? 0 : levels.Count - 1) : Math.Clamp(i + direction, 0, levels.Count - 1);
+        if (next == i) return;
+        WalkToLevel(levels[next]);
+    }
+
+    // ---------- Ghost ----------
+
+    private void GhostButton_Click(object sender, RoutedEventArgs e)
+    {
+        SetGhost(GhostButton.IsChecked == true);
+        if (_walking) Keyboard.Focus(Viewport);
+    }
+
+    /// <summary>Ghost: you fly through walls and floors (no gravity). Off again, you fall to the floor below.</summary>
+    internal void SetGhost(bool on)
+    {
+        _ghost = on;
+        _fallSpeed = 0;
+        GhostButton.IsChecked = on;
+        UpdateWalkBanner();
+    }
+
     // ---------- Each frame ----------
 
     private void WalkTick(object? sender, EventArgs e)
@@ -180,7 +287,7 @@ public partial class ModelView
         var dt = Math.Clamp((now - _lastWalkTick).TotalSeconds, 0, 0.1);
         _lastWalkTick = now;
         if (!IsVisible) return;
-        double forward = 0, right = 0;
+        double forward = 0, right = 0, up = 0;
         bool active = Window.GetWindow(this)?.IsActive == true;
         if (active && !IsTyping())
         {
@@ -188,22 +295,39 @@ public partial class ModelView
             if (Keyboard.IsKeyDown(Key.S) || Keyboard.IsKeyDown(Key.Down)) forward -= 1;
             if (Keyboard.IsKeyDown(Key.D) || Keyboard.IsKeyDown(Key.Right)) right += 1;
             if (Keyboard.IsKeyDown(Key.A) || Keyboard.IsKeyDown(Key.Left)) right -= 1;
+            if (Keyboard.IsKeyDown(Key.E)) up += 1;
+            if (Keyboard.IsKeyDown(Key.Q)) up -= 1;
         }
         bool run = active && (Keyboard.IsKeyDown(Key.LeftShift) || Keyboard.IsKeyDown(Key.RightShift));
-        WalkStep(forward, right, dt, run);
+        WalkStep(forward, right, dt, run, up);
     }
 
     private static bool IsTyping() =>
         Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase or PasswordBox or ComboBox { IsEditable: true };
 
     /// <summary>One step: move (stopped by walls), then stay on the floor (stairs up and down, falling).</summary>
-    internal void WalkStep(double forward, double right, double dt, bool run = false)
+    internal void WalkStep(double forward, double right, double dt, bool run = false, double up = 0)
     {
         if (!_walking) return;
         var before = _eye;
         var yaw = _yaw * Math.PI / 180;
         var f = new Vector3D(Math.Cos(yaw), Math.Sin(yaw), 0);
         var r = new Vector3D(Math.Sin(yaw), -Math.Cos(yaw), 0);
+        if (_ghost)
+        {
+            // Flying: forward goes where you look (also up or down), E / Q straight up or down, nothing stops you
+            var pitch = _pitch * Math.PI / 180;
+            var fly = new Vector3D(Math.Cos(pitch) * f.X, Math.Cos(pitch) * f.Y, Math.Sin(pitch)) * forward + r * right;
+            var speed = WalkSpeed * _walkSpeedFactor * (run ? RunFactor : 1) * dt;
+            if (fly.LengthSquared > 1e-12) { fly.Normalize(); _eye += fly * speed; }
+            _eye.Z += up * GhostVerticalSpeed * _walkSpeedFactor * (run ? RunFactor : 1) * dt;
+            if (_eye != before)
+            {
+                ApplyWalkCamera();
+                if (FloorBelow(new Point3D(_eye.X, _eye.Y, _eye.Z - EyeHeight + MaxStep), 1000) is { } g) UpdateWalkLevel(g);
+            }
+            return;
+        }
         var wish = f * forward + r * right;
         if (wish.LengthSquared > 1e-12 && dt > 0)
         {
@@ -358,7 +482,13 @@ public partial class ModelView
         switch (key)
         {
             case Key.Escape: StopWalk(); return true;
-            case Key.W or Key.A or Key.S or Key.D or Key.Up or Key.Down or Key.Left or Key.Right: return !IsTyping();
+            case Key.W or Key.A or Key.S or Key.D or Key.Up or Key.Down or Key.Left or Key.Right or Key.E or Key.Q: return !IsTyping();
+            case Key.G:
+                if (IsTyping()) return false;
+                SetGhost(!_ghost);
+                return true;
+            case Key.PageUp: WalkLevelStep(+1); return true;
+            case Key.PageDown: WalkLevelStep(-1); return true;
             case Key.Space: return true; // no "fit" while walking
             default: return false;
         }
@@ -369,6 +499,6 @@ public partial class ModelView
         WalkBanner.Visibility = _walking ? Visibility.Visible : Visibility.Collapsed;
         HintText.Visibility = _walking ? Visibility.Collapsed : Visibility.Visible;
         if (!_walking) return;
-        WalkTitle.Text = "🚶 Walking" + (_walkLevel is { } l ? " · " + l : "") + (Math.Abs(_walkSpeedFactor - 1) > 0.01 ? $" · speed ×{_walkSpeedFactor:0.##}" : "");
+        WalkTitle.Text = (_ghost ? "👻 Ghost" : "🚶 Walking") + (_walkLevel is { } l ? " · " + l : "") + (Math.Abs(_walkSpeedFactor - 1) > 0.01 ? $" · speed ×{_walkSpeedFactor:0.##}" : "");
     }
 }

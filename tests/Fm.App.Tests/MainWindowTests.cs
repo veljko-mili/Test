@@ -584,7 +584,7 @@ public class MainWindowTests
             Assert.InRange(mv.WalkEye.Z - 1.7, floorTop - 0.05, floorTop + 0.05); // standing on the floor
             Assert.False(string.IsNullOrEmpty(mv.WalkLevel));
             // Walls stop you (most of them: a door in the middle of a wall lets you through)
-            int walkWalls = 0, walkStopped = 0;
+            int walkWalls = 0, walkStopped = 0, ghostThrough = 0;
             foreach (var walkWall in model.Elements.Values.Where(e => e.IfcType.StartsWith("IFCWALL") && mv.PartCountOf(e.Label) > 0))
             {
                 var wb = mv.BoundsOfElement(walkWall.Label);
@@ -599,7 +599,17 @@ public class MainWindowTests
                 var went = System.Windows.Media.Media3D.Vector3D.DotProduct(mv.WalkEye - from, normal);
                 walkWalls++;
                 if (went < 1.5) walkStopped++;
+                else continue;
+                // v0.1.7: as a ghost the same wall lets you through
+                mv.SetGhost(true);
+                mv.StartWalkAt(start, normal);
+                from = mv.WalkEye;
+                for (int i = 0; i < 50; i++) mv.WalkStep(1, 0, 0.05);
+                ghostThrough += System.Windows.Media.Media3D.Vector3D.DotProduct(mv.WalkEye - from, normal) >= 1.5 ? 1 : 0;
+                mv.SetGhost(false);
             }
+            Console.WriteLine($"Ghost: through {ghostThrough} of {walkStopped} walls that stop a person");
+            Assert.Equal(walkStopped, ghostThrough);
             Console.WriteLine($"Walk: walkStopped by {walkStopped} of {walkWalls} walkWalls");
             Assert.True(walkWalls > 0 && walkStopped * 2 >= walkWalls, $"Walls did not stop the person ({walkStopped} of {walkWalls})");
             // Look around the ground floor and take a picture with the banner
@@ -608,6 +618,30 @@ public class MainWindowTests
             Pump(400);
             Assert.Equal(Visibility.Visible, mv.WalkBanner.Visibility);
             Screenshot((FrameworkElement)w.Content, "24-walk");
+
+            // v0.1.7: choosing the level; Page Up / Page Down
+            var walkLevels = model.Tree.Where(t => t.Name != IfcModel.NoLevel).Select(t => t.Name).ToList();
+            Assert.True(walkLevels.Count >= 2);
+            Assert.True(mv.WalkToLevel(walkLevels[1]));
+            Assert.Equal(walkLevels[1], mv.WalkLevel);
+            for (int i = 0; i < 40; i++) mv.WalkStep(0, 0, 0.05);
+            var upperEye = mv.WalkEye.Z;
+            Console.WriteLine($"Walk on {walkLevels[1]}: eye {upperEye:0.00} (ground floor eye {floorTop + 1.7:0.00})");
+            Assert.True(upperEye > floorTop + 1.7 + 2, "Not on the upper level");
+            Assert.True(mv.HandleWalkKey(System.Windows.Input.Key.PageDown));
+            Assert.Equal(walkLevels[0], mv.WalkLevel);
+            Assert.True(mv.WalkEye.Z < upperEye - 2);
+            // Ghost: Q goes down through the floor; off again, you fall to the floor below
+            Assert.True(mv.HandleWalkKey(System.Windows.Input.Key.G));
+            Assert.True(mv.IsGhost);
+            var ghostFrom = mv.WalkEye.Z;
+            for (int i = 0; i < 20; i++) mv.WalkStep(0, 0, 0.1, up: -1);
+            Assert.True(mv.WalkEye.Z < ghostFrom - 2.5, "Ghost did not go down");
+            for (int i = 0; i < 20; i++) mv.WalkStep(0, 0, 0.1, up: 1);
+            mv.SetGhost(false);
+            for (int i = 0; i < 60; i++) mv.WalkStep(0, 0, 0.05);
+            Console.WriteLine($"Ghost: from {ghostFrom:0.00} down and up, then standing at {mv.WalkEye.Z:0.00}");
+            Assert.InRange(mv.WalkEye.Z, ghostFrom - 0.3, ghostFrom + 0.3);
             mv.StopWalk();
             Assert.False(mv.IsWalking);
             Assert.True(mv.Viewport.IsRotationEnabled);
@@ -823,9 +857,16 @@ public class MainWindowTests
             {
                 var first = w.ModelView.LoadedModel!.Models[0];
                 int firstElements = first.Elements.Count, firstMeshes = w.ModelView.MeshCount;
-                var adding = w.ModelView.AddModelAsync(secondIfc, ask: false);
+                // Several files chosen at once; one of them is not an IFC: the others are added, it is reported
+                var broken = Path.Combine(Path.GetTempPath(), "broken-export.ifc");
+                File.WriteAllText(broken, "ISO-10303-21;\nthis is not a model\n");
+                var adding = w.ModelView.AddModelsAsync(new[] { secondIfc, broken }, ask: false);
                 PumpUntil(() => adding.IsCompleted, TimeSpan.FromMinutes(5));
                 Assert.True(adding.Result);
+                Console.WriteLine($"Add models: {w.ModelView.LastAddReport}");
+                Assert.Contains("broken-export.ifc", w.ModelView.LastAddReport);
+                Assert.Equal(2, vm.Models.Count); // the broken file was taken out of the project again
+                File.Delete(broken);
                 var set = w.ModelView.LoadedModel!;
                 Assert.Equal(2, set.Models.Count);
                 Assert.Same(first, set.Models[0]); // the open model is kept, only the new one is read

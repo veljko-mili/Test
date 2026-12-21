@@ -105,7 +105,9 @@ public partial class ModelView
             var path = _vm.ProjectPath(info.Path);
             var file = path is not null ? new FileInfo(path) : null;
             var lines = new List<string>();
-            if (loaded is null) lines.Add(loading ? "Loading…" : file is { Exists: true } ? "Not loaded." : "Not loaded: the file is missing.");
+            if (loaded is null) lines.Add(loading ? "Loading…"
+                : _failed.TryGetValue(info.Id, out var why) ? "The file could not be read: " + why
+                : file is { Exists: true } ? "Not loaded." : "Not loaded: the file is missing.");
             else if (loaded.Summary is { } s)
             {
                 lines.Add($"{s.Schema.ToUpperInvariant()} · {(string.IsNullOrWhiteSpace(s.Application) ? "unknown application" : s.Application)}");
@@ -309,42 +311,46 @@ public partial class ModelView
     /// <summary>
     /// Compares a new export with the loaded model, shows what changed and (when accepted) makes it the project model.
     /// </summary>
-    internal async Task<bool> UpdateModelAsync(ModelInfo info, string file, bool confirm)
+    /// <summary>Compares a new export with the loaded model (null changes when the model is not loaded).</summary>
+    private async Task<(ModelChanges? Changes, string? Error)> CompareWithLoadedAsync(ModelInfo info, string file)
     {
-        if (_vm is null) return false;
         var set = _model;
-        var loaded = _files.FirstOrDefault(f => f.Info.Id == info.Id);
-        var oldModel = loaded?.Model;
-        ModelChanges? changes = null;
+        var oldModel = _files.FirstOrDefault(f => f.Info.Id == info.Id)?.Model;
         Mouse.OverrideCursor = Cursors.AppStarting;
         var status = StatusText.Text;
         try
         {
-            if (oldModel is not null)
+            if (oldModel is null) return (null, null);
+            StatusText.Text = $"Comparing {Path.GetFileName(file)} with the current model…";
+            var oldIndex = await EnsureIndexAsync();
+            if (oldIndex is null || !ReferenceEquals(set, _model)) return (null, null);
+            var changes = await Task.Run(() =>
             {
-                StatusText.Text = $"Comparing {Path.GetFileName(file)} with the current model…";
-                var oldIndex = await EnsureIndexAsync();
-                if (oldIndex is not null && ReferenceEquals(set, _model))
-                {
-                    changes = await Task.Run(() =>
-                    {
-                        // Opened at the same position as the old one, so the parameter indexes use the same labels
-                        using var newModel = IfcModel.Open(file, null, oldModel.LabelOffset);
-                        var newIndex = ParameterIndex.Build(newModel);
-                        return ModelChanges.Compare(oldModel, oldIndex, newModel, newIndex);
-                    });
-                    LastChanges = changes;
-                }
-            }
+                // Opened at the same position as the old one, so the parameter indexes use the same labels
+                using var newModel = IfcModel.Open(file, null, oldModel.LabelOffset);
+                var newIndex = ParameterIndex.Build(newModel);
+                return ModelChanges.Compare(oldModel, oldIndex, newModel, newIndex);
+            });
+            LastChanges = changes;
+            return (changes, null);
         }
-        catch (Exception ex)
+        catch (Exception ex) { return (null, ex.Message); }
+        finally
         {
+            Mouse.OverrideCursor = null;
             StatusText.Text = status;
-            Ui.Show(Owner, "The new file could not be read:\n" + ex.Message, "Update model", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    internal async Task<bool> UpdateModelAsync(ModelInfo info, string file, bool confirm)
+    {
+        if (_vm is null) return false;
+        var (changes, error) = await CompareWithLoadedAsync(info, file);
+        if (error is not null)
+        {
+            Ui.Show(Owner, "The new file could not be read:\n" + error, "Update model", MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
         }
-        finally { Mouse.OverrideCursor = null; }
-        StatusText.Text = status;
 
         if (confirm)
         {

@@ -99,6 +99,8 @@ public sealed class IfcModel : IDisposable
         var store = IfcStore.Open(path, null, -1, (p, _) => progress?.Invoke(p));
         try
         {
+            if (store.Instances.Count == 0)
+                throw new InvalidDataException("The file is not an IFC model that can be read (no data in it).");
             if (labelOffset != 0 && store.Instances.Count >= ModelSet.MaxLabel)
                 throw new InvalidOperationException("The model is too large to be loaded together with other models.");
             var (tree, elements) = BuildTree(store, labelOffset);

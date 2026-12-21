@@ -23,8 +23,12 @@
                               ToolTip="Click a surface in the model to place a section there (also a sloped one)"/>
                 <ToggleButton x:Name="PlanViewButton" DockPanel.Dock="Left" Content="⬒ Plan view" Padding="10,5" Margin="0,0,6,0"
                               Checked="PlanView_Changed" Unchecked="PlanView_Changed" ToolTip="Look at one level from above, cut like a Revit floor plan"/>
-                <ToggleButton x:Name="WalkButton" DockPanel.Dock="Left" Content="🚶 Walk" Padding="10,5" Margin="0,0,6,0" Click="WalkButton_Click"
+                <ToggleButton x:Name="WalkButton" DockPanel.Dock="Left" Content="🚶 Walk" Padding="10,5" Margin="0,0,2,0" Click="WalkButton_Click"
                               ToolTip="Walk through the building as a person (or press Alt with the mouse over the model)"/>
+                <ComboBox x:Name="WalkLevelBox" DockPanel.Dock="Left" Width="120" Margin="0,0,2,0" SelectionChanged="WalkLevel_Changed" VerticalContentAlignment="Center"
+                          ToolTip="Level to start walking on (while walking: go there). Page Up / Page Down: the level above or below"/>
+                <ToggleButton x:Name="GhostButton" DockPanel.Dock="Left" Content="👻 Ghost" Padding="8,5" Margin="0,0,6,0" Click="GhostButton_Click"
+                              ToolTip="Walk through walls and floors and fly (G). E: up, Q: down"/>
                 <StackPanel x:Name="PlanBar" DockPanel.Dock="Left" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,6,0">
                     <ComboBox x:Name="PlanLevelBox" Width="150" SelectionChanged="PlanLevel_Changed" ToolTip="Level shown in plan view"/>
                     <TextBlock Text="Cut at" VerticalAlignment="Center" Margin="8,0,4,0" Foreground="{StaticResource MutedBrush}"/>
@@ -129,7 +133,7 @@
                     <StackPanel>
                         <TextBlock x:Name="WalkTitle" FontWeight="SemiBold" Text="🚶 Walking"/>
                         <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="420"
-                                   Text="W A S D or arrows: walk · Shift: run · Left drag: look around · Wheel: speed · Click: select · Alt or Esc: stop"/>
+                                   Text="W A S D or arrows: walk · Shift: run · Left drag: look around · Wheel: speed · Page Up / Down: level · G: ghost (E up, Q down) · Click: select · Alt or Esc: stop"/>
                     </StackPanel>
                 </Border>
                 <Canvas x:Name="SectionOverlay" ClipToBounds="True"/>

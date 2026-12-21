@@ -729,6 +729,7 @@ public partial class ModelView
     {
         PlanLevelBox.ItemsSource = model.Tree.Select(s => s.Name).ToList();
         PlanLevelBox.SelectedIndex = model.Tree.Count > 0 ? 0 : -1;
+        FillWalkLevels();
     }
 
     private void PlanView_Changed(object sender, RoutedEventArgs e)
