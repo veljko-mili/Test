@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.1.7
+
+### New – adding several models at once
+- **"+ Add model…"** lets you pick **several IFC files** at once (Ctrl or Shift + click). They are all copied into the project and opened together, with one progress bar.
+- A file with the same name as a model already in the project **updates** that model. When there are several such files you are asked once for all of them.
+- A file that cannot be read (damaged or not an IFC model) is reported and is not added; the other files are still added.
+
+### New – large models are drawn faster
+- **Far and small** elements (only a few pixels on the screen) are left out.
+- **Far complex elements** (pipes, fittings, furniture…) are drawn with a **simplified copy** with far fewer triangles. The simplified copies are made in the background while the model opens (not saved).
+- What is **hidden behind other elements** (walls, floors) is not drawn. This is checked in the background after the view stops moving.
+- With the graphics card the model is drawn in smaller pieces, so these checks can leave out more.
+- The new **FPS** box (top right) shows a panel with the frames per second, how much is drawn and what is left out. Its **"Draw less"** switch turns all of this off, to compare the speed.
+
+### New – choosing the level for walking
+- A list next to **🚶 Walk** chooses the level where walking starts. The default **"Under the mouse"** works as before. You start on the chosen level at the point nearest to the current view.
+- While walking, **Page Up / Page Down** go to the level above / below.
+
+### New – ghost mode
+- The **👻 Ghost** button (or **G** while walking) lets you fly **through walls, floors and everything else**, without falling. You fly where you look; **E** goes up, **Q** goes down.
+- Turning ghost mode off drops you to the floor below you. The corner box shows "👻 Ghost".
+
+### Note
+- The project file format is the same as in v0.1.5 (version 5).
+
 ## v0.1.6
 
 ### New – the 3D view is drawn by the graphics card

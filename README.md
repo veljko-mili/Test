@@ -11,8 +11,9 @@ A Windows desktop program for facility-management maintenance tracking, with the
 - **Start screen**: a card for each project with its open, urgent and overdue orders and a picture of the model; pin the ones you use most.
 - **3D model (IFC)**:
   - drawn by the graphics card (DirectX 11), smooth also with large models;
-  - several models at once (architecture, structure, building services…), each shown or hidden on its own;
-  - walking through the building (Alt or 🚶 Walk): W A S D, up stairs, walls stop you;
+  - several models at once (architecture, structure, building services…), added several at a time, each shown or hidden on its own;
+  - walking through the building (Alt or 🚶 Walk): W A S D, up stairs, walls stop you, starting on the level you choose; ghost mode (👻) flies through walls;
+  - large models are drawn faster: far and small elements are left out, far complex elements are drawn simplified, and what is hidden behind walls is not drawn (FPS box to see the effect);
   - an element tree by level and category (a branch per model), and element properties (Revit parameters) with search;
   - elements with open orders are coloured by priority;
   - "Show in model" from an order;

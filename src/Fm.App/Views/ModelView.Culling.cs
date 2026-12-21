@@ -392,6 +392,6 @@ public partial class ModelView
         StatsText.Text = $"{fps}\n"
             + $"Drawn: {s.Drawn} of {s.Chunks} pieces · {s.Triangles / 1000.0:0}k of {s.AllTriangles / 1000.0:0}k triangles\n"
             + $"Left out: {s.TooSmall} far and small · {s.Occluded} hidden behind others\n"
-            + $"Simplified (far): {s.Coarse} · hidden check {_occlusionMs:0} ms ({_occluderTriangles / 1000.0:0}k triangles)";
+            + $"Simplified (far): {s.Coarse}\nHidden check {_occlusionMs:0} ms ({_occluderTriangles / 1000.0:0}k triangles)";
     }
 }
