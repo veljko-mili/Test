@@ -384,6 +384,10 @@ public class MainWindowTests
             Pump(500);
             Assert.True(w.ModelView.MeshCount > 50, $"Too few 3D parts: {w.ModelView.MeshCount}");
             Screenshot((FrameworkElement)w.Content, "05-model");
+            // v0.1.8: whole words on the view cube
+            var fitted = Fm.App.Views.ViewCubeLabels.Fitted(w.ModelView.Viewport);
+            Console.WriteLine($"View cube: {fitted} sides with a whole word");
+            Assert.Equal(6, fitted);
 
             // An order linked to a wall: the wall is coloured, and selecting shows the properties
             var model = w.ModelView.LoadedModel!;

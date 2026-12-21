@@ -90,6 +90,7 @@ public partial class ModelView : UserControl
         InitSections();
         InitMouse();
         InitEdges();
+        Viewport.Loaded += (_, _) => ViewCubeLabels.Attach(Viewport);
     }
 
     public void Attach(MainViewModel vm)
