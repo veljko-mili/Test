@@ -119,7 +119,7 @@
                 <Image x:Name="DxSnapshot" Stretch="Fill" Visibility="Collapsed" IsHitTestVisible="False"/>
                 <h:HelixViewport3D x:Name="Viewport" Background="#E9EDF2" ShowViewCube="True" ShowCoordinateSystem="True"
                                    ViewCubeTopText="TOP" ViewCubeBottomText="BOTTOM" ViewCubeLeftText="LEFT" ViewCubeRightText="RIGHT"
-                                   ViewCubeFrontText="FRONT" ViewCubeBackText="BACK" ViewCubeWidth="96" ViewCubeHeight="96"
+                                   ViewCubeFrontText="FRONT" ViewCubeBackText="BACK" ViewCubeWidth="120" ViewCubeHeight="120"
                                    ZoomExtentsWhenLoaded="False" IsHeadLightEnabled="True"
                                    PreviewMouseLeftButtonDown="Viewport_MouseDown" PreviewMouseLeftButtonUp="Viewport_MouseUp"
                                    PreviewMouseMove="Viewport_MouseMove">
