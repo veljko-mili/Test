@@ -99,6 +99,7 @@ public partial class ModelView
             if (c.Bounds.IsEmpty) continue;
             double pixels = cam.Ortho ? c.MaxPartSize * cam.PixelsPerMetre
                                       : c.MaxPartSize * cam.PixelsPerMetre / Math.Max(Distance(c.Bounds, cam.Position), 0.01);
+            c.Pixels = pixels;
             c.TooSmall = !c.Important && pixels < TooSmallPixels;
             c.ShowsCoarse = !c.Important && pixels < CoarsePixels;
             ApplyChunkCulling(c);
@@ -117,6 +118,7 @@ public partial class ModelView
     /// <summary>Shows a chunk (full or coarse) or not, as the last culling decided.</summary>
     private void ApplyChunkCulling(Chunk c)
     {
+        ApplyEdgeLook(c);
         if (c.DxGroup is null) return;
         bool hide = _cullingOn && (c.TooSmall || c.Occluded);
         var v = hide ? Visibility.Collapsed : Visibility.Visible;

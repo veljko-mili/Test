@@ -202,6 +202,18 @@ public class MainWindowTests
             Pump(700);
             Screenshot((FrameworkElement)w.Content, "26-" + name.Replace(' ', '-') + "-stats");
             mv.ShowStatsBox.IsChecked = false;
+
+            // v0.1.8: far edges are lighter or left out, the slider makes all of them lighter
+            var edges = mv.EdgeStats;
+            Console.WriteLine($"Edges {name}: {edges.Drawn} of {edges.Chunks} pieces have edges, {edges.Faded} of them lighter");
+            Assert.True(edges.Chunks > 0);
+            Assert.True(edges.Drawn < edges.Chunks || edges.Faded > 0, "Far away every edge is still drawn in full");
+            mv.SetEdgeStrength(0);
+            Assert.Equal(0, mv.EdgeStats.Drawn);
+            mv.SetEdgeStrength(1);
+            Pump(300);
+            Screenshot((FrameworkElement)w.Content, "28-" + name.Replace(' ', '-') + "-edges");
+            mv.SetEdgeStrength(0.8);
         }
     }
 

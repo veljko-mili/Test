@@ -23,14 +23,8 @@ public partial class ModelView
     private readonly Dx.GroupModel3D _dxScene = new();
     private readonly Dictionary<Model3DGroup, Dx.GroupModel3D> _dxLayers = new();
     private readonly Dictionary<Material, Dx.PhongMaterial> _dxMaterials = new();
-    private readonly Dx.LineGeometryModel3D _dxEdges = new()
-    {
-        Color = Color.FromRgb(0x2A, 0x2E, 0x33),
-        Thickness = 1,
-        DepthBias = -200,
-        SlopeScaledDepthBias = -1,
-        IsHitTestVisible = false,
-    };
+    /// <summary>The edge lines: one line model per chunk, so far and hidden chunks lose their edges (ModelView.Edges.cs).</summary>
+    private readonly Dx.GroupModel3D _dxEdges = new() { IsHitTestVisible = false };
     private Dx.DirectionalLight3D? _dxHeadLight;
     private Rect3D _dxSceneBounds = Rect3D.Empty;
 
@@ -159,7 +153,8 @@ public partial class ModelView
         if (!IsDirectX) return;
         _dxScene.Children.Clear();
         _dxLayers.Clear();
-        _dxEdges.Geometry = null;
+        _dxEdges.Children.Clear();
+        foreach (var c in _chunks) c.DxEdges = null;
         _dxSceneBounds = Rect3D.Empty;
         _dxEdgesTooSlow = false;
         ClearCulling();
@@ -323,22 +318,44 @@ public partial class ModelView
 
     // ---------- Edges ----------
 
-    /// <summary>The edge lines (the WPF LinesVisual3D keeps the points; DirectX draws them).</summary>
-    private void SetEdgePoints(Point3DCollection pts)
+    /// <summary>
+    /// The edge lines (the WPF LinesVisual3D keeps the points). DirectX draws them as one line model per chunk;
+    /// <paramref name="ranges"/> says which points belong to which chunk (null: not in a chunk).
+    /// </summary>
+    private void SetEdgePoints(Point3DCollection pts, List<(Chunk? Chunk, int Start, int End)>? ranges = null)
     {
         _edgeLines.Points = pts;
         if (!IsDirectX) return;
-        if (pts.Count < 2) { _dxEdges.Geometry = null; return; }
-        var pos = new HelixToolkit.Vector3Collection(pts.Count);
-        var idx = new HelixToolkit.IntCollection(pts.Count);
-        for (int i = 0; i + 1 < pts.Count; i += 2)
+        _dxEdges.Children.Clear();
+        foreach (var c in _chunks) c.DxEdges = null;
+        if (pts.Count < 2) return;
+        ranges ??= new() { (null, 0, pts.Count) };
+        foreach (var (chunk, start, end) in ranges)
         {
-            var a = pts[i];
-            var b = pts[i + 1];
-            idx.Add(pos.Count); pos.Add(new Vector3((float)a.X, (float)a.Y, (float)a.Z));
-            idx.Add(pos.Count); pos.Add(new Vector3((float)b.X, (float)b.Y, (float)b.Z));
+            if (end - start < 2) continue;
+            var pos = new HelixToolkit.Vector3Collection(end - start);
+            var idx = new HelixToolkit.IntCollection(end - start);
+            for (int i = start; i + 1 < end; i += 2)
+            {
+                var a = pts[i];
+                var b = pts[i + 1];
+                idx.Add(pos.Count); pos.Add(new Vector3((float)a.X, (float)a.Y, (float)a.Z));
+                idx.Add(pos.Count); pos.Add(new Vector3((float)b.X, (float)b.Y, (float)b.Z));
+            }
+            var lines = new Dx.LineGeometryModel3D
+            {
+                Geometry = new DxGeometry.LineGeometry3D { Positions = pos, Indices = idx },
+                Color = EdgeColor(1),
+                Thickness = 1,
+                DepthBias = -200,
+                SlopeScaledDepthBias = -1,
+                IsHitTestVisible = false,
+            };
+            if (chunk is not null) chunk.DxEdges = lines;
+            _dxEdges.Children.Add(lines);
         }
-        _dxEdges.Geometry = new DxGeometry.LineGeometry3D { Positions = pos, Indices = idx };
+        foreach (var c in _chunks) ApplyEdgeLook(c);
+        ApplyEdgeStrengthToLoose();
     }
 
     // ---------- A slow graphics card: edges only when the view stands still ----------

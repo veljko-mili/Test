@@ -79,4 +79,14 @@ public class CullingTests
         var box = new ElementMesh { Label = 2, IfcType = "IFCWALL", R = 1, G = 1, B = 1, A = 1, Positions = new float[] { 0, 0, 0, 1, 0, 0, 1, 1, 0 }, Normals = new float[] { 0, 0, 1, 0, 0, 1, 0, 0, 1 }, Indices = new[] { 0, 1, 2 } };
         Assert.Null(MeshSimplifier.Coarse(box, new Vector3D()));
     }
+
+    [Fact]
+    public void Edges_fade_with_distance()
+    {
+        Assert.Equal(1, ModelView.EdgeFade(-1));   // not known yet: in full
+        Assert.Equal(1, ModelView.EdgeFade(1000)); // near
+        Assert.Equal(0, ModelView.EdgeFade(10));   // far and small: none
+        var mid = ModelView.EdgeFade(140);
+        Assert.InRange(mid, 0.3, 0.7);
+    }
 }
