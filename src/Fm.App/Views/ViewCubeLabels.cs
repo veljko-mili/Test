@@ -61,7 +61,11 @@ internal static class ViewCubeLabels
         });
         grid.Measure(new Size(100, 100));
         grid.Arrange(new Rect(0, 0, 100, 100));
-        var ours = new DiffuseMaterial(new VisualBrush(grid));
+        // A picture of the side (a brush that draws the grid itself cannot be frozen)
+        var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(200, 200, 192, 192, PixelFormats.Pbgra32);
+        bmp.Render(grid);
+        bmp.Freeze();
+        var ours = new DiffuseMaterial(new ImageBrush(bmp));
         ours.Freeze();
         Ours.Add(ours);
         Made[key] = ours;
