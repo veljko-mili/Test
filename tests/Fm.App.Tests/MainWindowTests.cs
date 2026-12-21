@@ -193,7 +193,7 @@ public class MainWindowTests
             Console.WriteLine($"Culling {name}: {st.Drawn} of {st.Chunks} pieces drawn, {st.TooSmall} far and small, {st.Occluded} hidden, {st.Coarse} simplified; "
                               + $"{st.Triangles / 1000}k of {st.AllTriangles / 1000}k triangles; hidden check {mv.OcclusionMs:0} ms");
             Console.WriteLine($"FPS {name} (DirectX): everything {everything:0.0} · drawing less {less:0.0}");
-            var diff = mv.CullingPixelDifference();
+            var diff = mv.CullingPixelDifference(ScreenshotDir());
             Console.WriteLine($"Culling {name}: {diff:P2} of the pixels differ");
             Assert.True(st.Drawn > 0);
             Assert.True(diff < 0.03, $"Drawing less changed {diff:P1} of the picture");

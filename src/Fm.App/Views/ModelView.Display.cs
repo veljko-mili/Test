@@ -10,8 +10,9 @@ namespace Fm.App.Views;
 /// </summary>
 public partial class ModelView
 {
-    private const int ChunkMaxParts = 250;
-    private const int ChunkMaxVertices = 60_000;
+    // The graphics card draws many small chunks easily, and small chunks can be left out when far or hidden
+    private int ChunkMaxParts => IsDirectX ? 60 : 250;
+    private int ChunkMaxVertices => IsDirectX ? 20_000 : 60_000;
 
     private sealed class Chunk
     {

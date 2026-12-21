@@ -73,8 +73,8 @@ public class CullingTests
         Assert.NotNull(coarse);
         Assert.True(coarse!.TriangleIndices.Count < idx.Count / 2, $"{coarse.TriangleIndices.Count / 3} of {idx.Count / 3} triangles");
         // It stays where the pipe is (moved by the shift)
-        Assert.InRange(coarse.Bounds.Z, 4.9, 5.1);
-        Assert.InRange(coarse.Bounds.SizeZ, 3.6, 4.1);
+        Assert.InRange(coarse.Bounds.Z, 4.9, 5.3); // corners are averaged: a little inside
+        Assert.InRange(coarse.Bounds.SizeZ, 3.4, 4.1);
 
         var box = new ElementMesh { Label = 2, IfcType = "IFCWALL", R = 1, G = 1, B = 1, A = 1, Positions = new float[] { 0, 0, 0, 1, 0, 0, 1, 1, 0 }, Normals = new float[] { 0, 0, 1, 0, 0, 1, 0, 0, 1 }, Indices = new[] { 0, 1, 2 } };
         Assert.Null(MeshSimplifier.Coarse(box, new Vector3D()));

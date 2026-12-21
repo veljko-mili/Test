@@ -18,7 +18,7 @@ namespace Fm.App.Views;
 public partial class ModelView
 {
     private const double TooSmallPixels = 3;
-    private const double CoarsePixels = 40;
+    private const double CoarsePixels = 24;
     private const double OccluderMinSize = 2.0;        // m (diagonal): walls, slabs, roofs…
     private const int OccluderMaxTrianglesPerPart = 3000;
     private const int OccluderBudget = 200_000;         // triangles drawn into the depth picture

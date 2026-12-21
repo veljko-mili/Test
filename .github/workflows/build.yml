@@ -51,7 +51,7 @@ jobs:
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Drawing
-          foreach ($n in @("05-model","09-plan-view","10-heavy-plan","16-sections","24-walk","25-two-models","26-big-model-stats")) {
+          foreach ($n in @("05-model","09-plan-view","10-heavy-plan","16-sections","24-walk","26-big-model-stats","27-everything","27-less","27-difference")) {
             $f = "TestResults/screenshots/$n.png"
             if (!(Test-Path $f)) { continue }
             $img = [System.Drawing.Image]::FromFile((Resolve-Path $f))

@@ -57,7 +57,7 @@ public partial class ModelView
     /// The share of pixels that differ between the view drawn with everything and drawn with less (far, small and
     /// hidden things left out): it should be tiny.
     /// </summary>
-    internal double CullingPixelDifference()
+    internal double CullingPixelDifference(string? saveTo = null)
     {
         if (!IsDirectX) return 0;
         var was = _cullingOn;
@@ -73,8 +73,28 @@ public partial class ModelView
         all.CopyPixels(a, stride, 0);
         less.CopyPixels(b, stride, 0);
         int diff = 0;
+        var marks = new byte[a.Length];
         for (int i = 0; i < a.Length; i += 4)
-            if (Math.Abs(a[i] - b[i]) > 40 || Math.Abs(a[i + 1] - b[i + 1]) > 40 || Math.Abs(a[i + 2] - b[i + 2]) > 40) diff++;
+        {
+            bool d = Math.Abs(a[i] - b[i]) > 40 || Math.Abs(a[i + 1] - b[i + 1]) > 40 || Math.Abs(a[i + 2] - b[i + 2]) > 40;
+            if (d) diff++;
+            // The difference picture: changed pixels red over a faint copy
+            marks[i] = d ? (byte)0 : (byte)(200 + a[i] / 5); marks[i + 1] = d ? (byte)0 : (byte)(200 + a[i + 1] / 5);
+            marks[i + 2] = d ? (byte)255 : (byte)(200 + a[i + 2] / 5); marks[i + 3] = 255;
+        }
+        if (saveTo is not null)
+        {
+            void Save(System.Windows.Media.Imaging.BitmapSource bmp, string name)
+            {
+                var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+                using var fs = System.IO.File.Create(System.IO.Path.Combine(saveTo, name + ".png"));
+                enc.Save(fs);
+            }
+            Save(all, "27-everything");
+            Save(less, "27-less");
+            Save(System.Windows.Media.Imaging.BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, marks, stride), "27-difference");
+        }
         return diff / (double)(w * h);
     }
 
