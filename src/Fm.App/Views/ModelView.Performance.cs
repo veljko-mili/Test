@@ -61,12 +61,16 @@ public partial class ModelView
     {
         if (!IsDirectX) return 0;
         var was = _cullingOn;
+        // The model alone: the edges rest while the view moves on a slow computer, which would differ between the two pictures
+        var edges = _dxEdges.Visibility;
+        _dxEdges.Visibility = System.Windows.Visibility.Collapsed;
         SetCulling(false);
         var all = HelixToolkit.Wpf.SharpDX.ViewportExtensions.RenderBitmap(DxView);
         SetCulling(true);
         CullNow();
         var less = HelixToolkit.Wpf.SharpDX.ViewportExtensions.RenderBitmap(DxView);
         SetCulling(was);
+        _dxEdges.Visibility = edges;
         int w = all.PixelWidth, h = all.PixelHeight, stride = w * 4;
         var a = new byte[stride * h];
         var b = new byte[stride * h];
