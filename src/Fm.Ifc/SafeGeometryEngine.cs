@@ -54,13 +54,10 @@ public class SafeGeometryEngine : DispatchProxy
         try
         {
             if (FaultInjector?.Invoke(method, args) is { } fault) throw new TargetInvocationException(fault);
-            if (Environment.GetEnvironmentVariable("FM_GATE") is null || method.Name != "Create") return method.Invoke(_target, args);
-            var kinds = new HashSet<string>();
-            if (args is { Length: > 0 } && args[0] is Xbim.Common.IPersistEntity pe) Kinds(pe, kinds, 0);
-            bool alone; lock (Seen) alone = kinds.Any(k => !Seen.Contains(k));
-            if (!alone) { Gate.EnterReadLock(); try { return method.Invoke(_target, args); } finally { Gate.ExitReadLock(); } }
-            Gate.EnterWriteLock();
-            try { var r = method.Invoke(_target, args); lock (Seen) Seen.UnionWith(kinds); return r; } finally { Gate.ExitWriteLock(); }
+            // Shapes are built on several cores; the first one of each kind has to be built alone (see FirstOfKind)
+            return method.Name == "Create" && args is { Length: > 0 } && args[0] is Xbim.Common.IPersistEntity item
+                ? FirstOfKind.Shared.Run(item, () => method.Invoke(_target, args))
+                : method.Invoke(_target, args);
         }
         catch (TargetInvocationException tie) when (tie.InnerException is { } inner)
         {
@@ -80,21 +77,6 @@ public class SafeGeometryEngine : DispatchProxy
                     ExceptionDispatchInfo.Capture(inner).Throw();
                     return null; // unreachable
             }
-        }
-    }
-
-    private static readonly HashSet<string> Seen = new();
-    private static readonly ReaderWriterLockSlim Gate = new(LockRecursionPolicy.SupportsRecursion);
-    private static void Kinds(Xbim.Common.IPersistEntity e, HashSet<string> kinds, int depth)
-    {
-        kinds.Add(e.ExpressType.ExpressName);
-        if (depth > 8) return;
-        foreach (var p in e.ExpressType.Properties.Values)
-        {
-            var v = p.PropertyInfo.GetValue(e);
-            if (v is Xbim.Common.IPersistEntity c) Kinds(c, kinds, depth + 1);
-            else if (v is System.Collections.IEnumerable l and not string)
-                foreach (var x in l.Cast<object>().Take(e.ExpressType.ExpressName.Contains("Curve") ? 50 : 3)) if (x is Xbim.Common.IPersistEntity c2) Kinds(c2, kinds, depth + 1);
         }
     }
 
