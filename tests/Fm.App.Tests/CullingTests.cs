@@ -85,7 +85,7 @@ public class CullingTests
     {
         Assert.Equal(1, ModelView.EdgeThickness(-1, -1));      // not known yet: in full
         Assert.Equal(1, ModelView.EdgeThickness(100, 300));    // near
-        Assert.Equal(0, ModelView.EdgeThickness(2, 300));      // very far, also for large elements
+        Assert.Equal(0, ModelView.EdgeThickness(1.5, 300));      // very far, also for large elements
         Assert.Equal(0, ModelView.EdgeThickness(20, 10));      // small on the screen
         double last = 0;
         for (double ppm = 2; ppm < 40; ppm++)

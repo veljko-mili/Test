@@ -57,11 +57,22 @@ public partial class ModelView
         }
 
         var (t0, d0) = CubeTarget(cam);
-        var t1 = _selection.Count > 0 && BoundsOf(_selection) is { IsEmpty: false } box ? Center(box)
-            : SeesWholeModel(cam) ? Center(_root.Bounds) : t0;
+        var t1 = t0;
+        var d1 = d0;
+        if (_selection.Count > 0 && BoundsOf(_selection) is { IsEmpty: false } box) t1 = Center(box);
+        else if (WholeModelDistance(cam) is { } whole)
+        {
+            // Around the middle of the model, far enough to see all of it from the new side
+            t1 = Center(_root.Bounds);
+            var look = cam.LookDirection;
+            look.Normalize();
+            d0 = Math.Max(Vector3D.DotProduct(t1 - cam.Position, look), 0.1);
+            t0 = cam.Position + look * d0;
+            d1 = Math.Max(d0, whole);
+        }
         var (yaw0, pitch0) = ViewCube.Angles(cam.LookDirection, cam.UpDirection);
         yaw = yaw0 + Math.IEEERemainder(yaw - yaw0, 360); // the short way round
-        _cubeTurn = new CubeTurn(yaw0, pitch0, yaw, pitch, t0, t1, d0, OutsideModel(t1, d0, yaw, pitch));
+        _cubeTurn = new CubeTurn(yaw0, pitch0, yaw, pitch, t0, t1, d0, OutsideModel(t1, d1, yaw, pitch));
         _cubeClock.Restart();
         CompositionTarget.Rendering += CubeTurnTick;
     }
@@ -109,15 +120,21 @@ public partial class ModelView
         return (cam.Position + look * d, d);
     }
 
-    /// <summary>Zoomed out to (about) the whole model: the model then stays in the middle of the view.</summary>
-    private bool SeesWholeModel(ProjectionCamera cam)
+    /// <summary>
+    /// Zoomed out to (about) the whole model: the distance at which all of it is in sight; null when looking at a detail.
+    /// </summary>
+    private double? WholeModelDistance(ProjectionCamera cam)
     {
         var b = _root.Bounds;
-        if (b.IsEmpty) return false;
+        if (b.IsEmpty || b.Contains(cam.Position)) return null;
         var radius = new Vector3D(b.SizeX, b.SizeY, b.SizeZ).Length / 2;
-        if (cam is OrthographicCamera o) return o.Width > radius;
-        var fov = (cam as PerspectiveCamera)?.FieldOfView ?? 45;
-        return (Center(b) - cam.Position).Length * Math.Tan(fov * Math.PI / 360) > radius * 0.6;
+        var distance = (Center(b) - cam.Position).Length;
+        if (cam is OrthographicCamera o) return o.Width > radius ? distance : null;
+        // The field of view is that of the width; the height may be the smaller one
+        var half = Math.Tan(((cam as PerspectiveCamera)?.FieldOfView ?? 45) * Math.PI / 360);
+        half *= Math.Min(1, Viewport.ActualHeight / Math.Max(Viewport.ActualWidth, 1));
+        var fit = radius / Math.Sin(Math.Atan(half));
+        return distance > fit * 0.6 ? fit : null;
     }
 
     /// <summary>A distance from the target at which the eye is not inside the model (e.g. TOP while close to a wall).</summary>

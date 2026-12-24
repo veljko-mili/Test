@@ -135,7 +135,7 @@ public partial class ModelView
 
     private static readonly Color EdgeBlack = Color.FromRgb(0x10, 0x12, 0x14);
     /// <summary>A metre this long on the screen (pixels) or longer: full edges; shorter than None: no edges.</summary>
-    private const double EdgeFullPixelsPerMetre = 35, EdgeNonePixelsPerMetre = 3;
+    private const double EdgeFullPixelsPerMetre = 28, EdgeNonePixelsPerMetre = 2;
     /// <summary>The same for the size of the element itself: small things far away have no edges.</summary>
     private const double EdgeFullPixels = 60, EdgeNonePixels = 15;
     private const double ThinnestEdge = 0.2;

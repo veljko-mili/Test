@@ -270,6 +270,10 @@ public class MainWindowTests
         Click(Fm.App.Views.ViewCube.Part.Turn, default);
         Click(Fm.App.Views.ViewCube.Part.Cube, new(0, 0, 1), "33-cube-top");
         Assert.Equal(90, cube.Yaw, 1); // north up
+        // After all these clicks the whole model is still in sight, in the middle
+        var all = mv.LoadedModel!.Elements.Keys.Where(k => mv.PartCountOf(k) > 0 && mv.LoadedModel.Elements[k].IfcType is not ("IFCSPACE" or "IFCGRID")).ToHashSet();
+        var seen = mv.ElementsInBox(new Rect(0, 0, mv.Viewport.ActualWidth, mv.Viewport.ActualHeight), crossing: false).ToHashSet();
+        Assert.True(all.IsSubsetOf(seen), $"{all.Count(k => !seen.Contains(k))} of {all.Count} elements are out of sight");
         // In a plan view the cube shows the top; another side goes back to 3D
         mv.PlanViewButton.IsChecked = true;
         Pump(500);
