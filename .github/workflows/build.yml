@@ -35,64 +35,24 @@ jobs:
       - name: Build
         run: dotnet build FmMaintenance.sln -c Release
 
-      - name: Tests
-        run: dotnet test FmMaintenance.sln -c Release --no-build --logger "console;verbosity=normal"
-
-      - name: Screenshots from the UI test
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: screenshots
-          path: TestResults/screenshots
-          if-no-files-found: ignore
-
-      - name: TEMP print screenshots
-        if: always()
+      - name: Hunt
         shell: pwsh
         run: |
-          Add-Type -AssemblyName System.Drawing
-          foreach ($n in @("05-model","09-plan-view","24-walk","28-big-model-edges","29-edges-near","30-edges-nearer","31-cube-corner","32-cube-front","33-cube-top")) {
-            $f = "TestResults/screenshots/$n.png"
-            if (!(Test-Path $f)) { continue }
-            $img = [System.Drawing.Image]::FromFile((Resolve-Path $f))
-            $w = 1100; $h = [int]($img.Height * $w / $img.Width)
-            $bmp = New-Object System.Drawing.Bitmap $w, $h
-            $g = [System.Drawing.Graphics]::FromImage($bmp); $g.DrawImage($img, 0, 0, $w, $h)
-            $ms = New-Object System.IO.MemoryStream
-            $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | ? { $_.MimeType -eq "image/jpeg" }
-            $ep = New-Object System.Drawing.Imaging.EncoderParameters 1
-            $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 70L
-            $bmp.Save($ms, $codec, $ep)
-            $b = [Convert]::ToBase64String($ms.ToArray())
-            Write-Output "SHOT-BEGIN $n"
-            for ($i = 0; $i -lt $b.Length; $i += 3000) { Write-Output ("SHOT|" + $b.Substring($i, [Math]::Min(3000, $b.Length - $i))) }
-            Write-Output "SHOT-END"
+          Remove-Item tests/data/big.ifc -ErrorAction SilentlyContinue
+          Get-ChildItem -Recurse -Filter big.ifc | Remove-Item
+          New-Item -ItemType Directory C:\dumps -Force | Out-Null
+          $env:DOTNET_DbgEnableMiniDump = "1"; $env:DOTNET_DbgMiniDumpType = "2"; $env:DOTNET_DbgMiniDumpName = "C:\dumps\d%p.dmp"
+          $env:DOTNET_CreateDumpDiagnostics = "0"
+          $k = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps"
+          New-Item $k -Force | Out-Null
+          Set-ItemProperty $k DumpFolder "C:\dumps"; Set-ItemProperty $k DumpType 2 -Type DWord
+          dotnet tool install -g dotnet-dump --version 8.0.547301 | Out-Null
+          for ($n = 1; $n -le 25; $n++) {
+            $o = dotnet test tests/Fm.App.Tests/Fm.App.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~MainWindowTests" 2>&1 | Out-String
+            Write-Output ("RUN $n " + ($o -match "crashed") + " " + ($o -match "Passed!"))
+            if ($o -match "crashed" -or (Get-ChildItem C:\dumps)) { Write-Output $o; break }
           }
-
-      - name: Publish (Windows x64, self-contained .NET)
-        run: dotnet publish src/Fm.App/Fm.App.csproj -c Release -r win-x64 --self-contained true -o publish/FmMaintenance
-
-      - name: Zip
-        shell: pwsh
-        run: Compress-Archive -Path publish/FmMaintenance/* -DestinationPath publish/FmMaintenance-win-x64.zip
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: FmMaintenance-win-x64
-          path: publish/FmMaintenance-win-x64.zip
-
-      # The release text is kept in the repo (.github/release-notes/<tag>.md) and written into the release
-      - name: Release notes (for v* tags)
-        if: startsWith(github.ref, 'refs/tags/v')
-        id: notes
-        shell: pwsh
-        run: |
-          $notes = ".github/release-notes/${{ github.ref_name }}.md"
-          if (Test-Path $notes) { "path=$notes" >> $env:GITHUB_OUTPUT } else { Write-Host "No release notes in $notes" }
-
-      - name: GitHub Release (for v* tags)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: publish/FmMaintenance-win-x64.zip
-          body_path: ${{ steps.notes.outputs.path }}
+          Get-ChildItem C:\dumps
+          Get-WinEvent -FilterHashtable @{LogName="Application"; Level=2} -MaxEvents 8 -ErrorAction SilentlyContinue | % { "EVENT " + $_.ProviderName + "`n" + $_.Message }
+          $d = Get-ChildItem C:\dumps | Select-Object -First 1
+          if ($d) { & "$env:USERPROFILE\.dotnet\tools\dotnet-dump.exe" analyze $d.FullName -c "clrthreads" -c "pe -nested" -c "clrstack -all" -c "exit" }
