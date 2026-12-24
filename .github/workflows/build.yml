@@ -38,21 +38,13 @@ jobs:
       - name: Hunt
         shell: pwsh
         run: |
-          Remove-Item tests/data/big.ifc -ErrorAction SilentlyContinue
-          Get-ChildItem -Recurse -Filter big.ifc | Remove-Item
-          New-Item -ItemType Directory C:\dumps -Force | Out-Null
-          $env:DOTNET_DbgEnableMiniDump = "1"; $env:DOTNET_DbgMiniDumpType = "2"; $env:DOTNET_DbgMiniDumpName = "C:\dumps\d%p.dmp"
-          $env:DOTNET_CreateDumpDiagnostics = "0"
-          $k = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps"
-          New-Item $k -Force | Out-Null
-          Set-ItemProperty $k DumpFolder "C:\dumps"; Set-ItemProperty $k DumpType 2 -Type DWord
-          dotnet tool install -g dotnet-dump --version 8.0.547301 | Out-Null
-          for ($n = 1; $n -le 25; $n++) {
-            $o = dotnet test tests/Fm.App.Tests/Fm.App.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~MainWindowTests" 2>&1 | Out-String
-            Write-Output ("RUN $n " + ($o -match "crashed") + " " + ($o -match "Passed!"))
-            if ($o -match "crashed" -or (Get-ChildItem C:\dumps)) { Write-Output $o; break }
+          function Go($file, $threads, $loops) {
+            $env:FM_HUNT = (Resolve-Path $file).Path; $env:FM_THREADS = "$threads"; $env:FM_LOOPS = "$loops"; $env:FM_HUNTLOG = "$pwd\hunt.log"
+            Remove-Item hunt.log -ErrorAction SilentlyContinue
+            $o = dotnet test tests/Fm.Ifc.Tests/Fm.Ifc.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~HuntTests" 2>&1 | Out-String
+            $l = @(Get-Content hunt.log -ErrorAction SilentlyContinue)
+            Write-Output "GO $file threads=$threads crashed=$($o -match 'crashed') loops=$($l.Count) last: $($l | Select-Object -Last 1)"
           }
-          Get-ChildItem C:\dumps
-          Get-WinEvent -FilterHashtable @{LogName="Application"; Level=2} -MaxEvents 8 -ErrorAction SilentlyContinue | % { "EVENT " + $_.ProviderName + "`n" + $_.Message }
-          $d = Get-ChildItem C:\dumps | Select-Object -First 1
-          if ($d) { & "$env:USERPROFILE\.dotnet\tools\dotnet-dump.exe" analyze $d.FullName -c "clrthreads" -c "pe -nested" -c "clrstack -all" -c "exit" }
+          Write-Output "GO cores $env:NUMBER_OF_PROCESSORS"
+          for ($k = 0; $k -lt 10; $k++) { Go tests/data/second.ifc 0 40; Go tests/data/second.ifc 1 40 }
+          Go tests/data/big.ifc 0 2; Go tests/data/big.ifc 1 2; Go tests/data/big.ifc 0 2; Go tests/data/big.ifc 1 2

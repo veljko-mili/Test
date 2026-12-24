@@ -104,6 +104,7 @@ public static class GeometryBuilder
             try
             {
                 var c = new Xbim3DModelContext(store, log, version);
+                if (int.TryParse(Environment.GetEnvironmentVariable("FM_THREADS"), out var th) && th > 0) c.MaxThreads = th;
                 safe = WrapEngine(c, log);
                 c.CreateContext((p, _) => progress?.Invoke(Math.Clamp(p, 0, 100) * 8 / 10), true, full);
                 ctx = c;
