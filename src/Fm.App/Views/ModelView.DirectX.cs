@@ -347,8 +347,8 @@ public partial class ModelView
                 Geometry = new DxGeometry.LineGeometry3D { Positions = pos, Indices = idx },
                 Color = EdgeBlack,
                 Thickness = 1,
-                DepthBias = -200,
-                SlopeScaledDepthBias = -1,
+                DepthBias = -60,
+                SlopeScaledDepthBias = -0.25f, // more, and from afar the edges of what is under a thin roof come through it
                 IsHitTestVisible = false,
             };
             if (chunk is not null) chunk.DxEdges = lines;
