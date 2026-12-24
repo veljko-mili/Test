@@ -57,7 +57,8 @@ public partial class ModelView
         }
 
         var (t0, d0) = CubeTarget(cam);
-        var t1 = _selection.Count > 0 && BoundsOf(_selection) is { IsEmpty: false } box ? Center(box) : t0;
+        var t1 = _selection.Count > 0 && BoundsOf(_selection) is { IsEmpty: false } box ? Center(box)
+            : SeesWholeModel(cam) ? Center(_root.Bounds) : t0;
         var (yaw0, pitch0) = ViewCube.Angles(cam.LookDirection, cam.UpDirection);
         yaw = yaw0 + Math.IEEERemainder(yaw - yaw0, 360); // the short way round
         _cubeTurn = new CubeTurn(yaw0, pitch0, yaw, pitch, t0, t1, d0, OutsideModel(t1, d0, yaw, pitch));
@@ -106,6 +107,17 @@ public partial class ModelView
         if (d <= 0.1 && !_root.Bounds.IsEmpty) d = Vector3D.DotProduct(Center(_root.Bounds) - cam.Position, look);
         if (d <= 0.1) d = length;
         return (cam.Position + look * d, d);
+    }
+
+    /// <summary>Zoomed out to (about) the whole model: the model then stays in the middle of the view.</summary>
+    private bool SeesWholeModel(ProjectionCamera cam)
+    {
+        var b = _root.Bounds;
+        if (b.IsEmpty) return false;
+        var radius = new Vector3D(b.SizeX, b.SizeY, b.SizeZ).Length / 2;
+        if (cam is OrthographicCamera o) return o.Width > radius;
+        var fov = (cam as PerspectiveCamera)?.FieldOfView ?? 45;
+        return (Center(b) - cam.Position).Length * Math.Tan(fov * Math.PI / 360) > radius * 0.6;
     }
 
     /// <summary>A distance from the target at which the eye is not inside the model (e.g. TOP while close to a wall).</summary>

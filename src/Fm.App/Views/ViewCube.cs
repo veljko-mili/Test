@@ -305,6 +305,8 @@ public sealed class ViewCube : FrameworkElement
         foreach (var (letter, d) in new[] { ("N", new Vector3D(0, 1, 0)), ("E", new Vector3D(1, 0, 0)), ("S", new Vector3D(0, -1, 0)), ("W", new Vector3D(-1, 0, 0)) })
         {
             if (Vector3D.DotProduct(d, _near) < -1e-6 != behind) continue;
+            // Seen from the side the ring is a line: the letter behind the cube would be drawn over the one in front
+            if (behind && Math.Abs(_near.Z) < 0.15 && Vector3D.DotProduct(d, _near) < -0.5) continue;
             var at = Project(d * ((RingInner + RingOuter) / 2) + new Vector3D(0, 0, -Half));
             var text = Text(letter, 14);
             dc.DrawText(text, new Point(at.X - text.Width / 2, at.Y - text.Height / 2));
