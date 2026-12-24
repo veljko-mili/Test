@@ -9,6 +9,13 @@ public class HuntTests
         if (file is null) return;
         var log = Environment.GetEnvironmentVariable("FM_HUNTLOG")!;
         int n = int.Parse(Environment.GetEnvironmentVariable("FM_LOOPS")!);
+        if (Environment.GetEnvironmentVariable("FM_WARM") is { Length: > 0 } warm)
+        {
+            var old = Environment.GetEnvironmentVariable("FM_THREADS");
+            Environment.SetEnvironmentVariable("FM_THREADS", "1");
+            using (var w = IfcModel.Open(warm)) GeometryBuilder.Build(w);
+            Environment.SetEnvironmentVariable("FM_THREADS", old);
+        }
         for (int i = 0; i < n; i++)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
