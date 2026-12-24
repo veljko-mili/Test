@@ -54,7 +54,10 @@ public class SafeGeometryEngine : DispatchProxy
         try
         {
             if (FaultInjector?.Invoke(method, args) is { } fault) throw new TargetInvocationException(fault);
-            return method.Invoke(_target, args);
+            // Shapes are built on several cores; the first one of each kind has to be built alone (see FirstOfKind)
+            return method.Name == "Create" && args is { Length: > 0 } && args[0] is Xbim.Common.IPersistEntity item
+                ? FirstOfKind.Shared.Run(item, () => method.Invoke(_target, args))
+                : method.Invoke(_target, args);
         }
         catch (TargetInvocationException tie) when (tie.InnerException is { } inner)
         {

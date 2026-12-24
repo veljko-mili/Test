@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.1.9
+
+### New – our own view cube
+- A new view cube with a **compass** (N, E, S, W). A click on a **side, an edge or a corner** turns the model to that view; the part under the mouse turns blue.
+- Drag the **compass ring** to turn the model around. The **small triangles** go to the neighbouring side, and the **curved arrow** (seen from the top or the bottom) turns the view by 90°.
+- When the whole model is in sight, it stays in the middle and in sight after every click.
+- While walking, the cube turns your head.
+
+### New – doors
+- While walking you pass through **all doors, also closed ones**, including doors in walls without an opening and doors exported as another kind of element but named as a door.
+
+### Changed
+- **Edges are always black**. They get thinner with distance, and far away there are none. The slider next to "Edges" is gone.
+- The X/Y/Z axes in the lower left corner are gone.
+
+### Fixed
+- The error "The provided DependencyObject is not a context for this Freezable" when the mouse went over the view cube.
+- The program could close without any message while a model was being opened for the first time. The geometry library damaged its memory when it built new kinds of shapes on several processor cores at once; the first shape of each kind is now built alone.
+
+### Note
+- The project file format is the same as in v0.1.5 (version 5).
+
 ## v0.1.8
 
 ### New – edges do not cover the model any more
