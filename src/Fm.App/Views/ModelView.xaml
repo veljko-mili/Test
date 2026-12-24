@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:h="http://helix-toolkit.org/wpf"
              xmlns:dx="http://helix-toolkit.org/wpf/SharpDX"
+             xmlns:v="clr-namespace:Fm.App.Views"
              xmlns:vm="clr-namespace:Fm.App.ViewModels">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
@@ -40,9 +41,7 @@
                 <CheckBox x:Name="ShowSpacesBox" Content="Rooms" VerticalAlignment="Center" Margin="6,0,0,0"
                           Checked="ShowSpaces_Changed" Unchecked="ShowSpaces_Changed" ToolTip="Show rooms (IfcSpace)"/>
                 <CheckBox x:Name="ShowEdgesBox" Content="Edges" VerticalAlignment="Center" Margin="6,0,0,0" IsChecked="True"
-                          Checked="ShowEdges_Changed" Unchecked="ShowEdges_Changed" ToolTip="Thin lines on the edges of the elements"/>
-                <Slider x:Name="EdgeStrengthSlider" Width="56" Minimum="0" Maximum="100" Value="80" VerticalAlignment="Center" Margin="2,0,0,0"
-                        IsMoveToPointEnabled="True" ValueChanged="EdgeStrength_Changed" ToolTip="How strong the edges are (far elements always have lighter edges)"/>
+                          Checked="ShowEdges_Changed" Unchecked="ShowEdges_Changed" ToolTip="Black lines on the edges of the elements (thinner far away, and none very far away)"/>
                 <CheckBox x:Name="ShowGridsBox" Content="Grid" VerticalAlignment="Center" Margin="6,0,0,0" IsChecked="True"
                           Checked="ShowGrids_Changed" Unchecked="ShowGrids_Changed" ToolTip="Show the grid lines (axes) from Revit"/>
                 <CheckBox x:Name="ShowStatsBox" Content="FPS" VerticalAlignment="Center" Margin="6,0,0,0"
@@ -117,9 +116,7 @@
                                 IsChangeFieldOfViewEnabled="False" ZoomExtentsWhenLoaded="False" EnableRenderFrustum="True"
                                 MSAA="Four" FXAALevel="None"/>
                 <Image x:Name="DxSnapshot" Stretch="Fill" Visibility="Collapsed" IsHitTestVisible="False"/>
-                <h:HelixViewport3D x:Name="Viewport" Background="#E9EDF2" ShowViewCube="True" ShowCoordinateSystem="True"
-                                   ViewCubeTopText="TOP" ViewCubeBottomText="BOTTOM" ViewCubeLeftText="LEFT" ViewCubeRightText="RIGHT"
-                                   ViewCubeFrontText="FRONT" ViewCubeBackText="BACK" ViewCubeWidth="120" ViewCubeHeight="120"
+                <h:HelixViewport3D x:Name="Viewport" Background="#E9EDF2" ShowViewCube="False" ShowCoordinateSystem="False"
                                    ZoomExtentsWhenLoaded="False" IsHeadLightEnabled="True"
                                    PreviewMouseLeftButtonDown="Viewport_MouseDown" PreviewMouseLeftButtonUp="Viewport_MouseUp"
                                    PreviewMouseMove="Viewport_MouseMove">
@@ -151,6 +148,7 @@
                     </StackPanel>
                 </Border>
                 <Canvas x:Name="SectionOverlay" ClipToBounds="True"/>
+                <v:ViewCube x:Name="Cube" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,10,24"/>
                 <Canvas x:Name="SelectOverlay" IsHitTestVisible="False">
                     <Rectangle x:Name="SelectBox" Visibility="Collapsed" Stroke="#2F80FF" StrokeThickness="1" Fill="#1A2F80FF"/>
                 </Canvas>

@@ -10,7 +10,8 @@ namespace Fm.App.Views;
 /// <summary>
 /// Walking through the building as a person: Alt (or 🚶 Walk) puts you on the floor under the mouse with your eyes
 /// at 1.7 m. W A S D or the arrows walk, Shift runs, a left drag looks around, the wheel changes the speed.
-/// You stay on the floor (stairs and ramps up and down), walls stop you, doors and windows let you through.
+/// You stay on the floor (stairs and ramps up and down), walls stop you, doors (also closed ones) and windows
+/// let you through (ModelView.Doorways.cs).
 /// The level box chooses the level to start on (Page Up / Page Down change it while walking); Ghost (G) flies
 /// through everything, E up and Q down.
 /// </summary>
@@ -26,7 +27,7 @@ public partial class ModelView
 
     private static readonly HashSet<string> PassableTypes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "IFCSPACE", "IFCDOOR", "IFCWINDOW", "IFCOPENINGELEMENT", "IFCVIRTUALELEMENT", "IFCANNOTATION", "IFCGRID", "IFCSITE",
+        "IFCSPACE", "IFCDOOR", "IFCDOORSTANDARDCASE", "IFCWINDOW", "IFCWINDOWSTANDARDCASE", "IFCOPENINGELEMENT", "IFCVIRTUALELEMENT", "IFCANNOTATION", "IFCGRID", "IFCSITE",
     };
 
     private bool _walking;
@@ -121,6 +122,7 @@ public partial class ModelView
         if (_model is null) return false;
         if (PlanViewButton.IsChecked == true) PlanViewButton.IsChecked = false; // walking is in 3D
         _passable = null;
+        _doorways = null;
         var ground = FloorBelow(new Point3D(at.X, at.Y, at.Z + 0.3), 1000)
                      ?? (_root.Bounds.IsEmpty ? at.Z : Math.Min(at.Z, _root.Bounds.Z));
         _eye = new Point3D(at.X, at.Y, ground + EyeHeight);
@@ -350,7 +352,7 @@ public partial class ModelView
             foreach (var h in BodyRayHeights)
             {
                 var from = new Point3D(_eye.X, _eye.Y, _eye.Z - EyeHeight + h);
-                if (Pick(from, dir, len + BodyRadius, IsPassable) is { } hit && (nearest is null || hit.Distance < nearest.Distance))
+                if (PickBlocking(from, dir, len + BodyRadius) is { } hit && (nearest is null || hit.Distance < nearest.Distance))
                     nearest = hit;
             }
             if (nearest is null) return move;
@@ -372,6 +374,8 @@ public partial class ModelView
     {
         var feet = _eye.Z - EyeHeight;
         var ground = FloorBelow(new Point3D(_eye.X, _eye.Y, feet + MaxStep), 1000);
+        // In a doorway cut out of nothing (a wall without an opening) you stand on the bottom of the door
+        if (DoorSill(feet) is { } sill && (ground is null || ground < sill)) ground = sill;
         if (ground is not { } g)
         {
             _fallSpeed = 0; // nothing below (outside the model): stay at this height
@@ -406,7 +410,7 @@ public partial class ModelView
             _passable = new HashSet<GeometryModel3D>(_gridModels);
             if (_model is not null)
                 foreach (var (label, parts) in _parts)
-                    if (_model.Elements.TryGetValue(label, out var el) && PassableTypes.Contains(el.IfcType))
+                    if (_model.Elements.TryGetValue(label, out var el) && (PassableTypes.Contains(el.IfcType) || Doorway.IsDoor(el.IfcType, el.Name)))
                         foreach (var (m, _) in parts) _passable.Add(m);
         }
         return _passable.Contains(gm);

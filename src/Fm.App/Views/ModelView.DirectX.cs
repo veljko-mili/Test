@@ -345,7 +345,7 @@ public partial class ModelView
             var lines = new Dx.LineGeometryModel3D
             {
                 Geometry = new DxGeometry.LineGeometry3D { Positions = pos, Indices = idx },
-                Color = EdgeColor(1),
+                Color = EdgeBlack,
                 Thickness = 1,
                 DepthBias = -200,
                 SlopeScaledDepthBias = -1,
@@ -355,7 +355,6 @@ public partial class ModelView
             _dxEdges.Children.Add(lines);
         }
         foreach (var c in _chunks) ApplyEdgeLook(c);
-        ApplyEdgeStrengthToLoose();
     }
 
     // ---------- A slow graphics card: edges only when the view stands still ----------

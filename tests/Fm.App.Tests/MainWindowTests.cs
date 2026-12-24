@@ -203,18 +203,81 @@ public class MainWindowTests
             Screenshot((FrameworkElement)w.Content, "26-" + name.Replace(' ', '-') + "-stats");
             mv.ShowStatsBox.IsChecked = false;
 
-            // v0.1.8: far edges are lighter or left out, the slider makes all of them lighter
+            // v0.1.9: black edges, thinner with the distance and none far away
             var edges = mv.EdgeStats;
-            Console.WriteLine($"Edges {name}: {edges.Drawn} of {edges.Chunks} pieces have edges, {edges.Faded} of them lighter");
+            Console.WriteLine($"Edges {name}: {edges.Drawn} of {edges.Chunks} pieces have edges, {edges.Thinner} of them thinner");
             Assert.True(edges.Chunks > 0);
-            Assert.True(edges.Drawn < edges.Chunks || edges.Faded > 0, "Far away every edge is still drawn in full");
-            mv.SetEdgeStrength(0);
-            Assert.Equal(0, mv.EdgeStats.Drawn);
-            mv.SetEdgeStrength(1);
-            Pump(300);
+            Assert.True(edges.Drawn < edges.Chunks || edges.Thinner > 0, "Far away every edge is still drawn in full");
             Screenshot((FrameworkElement)w.Content, "28-" + name.Replace(' ', '-') + "-edges");
-            mv.SetEdgeStrength(0.8);
+            foreach (var (times, shot) in new[] { (2.5, "29-edges-near"), (2.5, "30-edges-nearer") })
+            {
+                var cam = (System.Windows.Media.Media3D.ProjectionCamera)mv.Viewport.Camera;
+                var step = cam.LookDirection * (1 - 1 / times);
+                cam.Position += step;
+                cam.LookDirection -= step;
+                Pump(500);
+                var e2 = mv.EdgeStats;
+                Console.WriteLine($"Edges {shot}: {e2.Drawn} of {e2.Chunks} drawn, {e2.Thinner} thinner");
+                Screenshot((FrameworkElement)w.Content, shot);
+            }
+            mv.FitSmart();
+            Pump(400);
         }
+    }
+
+    /// <summary>v0.1.9: clicks on the view cube turn the camera; the whole model stays in sight.</summary>
+    private static void TestViewCube(MainWindow w)
+    {
+        var mv = w.ModelView;
+        var cube = mv.Cube;
+        Assert.False(mv.Viewport.ShowViewCube);
+        Assert.False(mv.Viewport.ShowCoordinateSystem);
+        void Click(Fm.App.Views.ViewCube.Part part, System.Windows.Media.Media3D.Vector3D dir, string? shot = null)
+        {
+            var wanted = new Fm.App.Views.ViewCube.Region(part, dir);
+            Point? at = null;
+            for (int y = 0; y < 160 && at is null; y++)
+                for (int x = 0; x < 160 && at is null; x++)
+                {
+                    cube.MovedTo(new Point(x, y)); // the mouse over it (v0.1.8 failed here)
+                    if (cube.RegionAt(new Point(x, y)) == wanted) at = new Point(x, y);
+                }
+            Assert.True(at is not null, $"{wanted} is not on the cube");
+            cube.PressedAt(at!.Value);
+            cube.ReleasedAt(at.Value);
+            PumpUntil(() => !mv.IsCubeTurning, TimeSpan.FromSeconds(20));
+            Pump(300);
+            var look = ((System.Windows.Media.Media3D.ProjectionCamera)mv.Viewport.Camera).LookDirection;
+            look.Normalize();
+            if (dir.Length > 0)
+            {
+                dir.Normalize();
+                Assert.True((look + dir).Length < 0.01, $"{wanted}: looks to {look}");
+            }
+            if (shot is not null) Screenshot((FrameworkElement)w.Content, shot);
+        }
+        // Start from the south-east, above
+        var (l, u) = Fm.App.Views.ViewCube.Directions(125, -30);
+        var cam = (System.Windows.Media.Media3D.ProjectionCamera)mv.Viewport.Camera;
+        cam.LookDirection = l * 30;
+        cam.UpDirection = u;
+        mv.FitSmart();
+        Pump(500);
+        Click(Fm.App.Views.ViewCube.Part.Cube, new(1, -1, 1), "31-cube-corner");
+        Click(Fm.App.Views.ViewCube.Part.Cube, new(0, -1, 0), "32-cube-front");
+        Click(Fm.App.Views.ViewCube.Part.Neighbour, new(1, 0, 0));
+        Click(Fm.App.Views.ViewCube.Part.Neighbour, new(0, 0, 1));
+        Click(Fm.App.Views.ViewCube.Part.Turn, default);
+        Click(Fm.App.Views.ViewCube.Part.Cube, new(0, 0, 1), "33-cube-top");
+        Assert.Equal(90, cube.Yaw, 1); // north up
+        // In a plan view the cube shows the top; another side goes back to 3D
+        mv.PlanViewButton.IsChecked = true;
+        Pump(500);
+        Assert.Equal(-90, cube.Pitch, 1);
+        Click(Fm.App.Views.ViewCube.Part.Cube, new(1, -1, 1));
+        Assert.False(mv.PlanViewButton.IsChecked);
+        mv.FitSmart();
+        Pump(500);
     }
 
     private static string ScreenshotDir()
@@ -384,10 +447,7 @@ public class MainWindowTests
             Pump(500);
             Assert.True(w.ModelView.MeshCount > 50, $"Too few 3D parts: {w.ModelView.MeshCount}");
             Screenshot((FrameworkElement)w.Content, "05-model");
-            // v0.1.8: whole words on the view cube
-            var fitted = Fm.App.Views.ViewCubeLabels.Fitted(w.ModelView.Viewport);
-            Console.WriteLine($"View cube: {fitted} sides with a whole word");
-            Assert.Equal(6, fitted);
+            TestViewCube(w);
 
             // An order linked to a wall: the wall is coloured, and selecting shows the properties
             var model = w.ModelView.LoadedModel!;
@@ -655,6 +715,22 @@ public class MainWindowTests
             Assert.Equal(walkStopped, ghostThrough);
             Console.WriteLine($"Walk: walkStopped by {walkStopped} of {walkWalls} walkWalls");
             Assert.True(walkWalls > 0 && walkStopped * 2 >= walkWalls, $"Walls did not stop the person ({walkStopped} of {walkWalls})");
+            // v0.1.9: every door lets you through, also closed ones
+            var doorways = mv.DoorwaysForTests;
+            Console.WriteLine($"Doors: {doorways.Count} doorways");
+            Assert.NotEmpty(doorways);
+            int throughDoors = 0;
+            foreach (var d in doorways)
+            {
+                var into = new System.Windows.Media.Media3D.Vector3D(-d.Along.Y, d.Along.X, 0);
+                mv.StartWalkAt(new System.Windows.Media.Media3D.Point3D(d.Center.X, d.Center.Y, d.Bottom + 0.2) - into * 0.9, into);
+                var from = mv.WalkEye;
+                for (int i = 0; i < 24; i++) mv.WalkStep(1, 0, 0.05);
+                var went = System.Windows.Media.Media3D.Vector3D.DotProduct(mv.WalkEye - from, into);
+                Console.WriteLine($"  door at {d.Center.X:0.0},{d.Center.Y:0.0}: went {went:0.00} m");
+                if (went > 1.3) throughDoors++;
+            }
+            Assert.Equal(doorways.Count, throughDoors);
             // Look around the ground floor and take a picture with the banner
             mv.StartWalkAt(mid, new System.Windows.Media.Media3D.Vector3D(1, 0.3, 0));
             for (int i = 0; i < 10; i++) mv.WalkStep(-1, 0, 0.05);

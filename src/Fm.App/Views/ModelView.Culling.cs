@@ -97,8 +97,8 @@ public partial class ModelView
         foreach (var c in _chunks)
         {
             if (c.Bounds.IsEmpty) continue;
-            double pixels = cam.Ortho ? c.MaxPartSize * cam.PixelsPerMetre
-                                      : c.MaxPartSize * cam.PixelsPerMetre / Math.Max(Distance(c.Bounds, cam.Position), 0.01);
+            c.PixelsPerMetre = cam.Ortho ? cam.PixelsPerMetre : cam.PixelsPerMetre / Math.Max(Distance(c.Bounds, cam.Position), 0.01);
+            double pixels = c.MaxPartSize * c.PixelsPerMetre;
             c.Pixels = pixels;
             c.TooSmall = !c.Important && pixels < TooSmallPixels;
             c.ShowsCoarse = !c.Important && pixels < CoarsePixels;

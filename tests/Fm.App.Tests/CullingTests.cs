@@ -81,12 +81,19 @@ public class CullingTests
     }
 
     [Fact]
-    public void Edges_fade_with_distance()
+    public void Edges_get_thinner_with_distance_and_then_disappear()
     {
-        Assert.Equal(1, ModelView.EdgeFade(-1));   // not known yet: in full
-        Assert.Equal(1, ModelView.EdgeFade(1000)); // near
-        Assert.Equal(0, ModelView.EdgeFade(10));   // far and small: none
-        var mid = ModelView.EdgeFade(140);
-        Assert.InRange(mid, 0.3, 0.7);
+        Assert.Equal(1, ModelView.EdgeThickness(-1, -1));      // not known yet: in full
+        Assert.Equal(1, ModelView.EdgeThickness(100, 300));    // near
+        Assert.Equal(0, ModelView.EdgeThickness(2, 300));      // very far, also for large elements
+        Assert.Equal(0, ModelView.EdgeThickness(20, 10));      // small on the screen
+        double last = 0;
+        for (double ppm = 2; ppm < 40; ppm++)
+        {
+            var t = ModelView.EdgeThickness(ppm, 1000);
+            Assert.True(t >= last);
+            last = t;
+        }
+        Assert.Equal(1, last);
     }
 }

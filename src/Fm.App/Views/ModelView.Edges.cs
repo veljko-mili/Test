@@ -14,7 +14,7 @@ public partial class ModelView
     private const int EdgesAutoOffElements = 20000;
 
     private readonly Dictionary<GeometryModel3D, Point3D[]> _edges = new();
-    private readonly LinesVisual3D _edgeLines = new() { Color = Color.FromRgb(0x2A, 0x2E, 0x33), Thickness = 1, DepthOffset = 1e-4 };
+    private readonly LinesVisual3D _edgeLines = new() { Color = EdgeBlack, Thickness = 1, DepthOffset = 1e-4 };
     private IReadOnlyList<ClipPlane> _appliedPlanes = Array.Empty<ClipPlane>();
     private CancellationTokenSource? _edgesCts;
     private bool _edgesBuilding;
@@ -33,8 +33,6 @@ public partial class ModelView
     private void InitEdges()
     {
         if (!IsDirectX) Viewport.Children.Add(_edgeLines);
-        EdgeStrengthSlider.Value = _edgeStrength * 100;
-        _edgeLines.Color = EdgeColor(_edgeStrength);
         Viewport.MouseLeave += (_, _) => SetHover(null);
     }
 
@@ -102,7 +100,7 @@ public partial class ModelView
             return;
         }
         bool spaces = ShowSpacesBox.IsChecked == true;
-        // The lines of each chunk together, so that DirectX can fade or leave out the edges of far and hidden chunks
+        // The lines of each chunk together, so that DirectX can thin or leave out the edges of far and hidden chunks
         var byChunk = new Dictionary<Chunk, Point3DCollection>();
         var loose = new Point3DCollection();
         foreach (var (label, parts) in _parts)
@@ -133,90 +131,56 @@ public partial class ModelView
         SetEdgePoints(pts, ranges);
     }
 
-    // ---------- How strong the edges are ----------
+    // ---------- How thick the edges are ----------
 
-    /// <summary>Edges of parts this big on the screen (pixels) or bigger are drawn in full; smaller ones fade.</summary>
-    private const double EdgeFullPixels = 250;
-    /// <summary>Parts smaller than this on the screen (pixels) have no edges.</summary>
-    private const double EdgeNonePixels = 30;
-    private static readonly Color EdgeDark = Color.FromRgb(0x2A, 0x2E, 0x33);
-    private static readonly Color EdgeLight = Color.FromRgb(0xB4, 0xB9, 0xC0);
+    private static readonly Color EdgeBlack = Color.FromRgb(0x10, 0x12, 0x14);
+    /// <summary>A metre this long on the screen (pixels) or longer: full edges; shorter than None: no edges.</summary>
+    private const double EdgeFullPixelsPerMetre = 35, EdgeNonePixelsPerMetre = 3;
+    /// <summary>The same for the size of the element itself: small things far away have no edges.</summary>
+    private const double EdgeFullPixels = 60, EdgeNonePixels = 15;
+    private const double ThinnestEdge = 0.2;
 
-    /// <summary>The edge strength chosen with the slider (0 to 1); remembered while the program runs.</summary>
-    private static double _edgeStrength = 0.8;
-    internal double EdgeStrength => _edgeStrength;
-
-    /// <summary>For tests: the chunks with edge lines, how many of them are drawn, and how many of those are lighter than full.</summary>
-    internal (int Chunks, int Drawn, int Faded) EdgeStats
+    /// <summary>For tests: the chunks with edge lines, how many of them are drawn, and how many of those are thinner than full.</summary>
+    internal (int Chunks, int Drawn, int Thinner) EdgeStats
     {
         get
         {
-            int n = 0, drawn = 0, faded = 0;
+            int n = 0, drawn = 0, thinner = 0;
             foreach (var c in _chunks)
             {
                 if (c.DxEdges is not { } l) continue;
                 n++;
                 if (l.Visibility != Visibility.Visible) continue;
                 drawn++;
-                if (l.Color != EdgeColor(1)) faded++;
+                if (l.Thickness < 0.95) thinner++;
             }
-            return (n, drawn, faded);
+            return (n, drawn, thinner);
         }
     }
 
-    /// <summary>The colour of an edge line with this strength: dark at 1, light grey near 0.</summary>
-    private static Color EdgeColor(double strength)
+    /// <summary>
+    /// Thickness of the edges: 1 near, thinner with the distance, 0 (none) far away. Always black.
+    /// </summary>
+    internal static double EdgeThickness(double pixelsPerMetre, double partPixels, bool ortho = false)
     {
-        double t = Math.Clamp(strength, 0, 1);
-        byte L(byte light, byte dark) => (byte)Math.Round(light + (dark - light) * t);
-        return Color.FromRgb(L(EdgeLight.R, EdgeDark.R), L(EdgeLight.G, EdgeDark.G), L(EdgeLight.B, EdgeDark.B));
+        if (pixelsPerMetre < 0 || partPixels < 0) return 1; // not known yet
+        double far = Math.Clamp((pixelsPerMetre - EdgeNonePixelsPerMetre) / (EdgeFullPixelsPerMetre - EdgeNonePixelsPerMetre), 0, 1);
+        if (ortho) far = Math.Max(far, 0.5); // a plan is read by its lines
+        double small = Math.Clamp((partPixels - EdgeNonePixels) / (EdgeFullPixels - EdgeNonePixels), 0, 1);
+        // Steps of 0.1, so moving the view does not change hundreds of lines every frame
+        var t = Math.Round(Math.Min(far, small), 1);
+        return t < 0.05 ? 0 : Math.Max(t, ThinnestEdge);
     }
 
-    /// <summary>How strong the edges of a part this big on the screen are, before the slider: 1 near, 0 far.</summary>
-    internal static double EdgeFade(double pixels) =>
-        pixels < 0 ? 1 : Math.Clamp((pixels - EdgeNonePixels) / (EdgeFullPixels - EdgeNonePixels), 0, 1);
-
-    /// <summary>The edges of one chunk: faded by distance and the slider, and none when the chunk is left out.</summary>
+    /// <summary>The edges of one chunk: thinner with the distance, and none when the chunk is left out.</summary>
     private void ApplyEdgeLook(Chunk c)
     {
         if (c.DxEdges is not { } lines) return;
-        double s = _edgeStrength * EdgeFade(c.Pixels);
-        bool hide = s < 0.08 || _cullingOn && (c.TooSmall || c.Occluded);
+        var t = EdgeThickness(c.PixelsPerMetre, c.Pixels, Viewport.Camera is OrthographicCamera);
+        bool hide = t <= 0 || _cullingOn && (c.TooSmall || c.Occluded);
         var v = hide ? Visibility.Collapsed : Visibility.Visible;
         if (lines.Visibility != v) lines.Visibility = v;
-        if (hide) return;
-        // A few steps only, so moving the view does not change hundreds of colours every frame
-        var color = EdgeColor(Math.Round(s * 10) / 10);
-        if (lines.Color != color) lines.Color = color;
-    }
-
-    /// <summary>Edges that are not in a chunk (DirectX), or all edges (WPF): only the slider.</summary>
-    private void ApplyEdgeStrengthToLoose()
-    {
-        var color = EdgeColor(_edgeStrength);
-        _edgeLines.Color = color;
-        if (!IsDirectX) return;
-        var chunked = _chunks.Select(c => c.DxEdges).Where(l => l is not null).ToHashSet();
-        foreach (var m in _dxEdges.Children)
-            if (m is HelixToolkit.Wpf.SharpDX.LineGeometryModel3D l && !chunked.Contains(l))
-            {
-                l.Color = color;
-                l.Visibility = _edgeStrength < 0.08 ? Visibility.Collapsed : Visibility.Visible;
-            }
-    }
-
-    internal void SetEdgeStrength(double strength)
-    {
-        _edgeStrength = Math.Clamp(strength, 0, 1);
-        if (Math.Abs(EdgeStrengthSlider.Value - _edgeStrength * 100) > 0.5) EdgeStrengthSlider.Value = _edgeStrength * 100;
-        foreach (var c in _chunks) ApplyEdgeLook(c);
-        ApplyEdgeStrengthToLoose();
-    }
-
-    private void EdgeStrength_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (!IsLoaded) return;
-        SetEdgeStrength(e.NewValue / 100);
+        if (!hide && Math.Abs(lines.Thickness - t) > 0.01) lines.Thickness = t;
     }
 
     private void ShowEdges_Changed(object sender, RoutedEventArgs e)

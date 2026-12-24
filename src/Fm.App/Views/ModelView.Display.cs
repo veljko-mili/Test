@@ -35,6 +35,8 @@ public partial class ModelView
         public int FullTriangles, CoarseTriangles;
         /// <summary>How big the chunk's largest part looks on the screen, in pixels (-1: not known yet).</summary>
         public double Pixels = -1;
+        /// <summary>How long a metre looks on the screen where the chunk is, in pixels (-1: not known yet).</summary>
+        public double PixelsPerMetre = -1;
         /// <summary>The chunk's edge lines in DirectX (ModelView.Edges.cs).</summary>
         public HelixToolkit.Wpf.SharpDX.LineGeometryModel3D? DxEdges;
     }
