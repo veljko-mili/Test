@@ -12,7 +12,7 @@ A Windows desktop program for facility-management maintenance tracking, with the
 - **3D model (IFC)**:
   - drawn by the graphics card (DirectX 11), smooth also with large models;
   - several models at once (architecture, structure, building services…), added several at a time, each shown or hidden on its own;
-  - walking through the building (Alt or 🚶 Walk): W A S D, up stairs, walls stop you, starting on the level you choose; ghost mode (👻) flies through walls;
+  - walking through the building (Alt or 🚶 Walk): W A S D, up stairs, walls stop you, doors let you through (also closed ones), starting on the level you choose; ghost mode (👻) flies through walls;
   - large models are drawn faster: far and small elements are left out, far complex elements are drawn simplified, and what is hidden behind walls is not drawn (FPS box to see the effect);
   - an element tree by level and category (a branch per model), and element properties (Revit parameters) with search;
   - elements with open orders are coloured by priority;
@@ -20,8 +20,8 @@ A Windows desktop program for facility-management maintenance tracking, with the
   - Space zooms to the selection (or the whole model); the view rotates around the selection, or around the point under the mouse;
   - plan view cut like a Revit view range, and sections placed by clicking a surface (several at once, also sloped);
   - the mouse as in Revit: box selection with Shift, a right-click menu with Hide, Isolate, Show all and Select similar;
-  - thin edges on the elements (lighter far away, with a slider for how strong they are), and the element under the mouse lights up; the grid on/off;
-  - a view cube with TOP, BOTTOM, LEFT, RIGHT, FRONT and BACK;
+  - thin black edges on the elements (thinner with distance, none far away), and the element under the mouse lights up; the grid on/off;
+  - a view cube with a compass: click a side, an edge or a corner, turn the ring, or turn the view by 90°;
   - Models tab: the project's models, **Update** each to a new export with a change report, and the last 3 versions to go back to.
 - **Documentation**: manuals, warranties, certificates, designs, contracts, photos… in a folder tree as in Explorer (your own folders and sub-folders, moved by dragging), added with a button or by dragging files in. Search, an optional expiry date with a warning 30 days before, links to model elements (shown in the element's Properties) and attachments to work orders.
 - **Linking orders to elements**: one order can have many elements. You can link them in several ways:
