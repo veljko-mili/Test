@@ -15,7 +15,7 @@ public sealed class DocumentRow
         Orders = orders;
         IsExpired = d.IsExpired(today);
         ExpiresSoon = d.ExpiresSoon(today);
-        StatusText = IsExpired ? "Expired" : ExpiresSoon ? $"Expires in {(d.ExpiresAt!.Value.Date - today.Date).Days} d" : "";
+        StatusText = IsExpired ? "Expired" : ExpiresSoon ? (d.ExpiresAt!.Value.Date - today.Date).Days switch { 0 => "Today", 1 => "1 day", var n => $"{n} days" } : "";
     }
 
     public DocumentInfo Document { get; }
@@ -30,10 +30,18 @@ public sealed class DocumentRow
     public bool IsExpired { get; }
     public bool ExpiresSoon { get; }
     public string StatusText { get; }
-    public string Icon => Fm.App.Views.DocumentUi.Icon(Document.Name);
-    public string ElementsText => Document.Elements.Count switch { 0 => "", 1 => "🧊", var n => $"🧊 {n}" };
-    public string OrdersText => string.Join(", ", Orders.Select(o => $"#{o.Number}"));
+    /// <summary>"PDF", "DOC", "XLS", "DWG", "IMG", "ZIP" or "FILE".</summary>
+    public string FileKind => Fm.App.Views.DocumentUi.Kind(Document.Name);
+    public string AddedText => Look.Date(AddedAt);
+    public string ExpiresText => Look.Date(ExpiresAt);
+    public int ElementCount => Document.Elements.Count;
+    public string ElementsText => ElementCount == 0 ? "" : ElementCount.ToString(System.Globalization.CultureInfo.CurrentCulture);
+    public string OrderCountText => Orders.Count == 0 ? "" : Orders.Count.ToString(System.Globalization.CultureInfo.CurrentCulture);
+    public string OrdersText => string.Join(", ", Orders.Select(o => o.Number));
 }
+
+/// <summary>Which documents of the folder are shown.</summary>
+public enum DocumentFilter { All, Expiring, Expired }
 
 /// <summary>A folder in the folder tree ("All documents" has no folder).</summary>
 public sealed partial class FolderNode : ObservableObject
@@ -102,7 +110,15 @@ public partial class DocumentsViewModel : ObservableObject
     [ObservableProperty] private FolderNode? _selectedFolder;
     [ObservableProperty] private DocumentRow? _selectedDocument;
     [ObservableProperty] private string _search = "";
-    [ObservableProperty] private bool _expiringOnly;
+    [ObservableProperty] private DocumentFilter _filter;
+    [ObservableProperty] private int _countAll;
+    [ObservableProperty] private int _countExpiring;
+    [ObservableProperty] private int _countExpired;
+    public bool ShowsAll => Filter == DocumentFilter.All;
+    public bool ShowsExpiring => Filter == DocumentFilter.Expiring;
+    public bool ShowsExpired => Filter == DocumentFilter.Expired;
+    /// <summary>The folder column is only needed when documents of several folders are listed.</summary>
+    public bool ShowsSeveralFolders => SelectedFolder?.Folder is null || Search.Trim().Length > 0;
     [ObservableProperty] private bool _hasExpiring;
 
     public IReadOnlyList<DocumentFolder> AllFolders { get; private set; } = Array.Empty<DocumentFolder>();
@@ -121,7 +137,13 @@ public partial class DocumentsViewModel : ObservableObject
 
     public string PathOf(long folderId) => _pathById.TryGetValue(folderId, out var p) ? p : "";
     partial void OnSearchChanged(string value) => ApplyFilter();
-    partial void OnExpiringOnlyChanged(bool value) => ApplyFilter();
+    partial void OnFilterChanged(DocumentFilter value)
+    {
+        OnPropertyChanged(nameof(ShowsAll));
+        OnPropertyChanged(nameof(ShowsExpiring));
+        OnPropertyChanged(nameof(ShowsExpired));
+        ApplyFilter();
+    }
 
     public void Refresh()
     {
@@ -183,13 +205,17 @@ public partial class DocumentsViewModel : ObservableObject
         IEnumerable<DocumentInfo> docs = _all;
         // A folder shows only its own documents (as in Explorer); a search looks in all folders
         if (SelectedFolder?.Folder is { } f && q.Length == 0) docs = docs.Where(d => d.FolderId == f.Id);
-        if (ExpiringOnly) docs = docs.Where(d => d.IsExpired(today) || d.ExpiresSoon(today));
-        var rows = docs.Select(Row).Where(r => q.Length == 0
+        var found = docs.Select(Row).Where(r => q.Length == 0
             || r.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase)
             || r.FolderName.Contains(q, StringComparison.CurrentCultureIgnoreCase)
             || (r.Document.Note?.Contains(q, StringComparison.CurrentCultureIgnoreCase) ?? false)
             || r.Document.Elements.Any(e => e.Name?.Contains(q, StringComparison.CurrentCultureIgnoreCase) == true || e.FmCode == q)
             || r.OrdersText.Contains(q, StringComparison.CurrentCultureIgnoreCase)).ToList();
+        CountAll = found.Count;
+        CountExpiring = found.Count(r => r.ExpiresSoon);
+        CountExpired = found.Count(r => r.IsExpired);
+        var rows = found.Where(r => Filter switch { DocumentFilter.Expiring => r.ExpiresSoon, DocumentFilter.Expired => r.IsExpired, _ => true }).ToList();
+        OnPropertyChanged(nameof(ShowsSeveralFolders));
         MainViewModel.Reset(Documents, rows);
         SelectedDocument = rows.FirstOrDefault(r => r.Document.Id == keep);
     }
@@ -211,11 +237,16 @@ public partial class DocumentsViewModel : ObservableObject
 
     public string? FullPath(DocumentInfo d) => Library?.FullPath(d);
 
-    public void Select(long documentId)
+    public void ShowAll()
     {
         Search = "";
-        ExpiringOnly = false;
+        Filter = DocumentFilter.All;
         SelectedFolder = Folders.FirstOrDefault();
+    }
+
+    public void Select(long documentId)
+    {
+        ShowAll();
         SelectedDocument = Documents.FirstOrDefault(r => r.Document.Id == documentId);
     }
 

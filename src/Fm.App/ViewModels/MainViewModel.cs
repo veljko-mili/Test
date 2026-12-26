@@ -11,17 +11,18 @@ public sealed record Option<T>(T Value, string Text)
     public override string ToString() => Text;
 }
 
-/// <summary>A row in the work order tables (display texts).</summary>
+/// <summary>A work order as it is shown in tables, lists and the panel of the selected order.</summary>
 public sealed class WorkOrderRow
 {
-    public WorkOrderRow(WorkOrder o, DateTime today)
+    public WorkOrderRow(WorkOrder o, DateTime today, ProjectCurrencies? currencies = null)
     {
         Order = o;
         IsOverdue = o.IsOverdue(today);
+        CostText = (currencies ?? new ProjectCurrencies(Currencies.Default, null)).Format(o);
         if (o.DueDate is { } d && o.IsOpen)
         {
             var days = (d.Date - today.Date).Days;
-            WhenText = days < 0 ? $"{-days} d late" : days == 0 ? "Today" : $"In {days} d";
+            WhenText = days switch { < 0 => $"{Look.Count(-days, "day")} late", 0 => "Today", 1 => "Tomorrow", _ => $"In {days} days" };
         }
     }
 
@@ -31,17 +32,56 @@ public sealed class WorkOrderRow
     public string TypeText => Labels.Of(Order.Type);
     public string PriorityText => Labels.Of(Order.Priority);
     public Priority Priority => Order.Priority;
+    public WorkOrderStatus Status => Order.Status;
     public string StatusText => Labels.Of(Order.Status);
+    /// <summary>"Waiting" instead of "Waiting for parts / contractor".</summary>
+    public string StatusShort => Short(Order.Status);
+    public static string Short(WorkOrderStatus s) => s == WorkOrderStatus.Waiting ? "Waiting" : Labels.Of(s);
     public bool IsDone => !Order.IsOpen;
     public bool IsOverdue { get; }
     public string? Location => Order.Location;
     public string? Equipment => Order.Equipment;
+    public string? Description => Order.Description;
     public DateTime? DueDate => Order.DueDate;
+    public string DueText => Look.Date(Order.DueDate);
+    /// <summary>"22 Dec · 3 days late" for a late order, otherwise the date.</summary>
+    public string DueLateText => IsOverdue ? $"{Look.ShortDate(Order.DueDate!.Value)} · {WhenText}" : DueText;
+    public string LateText => IsOverdue ? WhenText : "";
     public string WhenText { get; } = "";
     public string? Assignee => Order.AssigneeText;
+    public string AssigneeOrNone => Assignee ?? "Not assigned";
+    public string? PersonName => Order.PersonName;
     public decimal? Cost => Order.Cost;
-    public string RepeatText => Order.Recurrence.IsSet ? "↻ " + Order.Recurrence : "";
-    public string ModelText => Order.Elements.Count switch { 0 => "", 1 => "🧊", var n => $"🧊 {n}" };
+    public string CostText { get; }
+    public string RepeatText => Order.Recurrence.IsSet ? Order.Recurrence.ToString() : "";
+    public string RepeatOrNo => Order.Recurrence.IsSet ? Order.Recurrence.ToString() : "No";
+    public string ModelText => Order.Elements.Count == 0 ? "" : Look.Count(Order.Elements.Count, "model element");
+    /// <summary>"Reported · 3 days late"</summary>
+    public string StateLine => string.Join(" · ", new[] { StatusShort, WhenText, RepeatText }.Where(t => t.Length > 0));
+    /// <summary>"Reported · Attic · Yearly · 2 model elements"</summary>
+    public string Details => string.Join(" · ", new[] { StatusShort, Location, RepeatText, ModelText }.Where(t => !string.IsNullOrEmpty(t)));
+    public bool IsReported => Status == WorkOrderStatus.Reported;
+    public bool IsInProgress => Status == WorkOrderStatus.InProgress;
+    public bool IsWaiting => Status == WorkOrderStatus.Waiting;
+    public bool HasElements => Order.Elements.Count > 0;
+}
+
+/// <summary>What the orders tab shows. The last four are opened from the Overview.</summary>
+public enum OrderFilter { Open, Overdue, Reported, InProgress, Waiting, Done, All, Urgent, DueSoon, DoneThisMonth, Recurring }
+
+/// <summary>A filter button on the orders tab with the number of its orders.</summary>
+public sealed partial class OrderChip : ObservableObject
+{
+    public OrderChip(OrderFilter filter, string text) => (Filter, Text) = (filter, text);
+    public OrderFilter Filter { get; }
+    public string Text { get; }
+    /// <summary>Opened from the Overview: only there while it is chosen.</summary>
+    public bool IsExtra => Filter >= OrderFilter.Urgent;
+    [ObservableProperty] private int _count;
+    [ObservableProperty] private bool _isSelected;
+    [ObservableProperty] private bool _isShown;
+    public bool IsAlert => Filter == OrderFilter.Overdue && Count > 0;
+    partial void OnCountChanged(int value) => OnPropertyChanged(nameof(IsAlert));
 }
 
 /// <summary>A filter choice for the assignee drop-down on the orders tab.</summary>
@@ -68,10 +108,14 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _hasProject;
     [ObservableProperty] private DashboardStats _stats = new(0, 0, 0, 0, 0, 0m);
     [ObservableProperty] private string _search = "";
-    [ObservableProperty] private Option<int> _statusFilter;
+    [ObservableProperty] private OrderFilter _orderFilter = OrderFilter.Open;
+    [ObservableProperty] private Option<WorkOrderType?> _typeFilter;
+    [ObservableProperty] private string _projectName = "";
+    /// <summary>The selected row of the orders table.</summary>
+    [ObservableProperty] private WorkOrderRow? _selectedOrder;
+    /// <summary>The order shown in the panel on the right (it stays there when a change takes it out of the table).</summary>
+    [ObservableProperty] private WorkOrderRow? _panelOrder;
     [ObservableProperty] private AssigneeFilter _assigneeFilter = AssigneeFilter.All;
-
-    private const int FilterOpen = -2, FilterAll = -1, FilterRecurring = -3;
 
     public ObservableCollection<WorkOrderRow> Orders { get; } = new();
     public ObservableCollection<WorkOrderRow> UrgentOrders { get; } = new();
@@ -81,17 +125,23 @@ public partial class MainViewModel : ObservableObject
     public PeopleViewModel People { get; }
     public DocumentsViewModel Documents { get; }
 
-    public IReadOnlyList<Option<int>> StatusFilters { get; } =
-        new[] { new Option<int>(FilterOpen, "Open"), new Option<int>(FilterAll, "All"), new Option<int>(FilterRecurring, "Recurring (open)") }
-        .Concat(Enum.GetValues<WorkOrderStatus>().Select(s => new Option<int>((int)s, Labels.Of(s))))
-        .ToList();
+    public IReadOnlyList<OrderChip> OrderChips { get; } = new OrderChip[]
+    {
+        new(OrderFilter.Open, "Open"), new(OrderFilter.Overdue, "Overdue"), new(OrderFilter.Reported, "Reported"),
+        new(OrderFilter.InProgress, "In progress"), new(OrderFilter.Waiting, "Waiting"), new(OrderFilter.Done, "Done"), new(OrderFilter.All, "All"),
+        new(OrderFilter.Urgent, "Urgent"), new(OrderFilter.DueSoon, "Due in the next 7 days"),
+        new(OrderFilter.DoneThisMonth, "Done this month"), new(OrderFilter.Recurring, "Recurring"),
+    };
+
+    public IReadOnlyList<Option<WorkOrderType?>> TypeFilters { get; } = new[] { new Option<WorkOrderType?>(null, "All types") }
+        .Concat(Enum.GetValues<WorkOrderType>().Select(t => new Option<WorkOrderType?>(t, Labels.Of(t)))).ToList();
 
     /// <summary>Raised after every change of orders, companies or people (e.g. to recolour the 3D model).</summary>
     public event Action? DataChanged;
 
     public MainViewModel()
     {
-        _statusFilter = StatusFilters[0];
+        _typeFilter = TypeFilters[0];
         People = new PeopleViewModel(this);
         Documents = new DocumentsViewModel(this);
     }
@@ -102,8 +152,96 @@ public partial class MainViewModel : ObservableObject
     public static DateTime Today => DateTime.Today;
 
     partial void OnSearchChanged(string value) => ApplyOrderFilter();
-    partial void OnStatusFilterChanged(Option<int> value) => ApplyOrderFilter();
+    partial void OnOrderFilterChanged(OrderFilter value) => ApplyOrderFilter();
+    partial void OnTypeFilterChanged(Option<WorkOrderType?> value) => ApplyOrderFilter();
     partial void OnAssigneeFilterChanged(AssigneeFilter value) => ApplyOrderFilter();
+    partial void OnSelectedOrderChanged(WorkOrderRow? value)
+    {
+        if (value is not null) PanelOrder = value;
+    }
+
+    partial void OnPanelOrderChanged(WorkOrderRow? value) => PanelDocuments = value is null
+        ? Array.Empty<DocumentRow>() : Documents.ForOrder(value.Order.Id).Select(Documents.Row).ToList();
+
+    /// <summary>The documents of the order in the panel.</summary>
+    [ObservableProperty] private IReadOnlyList<DocumentRow> _panelDocuments = Array.Empty<DocumentRow>();
+
+    public void ClosePanel()
+    {
+        SelectedOrder = null;
+        PanelOrder = null;
+    }
+
+    // ---------- Currencies ----------
+    public ProjectCurrencies ProjectCurrencies { get; private set; } = new(Currencies.Default, null);
+    public string CurrencyButtonText => ProjectCurrencies.Main + (ProjectCurrencies.Second is { } s ? " + " + s : "");
+    public string CostThisMonthText => Currencies.Of(ProjectCurrencies.Main).Format(Stats.CostThisMonth);
+    public string SecondCostText => ProjectCurrencies.Second is { } s ? Currencies.Of(s).Format(Stats.SecondCostThisMonth) : "";
+    public IReadOnlyList<Currency> MainCurrencies => WithUnknown(ProjectCurrencies.Main);
+    public IReadOnlyList<Currency> SecondCurrencies => WithUnknown(ProjectCurrencies.Second).Where(c => c.Code != ProjectCurrencies.Main).ToList();
+
+    /// <summary>Asks before a change that gives amounts another currency (set by the window).</summary>
+    public Func<string, bool> Confirm { get; set; } = _ => true;
+    public Action<string> Warn { get; set; } = _ => { };
+
+    private static IReadOnlyList<Currency> WithUnknown(string? code) =>
+        code is null || Currencies.All.Any(c => c.Code == code) ? Currencies.All : Currencies.All.Append(Currencies.Of(code)).ToList();
+
+    public string MainCurrency
+    {
+        get => ProjectCurrencies.Main;
+        set
+        {
+            if (string.IsNullOrEmpty(value) || value == ProjectCurrencies.Main) return;
+            // Choosing the second currency as the main one: they change places
+            ChangeCurrencies(value, value == ProjectCurrencies.Second ? ProjectCurrencies.Main : ProjectCurrencies.Second);
+        }
+    }
+
+    public bool UseSecondCurrency
+    {
+        get => ProjectCurrencies.HasSecond;
+        set
+        {
+            if (value == ProjectCurrencies.HasSecond) return;
+            ChangeCurrencies(ProjectCurrencies.Main, !value ? null : ProjectCurrencies.Main == "RSD" ? "EUR" : "RSD");
+        }
+    }
+
+    public string? SecondCurrency
+    {
+        get => ProjectCurrencies.Second;
+        set
+        {
+            if (!ProjectCurrencies.HasSecond || string.IsNullOrEmpty(value) || value == ProjectCurrencies.Second) return;
+            ChangeCurrencies(ProjectCurrencies.Main, value);
+        }
+    }
+
+    private void ChangeCurrencies(string main, string? second)
+    {
+        if (Db is null) return;
+        var old = ProjectCurrencies;
+        if (second is null && old.Second is { } used && Db.CountCosts(second: true) is var n and > 0)
+        {
+            Warn($"{Look.Count(n, "work order")} {(n == 1 ? "has" : "have")} a cost in {used}, so {used} stays on.\n\nChange the currency of {(n == 1 ? "that order" : "those orders")} first, then turn it off.");
+            Refresh();
+            return;
+        }
+        // Amounts are never converted: say so when existing ones get another currency
+        var swap = main == old.Second;
+        var relabelled = new List<string>();
+        if (!swap && main != old.Main && Db.CountCosts(second: false) is var a and > 0) relabelled.Add($"{Look.Count(a, "amount")} from {old.Main} to {main}");
+        if (!swap && second is not null && old.Second is not null && second != old.Second && Db.CountCosts(second: true) is var b and > 0)
+            relabelled.Add($"{Look.Count(b, "amount")} from {old.Second} to {second}");
+        if (relabelled.Count > 0 && !Confirm($"This changes {string.Join(" and ", relabelled)}. The numbers stay the same, they are not converted.\n\nContinue?"))
+        {
+            Refresh();
+            return;
+        }
+        Db.SetCurrencies(main, second);
+        Refresh();
+    }
 
     // ---------- Project ----------
     public void OpenProject(string path)
@@ -113,6 +251,9 @@ public partial class MainViewModel : ObservableObject
         Db = db;
         HasProject = true;
         WindowTitle = $"{db.ProjectName} – {AppName}";
+        ProjectName = db.ProjectName;
+        ClosePanel();
+        ShowOrders(OrderFilter.Open);
         AppSettings.LastProject = db.FilePath;
         AppSettings.RecentProjects.Touch(db.FilePath);
         Refresh();
@@ -124,6 +265,8 @@ public partial class MainViewModel : ObservableObject
         Db = null;
         HasProject = false;
         WindowTitle = AppName;
+        ProjectName = "";
+        ClosePanel();
         _orders.Clear();
         Refresh();
     }
@@ -197,8 +340,10 @@ public partial class MainViewModel : ObservableObject
         if (ModelWithFileName(sourcePath) is { } other && other.Id != m.Id)
             throw new InvalidOperationException($"The model \"{other.Name}\" already uses a file with this name.");
         var now = DateTime.Now;
+        var number = ModelVersions(m).Select(v => v.Number).Append(m.Version).Max() + 1;
         ArchiveCurrentModel(m, now);
         var target = CopyIntoProject(sourcePath, "Models");
+        m.Version = number;
         m.Path = Path.GetRelativePath(Db!.ProjectFolder, target);
         m.UpdatedAt = now;
         Db.SaveModel(m);
@@ -218,6 +363,7 @@ public partial class MainViewModel : ObservableObject
         ArchiveCurrentModel(m, now);
         Db!.DeleteModelVersion(version.Id);
         m.Path = version.Path;
+        m.Version = version.Number;
         m.UpdatedAt = now;
         Db.SaveModel(m);
         PruneModelVersions(m);
@@ -259,6 +405,7 @@ public partial class MainViewModel : ObservableObject
             ModelId = m.Id,
             Path = Path.GetRelativePath(Db.ProjectFolder, archived),
             LoadedAt = m.UpdatedAt,
+            Number = m.Version,
             ReplacedAt = now,
         });
     }
@@ -301,17 +448,31 @@ public partial class MainViewModel : ObservableObject
         AllPeople = Db?.GetPeople() ?? new List<Person>();
         var today = Today;
 
-        Stats = Dashboard.Compute(_orders, today);
-        Reset(UrgentOrders, Dashboard.UrgentOrOverdue(_orders, today).Select(o => new WorkOrderRow(o, today)));
-        Reset(UpcomingRecurring, Dashboard.UpcomingRecurring(_orders, today, 30).Select(o => new WorkOrderRow(o, today)));
-        RebuildAssigneeFilters();
-        ApplyOrderFilter();
-        People.Refresh();
+        ProjectCurrencies = Db?.GetCurrencies() ?? new ProjectCurrencies(Currencies.Default, null);
+        Stats = Dashboard.Compute(_orders, today, ProjectCurrencies.Second);
+        foreach (var name in CurrencyProperties) OnPropertyChanged(name);
+        Reset(UrgentOrders, Dashboard.UrgentOrOverdue(_orders, today).Select(Row));
+        Reset(UpcomingRecurring, Dashboard.UpcomingRecurring(_orders, today, 30).Select(Row));
         Documents.Refresh();
+        var panel = PanelOrder?.Order.Id;
+        _filtering = true; // rebuilding the drop-down empties it for a moment
+        RebuildAssigneeFilters();
+        _filtering = false;
+        ApplyOrderFilter();
+        PanelOrder = panel is { } id && _orders.FirstOrDefault(o => o.Id == id) is { } shown ? Row(shown) : null;
+        People.Refresh();
         OnPropertyChanged(nameof(KnownLocations));
         OnPropertyChanged(nameof(KnownEquipment));
         DataChanged?.Invoke();
     }
+
+    private static readonly string[] CurrencyProperties =
+    {
+        nameof(ProjectCurrencies), nameof(CurrencyButtonText), nameof(CostThisMonthText), nameof(SecondCostText),
+        nameof(MainCurrencies), nameof(SecondCurrencies), nameof(MainCurrency), nameof(UseSecondCurrency), nameof(SecondCurrency),
+    };
+
+    public WorkOrderRow Row(WorkOrder o) => new(o, Today, ProjectCurrencies);
 
     private void RebuildAssigneeFilters()
     {
@@ -327,30 +488,65 @@ public partial class MainViewModel : ObservableObject
                          ?? AssigneeFilter.All;
     }
 
+    private static bool InFilter(WorkOrder o, OrderFilter f, DateTime today) => f switch
+    {
+        OrderFilter.Open => o.IsOpen,
+        OrderFilter.Overdue => o.IsOverdue(today),
+        OrderFilter.Reported => o.Status == WorkOrderStatus.Reported,
+        OrderFilter.InProgress => o.Status == WorkOrderStatus.InProgress,
+        OrderFilter.Waiting => o.Status == WorkOrderStatus.Waiting,
+        OrderFilter.Done => !o.IsOpen,
+        OrderFilter.Urgent => o.IsOpen && o.Priority == Priority.Urgent,
+        OrderFilter.DueSoon => Dashboard.IsDueSoon(o, today),
+        OrderFilter.DoneThisMonth => Dashboard.IsDoneThisMonth(o, today),
+        OrderFilter.Recurring => o.IsOpen && o.Recurrence.IsSet,
+        _ => true,
+    };
+
+    private bool _filtering;
+
     private void ApplyOrderFilter()
     {
+        if (_filtering) return;
         var today = Today;
-        var f = StatusFilter?.Value ?? FilterOpen;
         var who = AssigneeFilter ?? AssigneeFilter.All;
-        var list = _orders.Where(o =>
-            (f switch
-            {
-                FilterOpen => o.IsOpen,
-                FilterAll => true,
-                FilterRecurring => o.IsOpen && o.Recurrence.IsSet,
-                _ => (int)o.Status == f,
-            })
-            && who.Matches(o)
-            && Dashboard.Matches(o, Search));
-        Reset(Orders, Dashboard.Sort(list, today).Select(o => new WorkOrderRow(o, today)));
+        var type = TypeFilter?.Value;
+        // The counts on the buttons follow the search and the two lists next to it
+        var found = _orders.Where(o => who.Matches(o) && (type is null || o.Type == type) && Dashboard.Matches(o, Search)).ToList();
+        foreach (var chip in OrderChips)
+        {
+            chip.Count = found.Count(o => InFilter(o, chip.Filter, today));
+            chip.IsSelected = chip.Filter == OrderFilter;
+            chip.IsShown = !chip.IsExtra || chip.IsSelected;
+        }
+        var selected = PanelOrder?.Order.Id;
+        Reset(Orders, Dashboard.Sort(found.Where(o => InFilter(o, OrderFilter, today)), today).Select(Row));
+        SelectedOrder = Orders.FirstOrDefault(r => r.Order.Id == selected);
+        if (SelectedOrder is null) PanelOrder = null;
     }
 
-    /// <summary>Shows the orders of one company or person on the orders tab.</summary>
-    public void FilterOrdersBy(long? companyId, long? personId)
+    /// <summary>Shows orders on the orders tab, without the search and the other filters.</summary>
+    public void ShowOrders(OrderFilter filter, long? companyId = null, long? personId = null)
     {
-        StatusFilter = StatusFilters[1];
+        _filtering = true;
         Search = "";
+        TypeFilter = TypeFilters[0];
+        OrderFilter = filter;
         AssigneeFilter = AssigneeFilters.FirstOrDefault(f => f.CompanyId == companyId && f.PersonId == personId && !f.Unassigned) ?? AssigneeFilter.All;
+        _filtering = false;
+        ApplyOrderFilter();
+    }
+
+    /// <summary>Shows the orders of one company or person on the orders tab, also the done ones.</summary>
+    public void FilterOrdersBy(long? companyId, long? personId) => ShowOrders(OrderFilter.All, companyId, personId);
+
+    /// <summary>Changes only the status; returns the next order of the series if this completed a recurring one.</summary>
+    public WorkOrder? SetStatus(WorkOrder order, WorkOrderStatus status)
+    {
+        if (order.Status == status) return null;
+        var o = order.Clone();
+        o.Status = status;
+        return SaveOrder(o);
     }
 
     internal static void Reset<T>(ObservableCollection<T> target, IEnumerable<T> items)
@@ -422,13 +618,13 @@ public partial class MainViewModel : ObservableObject
         }
 
         var sb = new StringBuilder();
-        sb.AppendLine("Number;Title;Type;Priority;Status;Location;Equipment;Description;Due;Repeats;Company;Person;Cost;Created;Completed;Model elements;GlobalIds;Note");
+        sb.AppendLine("Number;Title;Type;Priority;Status;Location;Equipment;Description;Due;Repeats;Company;Person;Cost;Currency;Created;Completed;Model elements;GlobalIds;Note");
         foreach (var o in _orders.OrderBy(o => o.Number))
         {
             sb.AppendLine(string.Join(";", new object?[]
             {
                 o.Number, o.Title, Labels.Of(o.Type), Labels.Of(o.Priority), Labels.Of(o.Status), o.Location, o.Equipment,
-                o.Description, o.DueDate, o.Recurrence.IsSet ? o.Recurrence.ToString() : "", o.CompanyName, o.PersonName, o.Cost,
+                o.Description, o.DueDate, o.Recurrence.IsSet ? o.Recurrence.ToString() : "", o.CompanyName, o.PersonName, o.Cost, o.Cost is null ? "" : ProjectCurrencies.Of(o),
                 o.CreatedAt, o.CompletedAt, string.Join(", ", o.Elements.Select(e => e.Name ?? e.Guid)),
                 string.Join(", ", o.Elements.Select(e => e.Guid)), o.Note,
             }.Select(Q)));

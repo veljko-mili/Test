@@ -77,15 +77,16 @@ internal static class DocumentUi
         catch (Exception) { /* nothing to do */ }
     }
 
-    /// <summary>Icon for a file type.</summary>
-    public static string Icon(string name) => Path.GetExtension(name).ToLowerInvariant() switch
+    /// <summary>The short name of a file type, shown as a coloured tag.</summary>
+    public static string Kind(string name) => Path.GetExtension(name).ToLowerInvariant() switch
     {
-        ".pdf" => "📕",
-        ".doc" or ".docx" or ".rtf" or ".odt" or ".txt" => "📘",
-        ".xls" or ".xlsx" or ".csv" or ".ods" => "📗",
-        ".jpg" or ".jpeg" or ".png" or ".bmp" or ".gif" or ".tif" or ".tiff" or ".heic" or ".webp" => "🖼",
-        ".dwg" or ".dxf" => "📐",
-        ".zip" or ".rar" or ".7z" => "🗜",
-        _ => "📄",
+        ".pdf" => "PDF",
+        ".doc" or ".docx" or ".rtf" or ".odt" => "DOC",
+        ".xls" or ".xlsx" or ".csv" or ".ods" => "XLS",
+        ".jpg" or ".jpeg" or ".png" or ".bmp" or ".gif" or ".tif" or ".tiff" or ".heic" or ".webp" => "IMG",
+        ".dwg" or ".dxf" => "DWG",
+        ".zip" or ".rar" or ".7z" => "ZIP",
+        ".txt" => "TXT",
+        _ => "FILE",
     };
 }

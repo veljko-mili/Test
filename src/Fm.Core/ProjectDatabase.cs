@@ -215,7 +215,14 @@ public sealed class ProjectDatabase : IDisposable
 
     /// <summary>v6: an order's cost can be in the project's second currency (null = the main one).</summary>
     private void MigrateToV6(SqliteTransaction tx) =>
-        _conn.Execute("ALTER TABLE work_orders ADD COLUMN Currency TEXT", transaction: tx);
+        _conn.Execute("""
+            ALTER TABLE work_orders ADD COLUMN Currency TEXT;
+            ALTER TABLE models ADD COLUMN Version INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE model_versions ADD COLUMN Number INTEGER NOT NULL DEFAULT 1;
+            UPDATE model_versions SET Number = (SELECT COUNT(*) FROM model_versions v WHERE v.ModelId = model_versions.ModelId
+                AND (v.ReplacedAt < model_versions.ReplacedAt OR (v.ReplacedAt = model_versions.ReplacedAt AND v.Id <= model_versions.Id)));
+            UPDATE models SET Version = 1 + (SELECT COUNT(*) FROM model_versions v WHERE v.ModelId = models.Id);
+            """, transaction: tx);
 
     private static string ModelName(string path) => Path.GetFileNameWithoutExtension(path.Replace('\\', '/'));
 
@@ -671,11 +678,11 @@ public sealed class ProjectDatabase : IDisposable
         if (m.UpdatedAt == default) m.UpdatedAt = m.AddedAt;
         if (m.Id == 0)
             m.Id = _conn.ExecuteScalar<long>("""
-                INSERT INTO models (Name, Path, AddedAt, UpdatedAt, Visible) VALUES (@Name, @Path, @AddedAt, @UpdatedAt, @Visible);
+                INSERT INTO models (Name, Path, AddedAt, UpdatedAt, Visible, Version) VALUES (@Name, @Path, @AddedAt, @UpdatedAt, @Visible, @Version);
                 SELECT last_insert_rowid();
                 """, m);
         else
-            _conn.Execute("UPDATE models SET Name=@Name, Path=@Path, AddedAt=@AddedAt, UpdatedAt=@UpdatedAt, Visible=@Visible WHERE Id=@Id", m);
+            _conn.Execute("UPDATE models SET Name=@Name, Path=@Path, AddedAt=@AddedAt, UpdatedAt=@UpdatedAt, Visible=@Visible, Version=@Version WHERE Id=@Id", m);
         return m;
     }
 
@@ -688,7 +695,7 @@ public sealed class ProjectDatabase : IDisposable
     public ModelVersion AddModelVersion(ModelVersion v)
     {
         v.Id = _conn.ExecuteScalar<long>("""
-            INSERT INTO model_versions (ModelId, Path, LoadedAt, ReplacedAt) VALUES (@ModelId, @Path, @LoadedAt, @ReplacedAt);
+            INSERT INTO model_versions (ModelId, Path, LoadedAt, ReplacedAt, Number) VALUES (@ModelId, @Path, @LoadedAt, @ReplacedAt, @Number);
             SELECT last_insert_rowid();
             """, v);
         return v;

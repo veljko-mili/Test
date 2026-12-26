@@ -736,6 +736,7 @@ public partial class ModelView
     {
         bool plan = PlanViewButton.IsChecked == true;
         PlanBar.Visibility = plan ? Visibility.Visible : Visibility.Collapsed;
+        FitToolbar();
         PlanCutBox.Text = PlanCutHeight.ToString("0.00");
         Viewport.Orthographic = plan;
         Viewport.IsRotationEnabled = !plan;

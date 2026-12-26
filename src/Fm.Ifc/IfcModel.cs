@@ -117,7 +117,7 @@ public sealed class IfcModel : IDisposable
     public ElementInfo? Find(int label)
     {
         if (Elements.TryGetValue(label, out var e)) return e;
-        return Entity(label) is IIfcProduct p ? Info(p, LabelOffset) : null;
+        return Entity(label) is IIfcProduct p ? Info(p, LabelOffset, null) : null;
     }
 
     /// <summary>The entity of an (offset) element label, or null when the label is not of this file.</summary>
@@ -133,18 +133,39 @@ public sealed class IfcModel : IDisposable
         "IFCOPENINGELEMENT", "IFCANNOTATION", "IFCGRID", "IFCVIRTUALELEMENT",
     };
 
-    private static ElementInfo Info(IIfcProduct p, int offset) => new()
+    private static ElementInfo Info(IIfcProduct p, int offset, Dictionary<int, string>? flowTypes) => new()
     {
         Label = offset + p.EntityLabel,
         GlobalId = p.GlobalId.ToString() ?? "",
         Name = p.Name?.ToString() ?? "",
         IfcType = p.ExpressType.ExpressNameUpper,
-        Category = Categories.Of(p.ExpressType.ExpressNameUpper),
+        Category = Categories.Of(p.ExpressType.ExpressNameUpper, flowTypes is null ? TypeOf(p) : flowTypes.GetValueOrDefault(p.EntityLabel)),
         Tag = (p as IIfcElement)?.Tag?.ToString(),
     };
 
+    /// <summary>
+    /// IFC2x3 has one type for pipes, ducts and cable trays (IfcFlowSegment); only their type object tells them apart.
+    /// The type names of those elements by label, read once (asking each element for its type is slow in a large file).
+    /// </summary>
+    private static Dictionary<int, string> FlowTypes(IfcStore store)
+    {
+        var map = new Dictionary<int, string>();
+        foreach (var r in store.Instances.OfType<IIfcRelDefinesByType>())
+        {
+            if (r.RelatingType is not { } type) continue;
+            var name = type.ExpressType.ExpressNameUpper;
+            foreach (var o in r.RelatedObjects)
+                if (Categories.IsGenericFlow(o.ExpressType.ExpressNameUpper)) map[o.EntityLabel] = name;
+        }
+        return map;
+    }
+
+    private static string? TypeOf(IIfcProduct p) => Categories.IsGenericFlow(p.ExpressType.ExpressNameUpper)
+        ? p.IsTypedBy.Select(r => r.RelatingType).FirstOrDefault()?.ExpressType.ExpressNameUpper : null;
+
     private static (List<StoreyNode>, Dictionary<int, ElementInfo>) BuildTree(IfcStore store, int offset)
     {
+        var flowTypes = FlowTypes(store);
         var elements = new Dictionary<int, ElementInfo>();
         var placed = new HashSet<int>();
         var storeys = new List<(string Name, double Elevation, List<ElementInfo> Items)>();
@@ -152,7 +173,7 @@ public sealed class IfcModel : IDisposable
         foreach (var s in store.Instances.OfType<IIfcBuildingStorey>())
         {
             var items = new List<ElementInfo>();
-            CollectContained(s, items, placed, elements, offset);
+            CollectContained(s, items, placed, elements, offset, flowTypes);
             var name = s.Name?.ToString();
             if (string.IsNullOrWhiteSpace(name)) name = s.LongName?.ToString();
             if (string.IsNullOrWhiteSpace(name)) name = $"Level #{s.EntityLabel}";
@@ -166,7 +187,7 @@ public sealed class IfcModel : IDisposable
         {
             if (placed.Contains(p.EntityLabel) || p is IIfcSpatialStructureElement and not IIfcSpace and not IIfcSite) continue;
             if (p.Representation is null || SkipTypes.Contains(p.ExpressType.ExpressNameUpper)) continue;
-            var info = Info(p, offset);
+            var info = Info(p, offset, flowTypes);
             elements[info.Label] = info;
             rest.Add(info);
         }
@@ -180,12 +201,13 @@ public sealed class IfcModel : IDisposable
         return (tree, elements);
     }
 
-    private static void CollectContained(IIfcSpatialElement spatial, List<ElementInfo> items, HashSet<int> placed, Dictionary<int, ElementInfo> elements, int offset)
+    private static void CollectContained(IIfcSpatialElement spatial, List<ElementInfo> items, HashSet<int> placed, Dictionary<int, ElementInfo> elements, int offset,
+        Dictionary<int, string> flowTypes)
     {
         void Add(IIfcProduct p)
         {
             if (SkipTypes.Contains(p.ExpressType.ExpressNameUpper) || !placed.Add(p.EntityLabel)) return;
-            var info = Info(p, offset);
+            var info = Info(p, offset, flowTypes);
             elements[info.Label] = info;
             items.Add(info);
             // Parts of assemblies (e.g. curtain walls, stairs)
@@ -198,7 +220,7 @@ public sealed class IfcModel : IDisposable
         foreach (var child in spatial.IsDecomposedBy.SelectMany(r => r.RelatedObjects).OfType<IIfcSpatialElement>())
         {
             if (child is IIfcSpace space) Add(space);
-            CollectContained(child, items, placed, elements, offset);
+            CollectContained(child, items, placed, elements, offset, flowTypes);
         }
     }
 

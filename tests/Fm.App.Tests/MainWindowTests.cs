@@ -426,6 +426,38 @@ public class MainWindowTests
         Assert.Equal(3, vm.Orders.Count); // water leak, light bulbs, fire extinguishers
         vm.FilterOrdersBy(null, null);
 
+
+        // Chips: the numbers and what they show; an order in the side panel; its status
+        Assert.Equal(5, vm.AllOrders.Count - 1);
+        var overdue = vm.OrderChips.Single(c => c.Filter == OrderFilter.Overdue);
+        Assert.Equal(1, overdue.Count);
+        vm.ShowOrders(OrderFilter.Overdue);
+        Assert.Equal("Water leak in the toilet", Assert.Single(vm.Orders).Title);
+        vm.SelectedOrder = vm.Orders[0];
+        Pump(300);
+        Assert.NotNull(vm.PanelOrder);
+        Screenshot((FrameworkElement)w.Content, "02-orders-panel");
+        vm.SetStatus(vm.Orders[0].Order, WorkOrderStatus.InProgress);
+        Pump();
+        Assert.Equal(WorkOrderStatus.InProgress, vm.AllOrders.Single(o => o.Title == "Water leak in the toilet").Status);
+        vm.ClosePanel();
+        vm.ShowOrders(OrderFilter.Open);
+
+        // Currency: one by default; with a second one both sums are on the Overview
+        Assert.False(vm.UseSecondCurrency);
+        vm.MainCurrency = "RSD";
+        vm.UseSecondCurrency = true;
+        Assert.Equal("EUR", vm.SecondCurrency);
+        Assert.Equal("RSD + EUR", vm.CurrencyButtonText);
+        Assert.Contains("18", vm.CostThisMonthText);
+        Assert.EndsWith("RSD", vm.CostThisMonthText);
+        w.Tabs.SelectedItem = w.OverviewTab; Pump(300);
+        Screenshot((FrameworkElement)w.Content, "01-overview-currencies");
+        w.CurrencyPopup.IsOpen = true; Pump(300);
+        Screenshot((FrameworkElement)w.CurrencyPopup.Child, "01-currency-popup");
+        w.CurrencyPopup.IsOpen = false;
+        vm.UseSecondCurrency = false;
+
         w.Tabs.SelectedItem = w.PeopleTab; Pump();
         Assert.Equal(2, vm.People.Companies.Count);
         Screenshot((FrameworkElement)w.Content, "03-people");
@@ -638,6 +670,29 @@ public class MainWindowTests
             Assert.Equal(Visibility.Collapsed, mv.HiddenStatus.Visibility);
             mv.ClearSelection_ForTests();
 
+            // The tree by category; the eye hides a whole category and shows it again
+            mv.SetTreeMode(byCategory: true);
+            Pump(300);
+            var roots = ((System.Collections.IEnumerable)mv.Tree.ItemsSource).Cast<TreeNodeVm>().ToList();
+            var windows = roots.Single(n => n.Name == "Windows");
+            Assert.Equal(model.Elements.Values.Count(e => e.Category == "Windows"), windows.Count);
+            windows.IsExpanded = true;
+            mv.ToggleHidden(windows);
+            Assert.True(windows.IsHidden);
+            Assert.All(windows.Descendants().Where(n => n.CanHide), n => Assert.True(n.IsHidden));
+            Assert.True(mv.VisiblePartCount < shownBefore);
+            Assert.Equal("1 category hidden", mv.HiddenRun.Text);
+            Pump(400);
+            Screenshot((FrameworkElement)w.Content, "15-category-hidden");
+            mv.ToggleHidden(windows.Children[0]); // one level of it is shown again
+            Assert.False(windows.IsHidden);
+            mv.ToggleHidden(windows.Children[0]);
+            mv.ToggleHidden(windows);
+            Assert.False(windows.IsHidden);
+            Assert.Equal(shownBefore, mv.VisiblePartCount);
+            Assert.Equal(Visibility.Collapsed, mv.HiddenStatus.Visibility);
+            mv.SetTreeMode(byCategory: false);
+
             // Sections: one placed by a click on the house, one across Y; the selected one is blue, arrows keep their size
             mv.FitSmart();
             Pump(500);
@@ -840,7 +895,7 @@ public class MainWindowTests
             od2.Close();
             vm.SaveOrder(savedLeak!);
             Assert.Equal(2, docs.ForOrder(leak.Id).Count);
-            Assert.Equal($"#{leak.Number}", docs.Row(Doc(warrantyId)).OrdersText);
+            Assert.Equal($"{leak.Number}", docs.Row(Doc(warrantyId)).OrdersText);
 
             // The element's Properties show its documents
             w.Tabs.SelectedItem = w.ModelTab;
@@ -857,9 +912,11 @@ public class MainWindowTests
             docs.Search = "warranty";
             Assert.Single(docs.Documents);
             docs.Search = "";
-            docs.ExpiringOnly = true;
-            Assert.Equal(2, docs.Documents.Count);
-            docs.ExpiringOnly = false;
+            docs.Filter = DocumentFilter.Expiring;
+            Assert.Single(docs.Documents);
+            docs.Filter = DocumentFilter.Expired;
+            Assert.Single(docs.Documents);
+            docs.Filter = DocumentFilter.All;
             Assert.Equal(5, docs.Documents.Count);
 
             // Folders: new, move, rename, delete (documents go to Other)
@@ -1069,6 +1126,27 @@ public class MainWindowTests
         Pump(300);
         Assert.True(w.StartCards[0].Pinned);
         Screenshot((FrameworkElement)w.Content, "14-start-projects");
+
+        // A picture of your own on the card, and back to the picture of the model
+        var picture = Path.Combine(folder, "own picture.png");
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(new WriteableBitmap(40, 20, 96, 96, PixelFormats.Bgr32, null)));
+        using (var fs = File.Create(picture)) enc.Save(fs);
+        ProjectCard.SetOwnPicture(project, picture);
+        Assert.NotNull(ProjectCard.OwnPicture(project));
+        ProjectCard.RemoveOwnPicture(project);
+        Assert.Null(ProjectCard.OwnPicture(project));
+
+        // The size of a small laptop screen
+        vm.OpenProject(project);
+        w.Width = 1280; w.Height = 720;
+        foreach (var (tab, name) in new[] { (w.OverviewTab, "overview"), (w.OrdersTab, "orders"), (w.PeopleTab, "people"), (w.DocumentsTab, "documents") })
+        {
+            w.Tabs.SelectedItem = tab;
+            Pump(300);
+            Screenshot((FrameworkElement)w.Content, "30-small-" + name);
+        }
+        vm.CloseProject();
 
         w.Close();
         vm.CloseProject();

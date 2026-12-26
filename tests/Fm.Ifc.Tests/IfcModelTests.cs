@@ -69,6 +69,42 @@ public class IfcModelTests
         Assert.Equal("Walls", Categories.Of("IFCWALLSTANDARDCASE"));
         Assert.Equal("IfcTendon", Categories.Of("IFCTENDON"));
     }
+
+    [Fact]
+    public void Pipes_and_ducts_of_an_ifc2x3_file_are_told_apart_by_their_type()
+    {
+        static string Guid22(int n) => n.ToString().PadLeft(22, '0');
+        var lines = new List<string>();
+        int id = 0;
+        int Add(string text) { lines.Add($"#{++id}={text};"); return id; }
+        int storey = Add($"IFCBUILDINGSTOREY('{Guid22(1)}',$,'Ground floor',$,$,$,$,$,.ELEMENT.,0.)");
+        var parts = new List<int>();
+        void Element(string entity, string? type, string predefined)
+        {
+            int e = Add($"{entity}('{Guid22(100 + id)}',$,'{type ?? "none"}',$,$,$,$,$)");
+            parts.Add(e);
+            if (type is null) return;
+            int t = Add($"{type}('{Guid22(100 + id)}',$,'Type',$,$,$,$,$,$,.{predefined}.)");
+            Add($"IFCRELDEFINESBYTYPE('{Guid22(100 + id)}',$,$,$,(#{e}),#{t})");
+        }
+        Element("IFCFLOWSEGMENT", "IFCPIPESEGMENTTYPE", "RIGIDSEGMENT");
+        Element("IFCFLOWSEGMENT", "IFCDUCTSEGMENTTYPE", "RIGIDSEGMENT");
+        Element("IFCFLOWSEGMENT", null, "");
+        Element("IFCFLOWFITTING", "IFCPIPEFITTINGTYPE", "BEND");
+        Element("IFCFLOWFITTING", "IFCDUCTFITTINGTYPE", "BEND");
+        Add($"IFCRELCONTAINEDINSPATIALSTRUCTURE('{Guid22(2)}',$,$,$,({string.Join(",", parts.Select(p => "#" + p))}),#{storey})");
+        var file = Path.Combine(Path.GetTempPath(), $"flow-{Guid.NewGuid():N}.ifc");
+        File.WriteAllText(file, "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','2026-01-01T00:00:00',(''),(''),'','','');\n"
+            + "FILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n" + string.Join("\n", lines) + "\nENDSEC;\nEND-ISO-10303-21;\n");
+        try
+        {
+            using var model = IfcModel.Open(file);
+            var level = Assert.Single(model.Tree);
+            Assert.Equal(new[] { "Duct fittings", "Ducts", "MEP segments", "Pipe fittings", "Pipes" },
+                level.Categories.Select(c => c.Name).OrderBy(n => n, StringComparer.Ordinal));
+        }
+        finally { File.Delete(file); }
+    }
 }
 
 public class GeometryTests

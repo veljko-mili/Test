@@ -16,7 +16,7 @@ public partial class ModelView
     private IReadOnlyList<PropertyGroup> _shownGroups = Array.Empty<PropertyGroup>();
 
     /// <summary>A row of a model's earlier versions.</summary>
-    public sealed record VersionRow(ModelVersion Version, string Title, string Sub);
+    public sealed record VersionRow(ModelVersion Version, string Title, string Date, string Sub);
 
     /// <summary>A model's card in the Models tab.</summary>
     public sealed class ModelRow
@@ -27,6 +27,10 @@ public partial class ModelView
         public bool Visible => Info.Visible;
         public string FileText { get; init; } = "";
         public string InfoText { get; init; } = "";
+        /// <summary>Everything else that is known about the file (tooltip).</summary>
+        public string DetailsText { get; init; } = "";
+        /// <summary>The card with its buttons and earlier versions; a click opens another one.</summary>
+        public bool IsOpen { get; init; }
         public Visibility RevitWarning { get; init; } = Visibility.Collapsed;
         public string SkippedText { get; init; } = "";
         public IReadOnlyList<ElementInfo> Skipped { get; init; } = Array.Empty<ElementInfo>();
@@ -90,7 +94,6 @@ public partial class ModelView
     {
         var models = _vm?.Models ?? new();
         NoModelPanel.Visibility = models.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        AddModelButton.Visibility = models.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         SeveralModelsNote.Visibility = models.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         NoRevitNote.Visibility = Focused is { } fe && SummaryOf(fe.Label) is { HasRevitParameters: false } ? Visibility.Visible : Visibility.Collapsed;
         if (_vm is null || models.Count == 0)
@@ -99,23 +102,27 @@ public partial class ModelView
             return;
         }
         bool loading = _loadCts is { IsCancellationRequested: false } && Progress.Visibility == Visibility.Visible;
+        if (models.All(m => m.Id != _openModel)) _openModel = models[0].Id;
         ModelCards.ItemsSource = models.Select(info =>
         {
             var loaded = _files.FirstOrDefault(f => f.Info.Id == info.Id);
             var path = _vm.ProjectPath(info.Path);
             var file = path is not null ? new FileInfo(path) : null;
             var lines = new List<string>();
+            var details = new List<string>();
+            if (file is { Exists: true }) details.Add($"{file.Name} · {FileSize(file.Length)}");
             if (loaded is null) lines.Add(loading ? "Loading…"
                 : _failed.TryGetValue(info.Id, out var why) ? "The file could not be read: " + why
                 : file is { Exists: true } ? "Not loaded." : "Not loaded: the file is missing.");
             else if (loaded.Summary is { } s)
             {
-                lines.Add($"{s.Schema.ToUpperInvariant()} · {(string.IsNullOrWhiteSpace(s.Application) ? "unknown application" : s.Application)}");
-                lines.Add($"{Plural(s.Elements, "element")} · {Plural(s.Levels, "level")}");
+                details.Add($"{s.Schema.ToUpperInvariant()} · {(string.IsNullOrWhiteSpace(s.Application) ? "unknown application" : s.Application)}");
+                details.Add(Plural(s.Levels, "level"));
+                lines.Add($"{Plural(s.Elements, "element")} · version {info.Version}");
             }
-            else lines.Add($"{Plural(loaded.Model.Elements.Count, "element")}");
+            else lines.Add($"{Plural(loaded.Model.Elements.Count, "element")} · version {info.Version}");
             if (loaded is { GeometryError: not null } || loaded?.Geometry is { Meshes.Count: 0 }) lines.Add("3D not available: " + (loaded.GeometryError ?? "no 3D geometry"));
-            lines.Add($"Added {info.AddedAt:d}");
+            details.Add($"Added {Look.Date(info.AddedAt)} · updated {Look.When(info.UpdatedAt, DateTime.Now)}");
 
             var skipped = loaded is null ? new List<ElementInfo>() : SkippedElementsOf(loaded);
             int shapes = loaded?.Geometry?.SkippedShapes ?? 0;
@@ -125,17 +132,19 @@ public partial class ModelView
                 Info = info,
                 File = loaded,
                 FileText = file is { Exists: true }
-                    ? $"{file.Name} · {FileSize(file.Length)} · updated {info.UpdatedAt:g}"
+                    ? file.Name
                     : $"{info.Path} · the file is missing",
                 InfoText = string.Join("\n", lines),
+                DetailsText = string.Join("\n", details),
+                IsOpen = info.Id == _openModel,
                 RevitWarning = loaded?.Summary is { HasRevitParameters: false } ? Visibility.Visible : Visibility.Collapsed,
                 SkippedVisibility = shapes > 0 ? Visibility.Visible : Visibility.Collapsed,
                 SkippedText = shapes == 0 ? "" :
                     $"3D: {Plural(shapes, "shape")} could not be built" + (skipped.Count > 0 ? $"; {(skipped.Count == 1 ? "this element is" : "these elements are")} incomplete:" : "."),
                 Skipped = skipped,
                 Versions = versions.Select(v => new VersionRow(v,
-                    $"Loaded {v.LoadedAt:g}",
-                    $"replaced {v.ReplacedAt:g} · {Path.GetFileName(v.Path)}" + (File.Exists(_vm.ProjectPath(v.Path)) ? "" : " · missing"))).ToList(),
+                    $"Version {v.Number}", Look.Date(v.LoadedAt),
+                    $"Loaded {Look.When(v.LoadedAt, DateTime.Now)} · replaced {Look.When(v.ReplacedAt, DateTime.Now)} · {Path.GetFileName(v.Path)}" + (File.Exists(_vm.ProjectPath(v.Path)) ? "" : " · missing"))).ToList(),
             };
         }).ToList();
     }
@@ -173,14 +182,29 @@ public partial class ModelView
             if (Window.GetWindow(this)?.Content is not FrameworkElement top) return;
             var area = Viewport.TransformToAncestor(top).TransformBounds(ThumbnailArea());
             var full = new System.Windows.Media.Imaging.RenderTargetBitmap((int)top.ActualWidth, (int)top.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            // Only the model: without the grid lines and everything that lies over the view
+            var over = new FrameworkElement[] { Cube, HintText, SectionOverlay, StatsPanel, WalkBanner, SelectOverlay };
+            var opacity = over.Select(x => x.Opacity).ToList();
+            bool grids = _root.Children.Remove(_grids);
+            if (grids) SyncDisplayLayers();
+            foreach (var x in over) x.Opacity = 0;
             ShowDirectXSnapshot(true);
             try { full.Render(top); }
-            finally { ShowDirectXSnapshot(false); }
+            finally
+            {
+                ShowDirectXSnapshot(false);
+                for (int i = 0; i < over.Length; i++) over[i].Opacity = opacity[i];
+                if (grids)
+                {
+                    _root.Children.Add(_grids);
+                    SyncDisplayLayers();
+                }
+            }
             var crop = new Int32Rect((int)Math.Max(0, area.X), (int)Math.Max(0, area.Y),
                 (int)Math.Min(area.Width, top.ActualWidth - Math.Max(0, area.X)), (int)Math.Min(area.Height, top.ActualHeight - Math.Max(0, area.Y)));
             if (crop.Width < 50 || crop.Height < 50) return;
             var rtb = new System.Windows.Media.Imaging.TransformedBitmap(
-                new System.Windows.Media.Imaging.CroppedBitmap(full, crop), new ScaleTransform(Math.Min(1, 560.0 / crop.Width), Math.Min(1, 560.0 / crop.Width)));
+                new System.Windows.Media.Imaging.CroppedBitmap(full, crop), new ScaleTransform(Math.Min(1, 720.0 / crop.Width), Math.Min(1, 720.0 / crop.Width)));
             var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
             enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
             var file = ProjectCardThumbnail(db.FilePath);
@@ -207,8 +231,8 @@ public partial class ModelView
         }
         r.Intersect(view);
         if (r.IsEmpty || r.Width < 10 || r.Height < 10) return view;
-        r.Inflate(r.Width * 0.08, r.Height * 0.08);
-        const double aspect = 280.0 / 130.0; // the picture on a card
+        r.Inflate(r.Width * 0.03, r.Height * 0.03);
+        const double aspect = 328.0 / 178.0; // the picture on a card
         if (r.Width / r.Height < aspect) r.Inflate((r.Height * aspect - r.Width) / 2, 0);
         else r.Inflate(0, (r.Width / aspect - r.Height) / 2);
         // Keep it inside the view (moving it in, then cutting what is still outside)
@@ -252,6 +276,18 @@ public partial class ModelView
         RefreshModelPanel();
     }
 
+    /// <summary>The model whose card shows the buttons and earlier versions.</summary>
+    private long _openModel;
+
+    private void ModelCard_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: ModelRow { IsOpen: false } row }) return;
+        _openModel = row.Info.Id;
+        RefreshModelPanel();
+    }
+
+    private void CardMore_Click(object sender, RoutedEventArgs e) => Look.OpenMenu(sender);
+
     private void ModelVisible_Click(object sender, RoutedEventArgs e)
     {
         if (sender is CheckBox { Tag: ModelRow row } box) SetModelVisible(row.Info, box.IsChecked == true);
@@ -284,7 +320,7 @@ public partial class ModelView
     private async void RestoreVersion_Click(object sender, RoutedEventArgs e)
     {
         if (_vm is null || sender is not FrameworkElement { Tag: ModelVersion v }) return;
-        if (Ui.Show(Owner, $"Go back to the version loaded {v.LoadedAt:g}?\n\nThe current file is kept as a version, so you can come back to it.",
+        if (Ui.Show(Owner, $"Go back to version {v.Number}, loaded {Look.When(v.LoadedAt, DateTime.Now)}?\n\nThe current file is kept as a version, so you can come back to it.",
                 "Restore version", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         try { _vm.RestoreModelVersion(v); }
         catch (Exception ex)
@@ -396,12 +432,12 @@ public partial class ModelView
             if (hits.Count > 0)
             {
                 sb.AppendLine();
-                sb.AppendLine($"⚠ {Plural(hits.Select(h => h.El.Guid).Distinct().Count(), "removed element")} {(hits.Count == 1 ? "has a work order" : "have work orders")}:");
+                sb.AppendLine($"{Plural(hits.Select(h => h.El.Guid).Distinct().Count(), "removed element")} {(hits.Count == 1 ? "has a work order" : "have work orders")}:");
                 foreach (var (o, oe) in hits.Take(40))
                 {
                     var code = string.IsNullOrEmpty(oe.FmCode) ? "no FM code – the link will point to a missing element"
                         : $"FM code {oe.FmCode} – relinked if an element with this code is in the new model";
-                    sb.AppendLine($"  • #{o.Number} {o.Title}{(o.IsOpen ? "" : " (closed)")}: {oe.Name} ({code})");
+                    sb.AppendLine($"  • {o.Number} {o.Title}{(o.IsOpen ? "" : " (closed)")}: {oe.Name} ({code})");
                 }
                 if (hits.Count > 40) sb.AppendLine($"  … and {hits.Count - 40} more");
             }
@@ -442,9 +478,9 @@ public partial class ModelView
             Height = 560,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ShowInTaskbar = false,
-            Background = Brushes.White,
         };
-        var root = new DockPanel { Margin = new Thickness(14) };
+        if (TryFindResource("Dialog") is Style look) win.Style = look;
+        var root = new DockPanel { Margin = new Thickness(24, 20, 24, 20) };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
         DockPanel.SetDock(buttons, Dock.Bottom);
         var apply = new Button { Content = "Update", IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };

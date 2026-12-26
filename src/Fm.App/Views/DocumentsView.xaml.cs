@@ -33,8 +33,26 @@ public partial class DocumentsView : UserControl
     private Window? Owner => Window.GetWindow(this);
     private DocumentRow? Selected => Vm?.SelectedDocument;
 
-    private void UpdateHint() =>
-        DropHint.Visibility = Vm is { Documents.Count: 0 } vm && vm.Search.Length == 0 && !vm.ExpiringOnly ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>The area under the table where files can be dropped, and the folder column.</summary>
+    private void UpdateHint()
+    {
+        DropHint.Visibility = Vm is { ShowsAll: true } vm && vm.Search.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        DropHintText.Text = $"Drop files here to add them to “{SelectedFolder?.Name ?? DocumentFolder.Other}”";
+        FolderColumn.Visibility = Vm?.ShowsSeveralFolders != false ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ShowAll_Click(object sender, RoutedEventArgs e) => SetFilter(DocumentFilter.All);
+    private void ShowExpiring_Click(object sender, RoutedEventArgs e) => SetFilter(DocumentFilter.Expiring);
+    private void ShowExpired_Click(object sender, RoutedEventArgs e) => SetFilter(DocumentFilter.Expired);
+
+    private void SetFilter(DocumentFilter f)
+    {
+        if (Vm is { } vm) vm.Filter = f;
+        UpdateHint();
+    }
+
+    private void CloseDetails_Click(object sender, RoutedEventArgs e) => DocumentsGrid.UnselectAll();
+    private void More_Click(object sender, RoutedEventArgs e) => Look.OpenMenu(sender);
 
     private void Try(Action action)
     {
@@ -310,7 +328,7 @@ public partial class DocumentsView : UserControl
             if (Vm!.SelectedFolder is { IsAll: false } sel && sel.Folder!.Id != target.Id
                 && Vm.Folders.FirstOrDefault(n => n.Folder?.Id == target.Id) is { } tn) Vm.SelectedFolder = tn;
             Vm.Search = "";
-            Vm.ExpiringOnly = false;
+            Vm.Filter = DocumentFilter.All;
             Vm.SelectedDocument = Vm.Documents.FirstOrDefault(r => r.Document.Id == added[^1].Id);
             if (Vm.SelectedDocument is { } row) DocumentsGrid.ScrollIntoView(row);
         }
@@ -370,27 +388,27 @@ public partial class DocumentsView : UserControl
     private void ShowDetails()
     {
         var r = Selected;
-        NoDocumentText.Visibility = r is null ? Visibility.Visible : Visibility.Collapsed;
         DetailPanel.Visibility = r is null ? Visibility.Collapsed : Visibility.Visible;
         if (r is null || Vm is null) return;
         _loading = true;
         try
         {
             var d = r.Document;
-            DetailIcon.Text = r.Icon;
+            DetailIcon.DataContext = r;
+            DetailStatus.DataContext = r;
+            ClearExpiryButton.Visibility = d.ExpiresAt is null ? Visibility.Collapsed : Visibility.Visible;
             DetailName.Text = d.Name;
             var path = Vm.FullPath(d);
             var size = path is not null && File.Exists(path) ? SizeText(new FileInfo(path).Length) : "file missing";
-            DetailInfo.Text = $"Added {d.AddedAt:d} · {size}\n{d.Path}";
+            DetailInfo.Text = $"{size} · Added {Look.Date(d.AddedAt)}";
+            DetailInfo.ToolTip = d.Path;
             DetailFolder.ItemsSource = Vm.FolderOptions;
             DetailFolder.SelectedItem = Vm.FolderOptions.FirstOrDefault(o => o.Folder.Id == d.FolderId);
             DetailExpires.SelectedDate = d.ExpiresAt;
-            DetailStatus.Text = r.IsExpired ? $"⚠ Expired on {d.ExpiresAt:d}" : r.ExpiresSoon ? $"⚠ {r.StatusText} ({d.ExpiresAt:d})" : "";
-            DetailStatus.Foreground = (System.Windows.Media.Brush)FindResource(r.IsExpired ? "RedBrush" : "OrangeBrush");
             DetailNote.Text = d.Note ?? "";
             DetailElements.ItemsSource = d.Elements.ToList();
             NoElementsText.Visibility = d.Elements.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            ShowInModelButton.IsEnabled = d.Elements.Count > 0;
+            ShowInModelButton.Visibility = d.Elements.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             DetailOrders.ItemsSource = r.Orders;
             NoOrdersText.Visibility = r.Orders.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -466,10 +484,15 @@ public partial class DocumentsView : UserControl
         if (Selected is { Document.Elements.Count: > 0 } r) ShowInModelRequested?.Invoke(r.Document.Elements.Select(x => x.Guid).ToList());
     }
 
+    private void Element_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: OrderElement el }) ShowInModelRequested?.Invoke(new List<string> { el.Guid });
+    }
+
     // ---------- Work orders ----------
     private void Order_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkContentElement { Tag: WorkOrder o }) OpenOrderRequested?.Invoke(o);
+        if (sender is FrameworkElement { Tag: WorkOrder o }) OpenOrderRequested?.Invoke(o);
     }
 
     private void AttachToOrder_Click(object sender, RoutedEventArgs e)

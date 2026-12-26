@@ -3,81 +3,145 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:h="http://helix-toolkit.org/wpf"
              xmlns:dx="http://helix-toolkit.org/wpf/SharpDX"
+             xmlns:l="clr-namespace:Fm.App"
              xmlns:v="clr-namespace:Fm.App.Views"
              xmlns:vm="clr-namespace:Fm.App.ViewModels">
     <UserControl.Resources>
-        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+        <!-- Name on the left, value on the right -->
+        <Style x:Key="ParamName" TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+        </Style>
+        <Style x:Key="ParamRow" TargetType="Border">
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+            <Setter Property="Padding" Value="0,6"/>
+        </Style>
+        <Style x:Key="ParamGroup" TargetType="Expander">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Expander">
+                        <StackPanel>
+                            <ToggleButton IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}}" Focusable="False" Cursor="Hand">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <DockPanel Background="Transparent">
+                                            <Path x:Name="Arrow" DockPanel.Dock="Left" Data="M0 0L5 4L0 8Z" Width="8" Height="8" Fill="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <ContentPresenter/>
+                                        </DockPanel>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="Data" Value="{StaticResource ArrowDown}"/></Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                                <ContentPresenter Content="{TemplateBinding Header}"/>
+                            </ToggleButton>
+                            <ContentPresenter x:Name="Body" Visibility="Collapsed"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsExpanded" Value="True"><Setter TargetName="Body" Property="Visibility" Value="Visible"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ViewBox" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,16,0"/>
+        </Style>
     </UserControl.Resources>
     <DockPanel>
-        <!-- Toolbar -->
-        <Border DockPanel.Dock="Top" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="8">
-            <!-- Wraps to a second row when the window is narrow -->
-            <WrapPanel>
-                <Button Content="🧊 Models" Style="{StaticResource PrimaryButton}" Click="Models_Click"
-                        ToolTip="The project's IFC model: add, update to a new export, earlier versions"/>
-                <Button Content="⤢ Fit" Click="Fit_Click" ToolTip="Zoom to the selection, or show the whole model (Space)"/>
-                <Button Content="🔎 Select by parameters…" Click="Filter_Click"
+        <!-- Toolbar: one row; on a narrow window only the icons -->
+        <Border x:Name="Toolbar" DockPanel.Dock="Top" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" SizeChanged="Toolbar_SizeChanged">
+            <DockPanel Margin="16,7,12,7" LastChildFill="False">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <CheckBox x:Name="ShowSpacesBox" Content="Rooms" Style="{StaticResource ViewBox}"
+                              Checked="ShowSpaces_Changed" Unchecked="ShowSpaces_Changed" ToolTip="Show rooms (IfcSpace)"/>
+                    <CheckBox x:Name="ShowEdgesBox" Content="Edges" Style="{StaticResource ViewBox}" IsChecked="True"
+                              Checked="ShowEdges_Changed" Unchecked="ShowEdges_Changed" ToolTip="Black lines on the edges of the elements (thinner far away, and none very far away)"/>
+                    <CheckBox x:Name="ShowGridsBox" Content="Grid" Style="{StaticResource ViewBox}" IsChecked="True"
+                              Checked="ShowGrids_Changed" Unchecked="ShowGrids_Changed" ToolTip="Show the grid lines (axes) from Revit"/>
+                    <CheckBox x:Name="ShowStatsBox" Content="FPS" Style="{StaticResource ViewBox}"
+                              Checked="ShowStats_Changed" Unchecked="ShowStats_Changed" ToolTip="Show how fast the view is drawn and how much of the model is drawn"/>
+                </StackPanel>
+                <Button x:Name="ModelsButton" Style="{StaticResource ToolButton}" Content="Models" l:Look.Icon="{StaticResource IconModels}" Click="Models_Click"
+                        ToolTip="The project's IFC models: add, update to a new export, earlier versions"/>
+                <Button Style="{StaticResource ToolButton}" Content="Fit" l:Look.Icon="{StaticResource IconFit}" Click="Fit_Click" ToolTip="Zoom to the selection, or show the whole model (Space)"/>
+                <Button Style="{StaticResource ToolButton}" Content="Select" l:Look.Icon="{StaticResource IconSelect}" Click="Filter_Click"
                         ToolTip="Select elements by their Revit / IFC parameters (like a Revit filter)"/>
-                <Button x:Name="DrawingsButton" Content="📐 Drawings" Click="Drawings_Click"
+                <Border Style="{StaticResource ToolSeparator}"/>
+                <Button x:Name="DrawingsButton" Style="{StaticResource ToolButton}" Content="Drawings" l:Look.Icon="{StaticResource IconDrawings}" Click="Drawings_Click"
                         ToolTip="DWG / DXF floor plans aligned with the model"/>
-                <ToggleButton x:Name="SectionButton" Content="✂ Section" Padding="10,5" Margin="0,0,6,0"
+                <ToggleButton x:Name="SectionButton" Style="{StaticResource ToolToggle}" Content="Section" l:Look.Icon="{StaticResource IconSection}"
                               Checked="SectionButton_Changed" Unchecked="SectionButton_Changed"
                               ToolTip="Click a surface in the model to place a section there (also a sloped one)"/>
-                <ToggleButton x:Name="PlanViewButton" Content="⬒ Plan view" Padding="10,5" Margin="0,0,6,0"
+                <ToggleButton x:Name="PlanViewButton" Style="{StaticResource ToolToggle}" Content="Plan view" l:Look.Icon="{StaticResource IconPlan}"
                               Checked="PlanView_Changed" Unchecked="PlanView_Changed" ToolTip="Look at one level from above, cut like a Revit floor plan"/>
-                <ToggleButton x:Name="WalkButton" Content="🚶 Walk" Padding="10,5" Margin="0,0,2,0" Click="WalkButton_Click"
-                              ToolTip="Walk through the building as a person (or press Alt with the mouse over the model)"/>
-                <ComboBox x:Name="WalkLevelBox" Width="120" Margin="0,0,2,0" SelectionChanged="WalkLevel_Changed" VerticalContentAlignment="Center"
-                          ToolTip="Level to start walking on (while walking: go there). Page Up / Page Down: the level above or below"/>
-                <ToggleButton x:Name="GhostButton" Content="👻 Ghost" Padding="8,5" Margin="0,0,6,0" Click="GhostButton_Click"
-                              ToolTip="Walk through walls and floors and fly (G). E: up, Q: down"/>
-                <StackPanel x:Name="PlanBar" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,6,0">
-                    <ComboBox x:Name="PlanLevelBox" Width="150" SelectionChanged="PlanLevel_Changed" ToolTip="Level shown in plan view"/>
-                    <TextBlock Text="Cut at" VerticalAlignment="Center" Margin="8,0,4,0" Foreground="{StaticResource MutedBrush}"/>
-                    <TextBox x:Name="PlanCutBox" Width="42" Padding="3" VerticalContentAlignment="Center" LostFocus="PlanCut_Changed" KeyDown="PlanCut_KeyDown"
+                <StackPanel x:Name="PlanBar" Orientation="Horizontal" Visibility="Collapsed" Margin="8,0,0,0" VerticalAlignment="Center">
+                    <ComboBox x:Name="PlanLevelBox" Width="132" SelectionChanged="PlanLevel_Changed" ToolTip="Level shown in plan view"/>
+                    <TextBlock Text="Cut at" VerticalAlignment="Center" Margin="10,0,6,0" Style="{StaticResource Muted}"/>
+                    <TextBox x:Name="PlanCutBox" Width="48" LostFocus="PlanCut_Changed" KeyDown="PlanCut_KeyDown"
                              ToolTip="Height of the cut above the level (like the cut plane of a Revit view range)"/>
-                    <TextBlock Text="m" VerticalAlignment="Center" Margin="3,0,0,0" Foreground="{StaticResource MutedBrush}"/>
+                    <TextBlock Text="m" VerticalAlignment="Center" Margin="5,0,0,0" Style="{StaticResource Muted}"/>
                 </StackPanel>
-                <CheckBox x:Name="ShowSpacesBox" Content="Rooms" VerticalAlignment="Center" Margin="6,0,0,0"
-                          Checked="ShowSpaces_Changed" Unchecked="ShowSpaces_Changed" ToolTip="Show rooms (IfcSpace)"/>
-                <CheckBox x:Name="ShowEdgesBox" Content="Edges" VerticalAlignment="Center" Margin="6,0,0,0" IsChecked="True"
-                          Checked="ShowEdges_Changed" Unchecked="ShowEdges_Changed" ToolTip="Black lines on the edges of the elements (thinner far away, and none very far away)"/>
-                <CheckBox x:Name="ShowGridsBox" Content="Grid" VerticalAlignment="Center" Margin="6,0,0,0" IsChecked="True"
-                          Checked="ShowGrids_Changed" Unchecked="ShowGrids_Changed" ToolTip="Show the grid lines (axes) from Revit"/>
-                <CheckBox x:Name="ShowStatsBox" Content="FPS" VerticalAlignment="Center" Margin="6,0,0,0"
-                          Checked="ShowStats_Changed" Unchecked="ShowStats_Changed" ToolTip="Show how fast the view is drawn and how much of the model is drawn"/>
-            </WrapPanel>
+                <Border Style="{StaticResource ToolSeparator}"/>
+                <ToggleButton x:Name="WalkButton" Style="{StaticResource ToolToggle}" Content="Walk" l:Look.Icon="{StaticResource IconWalk}" Click="WalkButton_Click"
+                              ToolTip="Walk through the building as a person (or press Alt with the mouse over the model)"/>
+                <ToggleButton x:Name="GhostButton" Style="{StaticResource ToolToggle}" Content="Ghost" l:Look.Icon="{StaticResource IconGhost}" Click="GhostButton_Click"
+                              ToolTip="Walk through walls and floors and fly (G). E: up, Q: down"/>
+                <ComboBox x:Name="WalkLevelBox" Width="138" Margin="8,0,0,0" VerticalAlignment="Center" SelectionChanged="WalkLevel_Changed"
+                          ToolTip="Level to start walking on (while walking: go there). Page Up / Page Down: the level above or below"/>
+            </DockPanel>
         </Border>
 
         <!-- Pick mode banner (linking elements from the order form) -->
-        <Border x:Name="PickBanner" DockPanel.Dock="Top" Background="#FFF4D6" BorderBrush="#E8C766" BorderThickness="0,0,0,1" Padding="10,7" Visibility="Collapsed">
+        <Border x:Name="PickBanner" DockPanel.Dock="Top" Background="#FFF8EE" BorderBrush="{StaticResource AccentBrush}" BorderThickness="0,0,0,2" Padding="16,8" Visibility="Collapsed">
             <DockPanel>
                 <Button DockPanel.Dock="Right" Content="Cancel" Margin="0" Click="PickCancel_Click"/>
                 <Button x:Name="PickDoneButton" DockPanel.Dock="Right" Content="Done" Style="{StaticResource PrimaryButton}" Click="PickDone_Click"/>
-                <TextBlock x:Name="PickText" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                <TextBlock x:Name="PickText" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,16,0"/>
+            </DockPanel>
+        </Border>
+
+        <!-- Status line -->
+        <Border DockPanel.Dock="Bottom" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Height="26">
+            <DockPanel Margin="16,0">
+                <ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="180" Height="8" BorderThickness="0" Background="{StaticResource CountBrush}" Foreground="{StaticResource AccentBrush}" Visibility="Collapsed"/>
+                <TextBlock x:Name="SelectedStatus" DockPanel.Dock="Right" Style="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="16,0,0,0"/>
+                <TextBlock x:Name="StatusText" VerticalAlignment="Center" Style="{StaticResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
         </Border>
 
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="300" MinWidth="180"/>
-                <ColumnDefinition Width="5"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="5"/>
-                <ColumnDefinition Width="360" MinWidth="220"/>
+                <ColumnDefinition Width="270" MinWidth="200"/>
+                <ColumnDefinition Width="4"/>
+                <ColumnDefinition Width="*" MinWidth="200"/>
+                <ColumnDefinition Width="4"/>
+                <ColumnDefinition Width="312" MinWidth="280"/>
             </Grid.ColumnDefinitions>
 
             <!-- Element tree -->
             <DockPanel Grid.Column="0" Background="White">
-                <TextBlock DockPanel.Dock="Top" Text="ELEMENTS" Style="{StaticResource SectionTitle}" Margin="10,10,0,6"/>
-                <TextBox x:Name="TreeSearch" DockPanel.Dock="Top" Margin="10,0,10,8" Padding="4"
-                         TextChanged="TreeSearch_TextChanged" ToolTip="Search elements by name or GlobalId"/>
-                <TextBlock DockPanel.Dock="Bottom" Margin="10,4" Foreground="{StaticResource MutedBrush}" FontSize="11" TextWrapping="Wrap"
-                           Text="Tick boxes to select several elements, or Ctrl+click in 3D."/>
-                <TreeView x:Name="Tree" BorderThickness="0" SelectedItemChanged="Tree_SelectedItemChanged"
+                <TextBlock DockPanel.Dock="Top" Text="Elements" Style="{StaticResource CardTitle}" Margin="16,16,16,10"/>
+                <Border DockPanel.Dock="Top" BorderBrush="{StaticResource PrimaryBrush}" BorderThickness="1" Margin="16,0,16,10" Height="32">
+                    <UniformGrid Rows="1">
+                        <Button x:Name="LevelModeButton" Content="Level" Style="{StaticResource SegmentButton}" l:Look.IsActive="True" Click="LevelMode_Click" ToolTip="Level → category → element"/>
+                        <Button x:Name="CategoryModeButton" Content="Category" Style="{StaticResource SegmentButton}" Click="CategoryMode_Click" ToolTip="Category → level → element"/>
+                    </UniformGrid>
+                </Border>
+                <TextBox x:Name="TreeSearch" DockPanel.Dock="Top" Margin="16,0,16,10" Height="32" l:Look.Hint="Search elements…"
+                         TextChanged="TreeSearch_TextChanged" ToolTip="Name, GlobalId or Revit ID"/>
+                <Border x:Name="HiddenStatus" DockPanel.Dock="Bottom" Visibility="Collapsed" Background="{StaticResource SelectedBrush}" Margin="16,8,16,12" Padding="11,7,7,7">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="Show all" Style="{StaticResource LinkButton}" Click="ShowAll_Click"/>
+                        <TextBlock x:Name="HiddenRun" Foreground="#8A4A0C" VerticalAlignment="Center"/>
+                    </DockPanel>
+                </Border>
+                <TreeView x:Name="Tree" SelectedItemChanged="Tree_SelectedItemChanged"
                           VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
                     <TreeView.ItemContainerStyle>
-                        <Style TargetType="TreeViewItem">
+                        <Style TargetType="TreeViewItem" BasedOn="{StaticResource {x:Type TreeViewItem}}">
                             <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
                             <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}"/>
                             <Setter Property="Visibility" Value="{Binding IsVisible, Converter={StaticResource BoolToVis}}"/>
@@ -85,29 +149,44 @@
                     </TreeView.ItemContainerStyle>
                     <TreeView.Resources>
                         <HierarchicalDataTemplate DataType="{x:Type vm:TreeNodeVm}" ItemsSource="{Binding Children}">
-                            <StackPanel Orientation="Horizontal">
-                                <CheckBox IsChecked="{Binding IsChecked, Mode=OneWay}" IsThreeState="False" Focusable="False"
-                                          VerticalAlignment="Center" Margin="0,0,4,0" Click="NodeCheck_Click" Tag="{Binding}"/>
-                                <TextBlock VerticalAlignment="Center">
-                                    <Run Text="{Binding Name, Mode=OneWay}"/><Run Text="  "/><Run Text="{Binding CountText, Mode=OneWay}" Foreground="{StaticResource MutedBrush}"/>
-                                </TextBlock>
-                            </StackPanel>
+                            <DockPanel Background="Transparent">
+                                <CheckBox DockPanel.Dock="Left" IsChecked="{Binding IsChecked, Mode=OneWay}" IsThreeState="False" Focusable="False"
+                                          VerticalAlignment="Center" Margin="0,0,8,0" Click="NodeCheck_Click" Tag="{Binding}" ToolTip="Select"/>
+                                <Button x:Name="EyeButton" DockPanel.Dock="Right" Width="30" Margin="4,0,8,0" Click="NodeEye_Click" Tag="{Binding}" Focusable="False" Cursor="Hand" ToolTip="Hide">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border Background="Transparent" Height="24">
+                                                <Path x:Name="Eye" Data="{StaticResource IconEye}" Width="16" Height="12" StrokeThickness="1.2" Stroke="{StaticResource FaintBrush}"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Eye" Property="Stroke" Value="{StaticResource PrimaryBrush}"/></Trigger>
+                                                <DataTrigger Binding="{Binding IsHidden}" Value="True">
+                                                    <Setter TargetName="Eye" Property="Data" Value="{StaticResource IconEyeOff}"/>
+                                                    <Setter TargetName="Eye" Property="Stroke" Value="{StaticResource OrangeBrush}"/>
+                                                </DataTrigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                                <TextBlock x:Name="NodeCount" DockPanel.Dock="Right" Text="{Binding CountText}" FontWeight="Normal" Foreground="{StaticResource FaintBrush}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                <TextBlock x:Name="NodeName" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                            <HierarchicalDataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsHidden}" Value="True">
+                                    <Setter TargetName="NodeName" Property="Foreground" Value="{StaticResource FaintBrush}"/>
+                                    <Setter TargetName="EyeButton" Property="ToolTip" Value="Show"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding CanHide}" Value="False"><Setter TargetName="EyeButton" Property="Visibility" Value="Hidden"/></DataTrigger>
+                            </HierarchicalDataTemplate.Triggers>
                         </HierarchicalDataTemplate>
                     </TreeView.Resources>
                 </TreeView>
             </DockPanel>
             <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="{StaticResource BorderBrush}"/>
 
-            <!-- 3D view with a status line under it -->
+            <!-- 3D view -->
             <DockPanel Grid.Column="2">
-            <Border DockPanel.Dock="Bottom" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="8,3">
-                <DockPanel>
-                    <ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="160" Height="12" Visibility="Collapsed"/>
-                    <TextBlock x:Name="HiddenStatus" DockPanel.Dock="Right" Visibility="Collapsed" Margin="10,0" FontSize="11" VerticalAlignment="Center"
-                               Foreground="{StaticResource OrangeBrush}"><Run x:Name="HiddenRun"/> · <Hyperlink Click="ShowAll_Click">Show all</Hyperlink></TextBlock>
-                    <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" FontSize="11" TextTrimming="CharacterEllipsis"/>
-                </DockPanel>
-            </Border>
             <Grid>
                 <!-- The model, drawn by the graphics card; the WPF view on top of it has the camera and the mouse -->
                 <dx:Viewport3DX x:Name="DxView" BackgroundColor="#E9EDF2" IsHitTestVisible="False" Focusable="False"
@@ -129,20 +208,21 @@
                            Foreground="{StaticResource MutedBrush}" FontSize="14" IsHitTestVisible="False"
                            Text="Load an IFC model exported from Revit&#x0a;(Revit: File → Export → IFC)"/>
                 <Border x:Name="StatsPanel" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
-                        Background="#E6FFFFFF" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,5">
+                        Background="#E6FFFFFF" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="8,5">
                     <StackPanel>
                         <TextBlock x:Name="StatsText" FontSize="11" FontFamily="Consolas"/>
                         <CheckBox x:Name="CullingBox" Content="Draw less (far, small and hidden things)" IsChecked="True" FontSize="11" Margin="0,4,0,0"
                                   Click="Culling_Click" ToolTip="Turn off to compare the speed with everything drawn"/>
                     </StackPanel>
                 </Border>
-                <TextBlock x:Name="HintText" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" Foreground="{StaticResource MutedBrush}" FontSize="11"
-                           IsHitTestVisible="False" Text="Left drag: rotate · Right drag: pan · Shift+right drag: rotate · Wheel: zoom · Click: select (Ctrl: add) · Shift+drag: box select · Right click: menu · Space: fit"/>
+                <TextBlock x:Name="HintText" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="14,0,180,12" Foreground="{StaticResource MutedBrush}" FontSize="12"
+                           IsHitTestVisible="False" TextTrimming="CharacterEllipsis"
+                           Text="Left drag: rotate · Right drag: pan · Wheel: zoom · Space: fit · Ctrl+click: add · Shift+drag: box · Right click: menu"/>
                 <Border x:Name="WalkBanner" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8"
-                        Background="#E6FFFFFF" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,6"
+                        Background="#E6FFFFFF" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="10,6"
                         IsHitTestVisible="False">
                     <StackPanel>
-                        <TextBlock x:Name="WalkTitle" FontWeight="SemiBold" Text="🚶 Walking"/>
+                        <TextBlock x:Name="WalkTitle" FontWeight="SemiBold" Text="Walking"/>
                         <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="420"
                                    Text="W A S D or arrows: walk · Shift: run · Left drag: look around · Wheel: speed · Page Up / Down: level · G: ghost (E up, Q down) · Click: select · Alt or Esc: stop"/>
                     </StackPanel>
@@ -156,241 +236,249 @@
             </DockPanel>
             <GridSplitter Grid.Column="3" HorizontalAlignment="Stretch" Background="{StaticResource BorderBrush}"/>
 
-            <!-- Right panel: properties of the selection, models, drawings -->
-            <TabControl x:Name="RightTabs" Grid.Column="4" Background="White" BorderThickness="0" Padding="0">
+            <!-- Right panel: properties of the selection, models, sections, drawings -->
+            <TabControl x:Name="RightTabs" Grid.Column="4" Style="{StaticResource PanelTabs}" ItemContainerStyle="{StaticResource PanelTab}" SelectionChanged="RightTabs_SelectionChanged">
                 <TabItem x:Name="PropertiesTab" Header="Properties">
-                    <DockPanel>
-                        <TextBox x:Name="PropSearch" DockPanel.Dock="Top" Margin="12,10,12,0" Padding="4" TextChanged="PropSearch_TextChanged"
-                                 ToolTip="Search parameters by name or value"/>
-                        <TextBlock x:Name="NoRevitNote" DockPanel.Dock="Top" Visibility="Collapsed" Margin="12,6,12,0" TextWrapping="Wrap" FontSize="11"
-                                   Foreground="{StaticResource OrangeBrush}"
-                                   Text="This IFC has only standard IFC parameters (no Revit property sets). See the Models tab."/>
-            <ScrollViewer x:Name="PropertiesScroll" VerticalScrollBarVisibility="Auto">
-                <StackPanel Margin="12">
-                    <!-- Several elements selected -->
-                    <Border x:Name="MultiPanel" Visibility="Collapsed" Background="{StaticResource PageBrush}" BorderBrush="{StaticResource BorderBrush}"
-                            BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
-                        <StackPanel>
-                            <TextBlock x:Name="MultiText" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock x:Name="MultiSub" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,2,0,8"/>
-                            <WrapPanel>
-                                <Button Content="+ New order for these" Style="{StaticResource PrimaryButton}" Margin="0,0,6,6" Click="NewOrderForSelection_Click"/>
-                                <Button Content="Link to existing order…" Margin="0,0,6,6" Click="LinkSelection_Click"/>
-                                <Button Content="🔍 Zoom" Margin="0,0,6,6" Click="ZoomSelection_Click"/>
-                                <Button Content="Clear" Margin="0,0,6,6" Click="ClearSelection_Click"/>
-                            </WrapPanel>
-                        </StackPanel>
-                    </Border>
+                    <ScrollViewer x:Name="PropertiesScroll" VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="16,14,16,16">
+                            <!-- Several elements selected -->
+                            <StackPanel x:Name="MultiPanel" Visibility="Collapsed">
+                                <TextBlock x:Name="MultiText" FontSize="18" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="MultiSub" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,14"/>
+                                <Button Content="+ New work order for these" Style="{StaticResource AccentButton}" FontSize="13" Height="38" Padding="4,0" Click="NewOrderForSelection_Click"/>
+                                <Grid Margin="0,8,0,0" Height="32">
+                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
+                                    <Button Content="Link to order…" Padding="4,0" Click="LinkSelection_Click"/>
+                                    <Button Grid.Column="1" Content="Zoom" Padding="4,0" Margin="0" Click="ZoomSelection_Click"/>
+                                </Grid>
+                                <DockPanel Margin="0,14,0,2">
+                                    <Button DockPanel.Dock="Right" Content="Clear" Style="{StaticResource LinkButton}" Padding="0" Click="ClearSelection_Click"/>
+                                    <TextBlock Text="Selected" Style="{StaticResource SectionTitle}" Margin="0"/>
+                                </DockPanel>
+                                <ItemsControl x:Name="MultiGroups" Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource ParamRow}">
+                                                <DockPanel>
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Value}"/>
+                                                    <TextBlock Text="{Binding Name}" Style="{StaticResource ParamName}"/>
+                                                </DockPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
 
-                    <TextBlock x:Name="NoSelectionText" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,20,0,0"
-                               Text="Click an element in the model or pick it in the tree. Ctrl+click or the tree check boxes select several elements."/>
-                    <StackPanel x:Name="SelectionPanel" Visibility="Collapsed">
-                        <TextBlock x:Name="ElName" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                        <TextBlock x:Name="ElSub" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,2,0,8"/>
-                        <WrapPanel x:Name="SingleButtons">
-                            <Button Content="+ Report fault / new order" Style="{StaticResource PrimaryButton}" Margin="0,0,6,6" Click="NewOrder_Click"/>
-                            <Button Content="Link to existing order…" Margin="0,0,6,6" Click="LinkOne_Click"/>
-                            <Button Content="🔍 Zoom" Margin="0,0,6,6" Click="Zoom_Click"/>
-                        </WrapPanel>
+                            <TextBlock x:Name="NoSelectionText" Style="{StaticResource Muted}" TextWrapping="Wrap"
+                                       Text="Click an element in the model or in the tree. Ctrl+click or the tree check boxes select several elements."/>
+                            <StackPanel x:Name="SelectionPanel" Visibility="Collapsed">
+                                <TextBlock x:Name="ElName" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="ElSub" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                <StackPanel x:Name="SingleButtons" Margin="0,14,0,0">
+                                    <Button Content="+ New work order" Style="{StaticResource AccentButton}" FontSize="13" Height="38" Padding="4,0" Click="NewOrder_Click"/>
+                                    <Grid Margin="0,8,0,0" Height="32">
+                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
+                                        <Button Content="Link to order…" Padding="4,0" Click="LinkOne_Click"/>
+                                        <Button Grid.Column="1" Content="Zoom" Padding="4,0" Margin="0" Click="Zoom_Click"/>
+                                    </Grid>
+                                </StackPanel>
 
-                        <TextBlock Text="WORK ORDERS" Style="{StaticResource SectionTitle}"/>
-                        <TextBlock x:Name="NoOrdersText" Text="No work orders for this element." Foreground="{StaticResource MutedBrush}"/>
-                        <ItemsControl x:Name="OrdersList">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,0,5"
-                                            Background="White" Cursor="Hand" MouseLeftButtonUp="Order_Click" Tag="{Binding Order}">
-                                        <StackPanel>
-                                            <TextBlock FontWeight="SemiBold" TextTrimming="CharacterEllipsis"><Run Text="#"/><Run Text="{Binding Number, Mode=OneWay}"/><Run Text=" "/><Run Text="{Binding Title, Mode=OneWay}"/></TextBlock>
-                                            <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="11"><Run Text="{Binding StatusText, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding PriorityText, Mode=OneWay}"/><Run Text=" "/><Run Text="{Binding RepeatText, Mode=OneWay}"/></TextBlock>
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                                <TextBlock Text="Work orders" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock x:Name="NoOrdersText" Text="No work orders for this element." Style="{StaticResource Muted}"/>
+                                <ItemsControl x:Name="OrdersList" Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource Card}" Margin="0,0,0,6" Cursor="Hand" MouseLeftButtonUp="Order_Click" Tag="{Binding Order}" ToolTip="Open the work order">
+                                                <DockPanel>
+                                                    <Rectangle x:Name="Bar" DockPanel.Dock="Left" Width="4" Fill="{StaticResource FaintBrush}"/>
+                                                    <StackPanel Margin="12,9">
+                                                        <TextBlock FontWeight="SemiBold" TextTrimming="CharacterEllipsis"><Run Text="{Binding Number, Mode=OneWay}"/><Run Text="  "/><Run Text="{Binding Title, Mode=OneWay}"/></TextBlock>
+                                                        <TextBlock x:Name="State" Text="{Binding StateLine}" Style="{StaticResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Border>
+                                            <DataTemplate.Triggers>
+                                                <DataTrigger Binding="{Binding IsDone}" Value="False"><Setter TargetName="Bar" Property="Fill" Value="{StaticResource BlueBrush}"/></DataTrigger>
+                                                <DataTrigger Binding="{Binding IsOverdue}" Value="True">
+                                                    <Setter TargetName="Bar" Property="Fill" Value="{StaticResource AccentBrush}"/>
+                                                    <Setter TargetName="State" Property="Foreground" Value="{StaticResource OrangeBrush}"/>
+                                                </DataTrigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
 
-                        <DockPanel>
-                            <Button x:Name="LinkDocumentButton" DockPanel.Dock="Right" Content="+ Link document…" MinWidth="0" Padding="8,1" Margin="0,14,0,0"
-                                    VerticalAlignment="Bottom" Click="LinkDocument_Click" ToolTip="Link a document (manual, warranty, certificate…) to this element"/>
-                            <TextBlock Text="DOCUMENTS" Style="{StaticResource SectionTitle}"/>
-                        </DockPanel>
-                        <TextBlock x:Name="NoDocumentsText" Text="No documents for this element." Foreground="{StaticResource MutedBrush}"/>
-                        <ItemsControl x:Name="DocumentsList">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,4" Margin="0,0,0,5"
-                                            Background="White" Cursor="Hand" MouseLeftButtonUp="Document_Click" Tag="{Binding Document}"
-                                            ToolTip="Click to open · right click for more">
-                                        <Border.ContextMenu>
-                                            <ContextMenu>
-                                                <MenuItem Header="Open" Click="DocumentOpen_Click" Tag="{Binding Document}"/>
-                                                <MenuItem Header="Show on the Documentation tab" Click="DocumentShow_Click" Tag="{Binding Document}"/>
-                                                <MenuItem Header="Unlink from this element" Click="DocumentUnlink_Click" Tag="{Binding Document}"/>
-                                            </ContextMenu>
-                                        </Border.ContextMenu>
+                                <DockPanel Margin="0,14,0,4">
+                                    <Button x:Name="LinkDocumentButton" DockPanel.Dock="Right" Content="+ Link" Style="{StaticResource LinkButton}" Padding="0" Click="LinkDocument_Click"
+                                            ToolTip="Link a document (manual, warranty, certificate…) to this element"/>
+                                    <TextBlock Text="Documents" Style="{StaticResource SectionTitle}" Margin="0"/>
+                                </DockPanel>
+                                <TextBlock x:Name="NoDocumentsText" Text="No documents for this element." Style="{StaticResource Muted}"/>
+                                <ItemsControl x:Name="DocumentsList" Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel Background="Transparent" Height="28" Cursor="Hand" MouseLeftButtonUp="Document_Click" Tag="{Binding Document}" ToolTip="Click to open · right click for more">
+                                                <DockPanel.ContextMenu>
+                                                    <ContextMenu>
+                                                        <MenuItem Header="Open" Click="DocumentOpen_Click" Tag="{Binding Document}"/>
+                                                        <MenuItem Header="Show on the Documentation tab" Click="DocumentShow_Click" Tag="{Binding Document}"/>
+                                                        <MenuItem Header="Unlink from this element" Click="DocumentUnlink_Click" Tag="{Binding Document}"/>
+                                                    </ContextMenu>
+                                                </DockPanel.ContextMenu>
+                                                <Label DockPanel.Dock="Left" Style="{StaticResource FileTag}" Margin="0,0,9,0"/>
+                                                <Label DockPanel.Dock="Right" Style="{StaticResource ExpiryTag}" Margin="8,0,0,0"/>
+                                                <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <TextBlock Text="Parameters" Style="{StaticResource SectionTitle}" Margin="0,14,0,8"/>
+                                <TextBox x:Name="PropSearch" Height="32" l:Look.Hint="Search parameters…" TextChanged="PropSearch_TextChanged" ToolTip="Search by name or value"/>
+                                <TextBlock x:Name="NoRevitNote" Visibility="Collapsed" Margin="0,8,0,0" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource OrangeBrush}"
+                                           Text="This IFC has only standard IFC parameters (no Revit property sets). See the Models tab."/>
+                                <Grid x:Name="IdGrid">
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                    <Border Style="{StaticResource ParamRow}">
                                         <DockPanel>
-                                            <TextBlock DockPanel.Dock="Left" Text="{Binding Icon}" FontSize="15" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                            <StackPanel>
-                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="11"><Run Text="{Binding FolderName, Mode=OneWay}"/><Run Text="  "/><Run Text="{Binding StatusText, Mode=OneWay}" Foreground="{StaticResource RedBrush}"/></TextBlock>
-                                            </StackPanel>
+                                            <Button DockPanel.Dock="Left" Style="{StaticResource LinkButton}" FontWeight="Normal" Padding="0" Margin="0,0,8,0" Click="FmCodeParam_Click" ToolTip="Choose the parameter used as FM code">
+                                                <TextBlock x:Name="FmCodeLabel" Text="FM code"/>
+                                            </Button>
+                                            <TextBox x:Name="IdFmCode" Style="{StaticResource ValueText}"/>
                                         </DockPanel>
                                     </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-
-                        <TextBlock Text="IDENTITY" Style="{StaticResource SectionTitle}"/>
-                        <Grid x:Name="IdGrid">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
-                            <TextBlock Grid.Row="0" Text="IFC type" Foreground="{StaticResource MutedBrush}"/>
-                            <TextBox Grid.Row="0" Grid.Column="1" x:Name="IdType" IsReadOnly="True" BorderThickness="0" TextWrapping="Wrap"/>
-                            <TextBlock Grid.Row="1" Text="GlobalId" Foreground="{StaticResource MutedBrush}"/>
-                            <TextBox Grid.Row="1" Grid.Column="1" x:Name="IdGuid" IsReadOnly="True" BorderThickness="0" TextWrapping="Wrap"/>
-                            <TextBlock Grid.Row="2" Text="Revit ID (Tag)" Foreground="{StaticResource MutedBrush}"/>
-                            <TextBox Grid.Row="2" Grid.Column="1" x:Name="IdTag" IsReadOnly="True" BorderThickness="0" TextWrapping="Wrap"/>
-                            <TextBlock Grid.Row="3" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap">
-                                <Hyperlink Click="FmCodeParam_Click" ToolTip="Choose the parameter used as FM code"><Run x:Name="FmCodeLabel" Text="FM code"/></Hyperlink>
-                            </TextBlock>
-                            <TextBox Grid.Row="3" Grid.Column="1" x:Name="IdFmCode" IsReadOnly="True" BorderThickness="0" TextWrapping="Wrap"/>
-                        </Grid>
-
-                        <ItemsControl x:Name="PropertyGroups" Margin="0,8,0,0">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Expander IsExpanded="True" Margin="0,6,0,0">
-                                        <Expander.Header>
-                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
-                                        </Expander.Header>
-                                        <ItemsControl ItemsSource="{Binding Properties}" Margin="4,4,0,0">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <Grid Margin="0,1">
-                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="0.45*"/><ColumnDefinition Width="0.55*"/></Grid.ColumnDefinitions>
-                                                        <TextBlock Text="{Binding Name}" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,0,6,0"/>
-                                                        <TextBox Grid.Column="1" Text="{Binding Value, Mode=OneWay}" IsReadOnly="True" BorderThickness="0" TextWrapping="Wrap" Background="Transparent"/>
-                                                    </Grid>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </Expander>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
-                </StackPanel>
-            </ScrollViewer>
-                    </DockPanel>
+                                    <Border Grid.Row="1" Style="{StaticResource ParamRow}"><DockPanel><TextBlock Text="IFC type" Style="{StaticResource ParamName}"/><TextBox x:Name="IdType" Style="{StaticResource ValueText}"/></DockPanel></Border>
+                                    <Border Grid.Row="2" Style="{StaticResource ParamRow}"><DockPanel><TextBlock Text="GlobalId" Style="{StaticResource ParamName}"/><TextBox x:Name="IdGuid" Style="{StaticResource ValueText}"/></DockPanel></Border>
+                                    <Border Grid.Row="3" Style="{StaticResource ParamRow}"><DockPanel><TextBlock Text="Revit ID (Tag)" Style="{StaticResource ParamName}"/><TextBox x:Name="IdTag" Style="{StaticResource ValueText}"/></DockPanel></Border>
+                                </Grid>
+                                <ItemsControl x:Name="PropertyGroups" Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Expander IsExpanded="True" Margin="0,14,0,0" Style="{StaticResource ParamGroup}">
+                                                <Expander.Header><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/></Expander.Header>
+                                                <ItemsControl ItemsSource="{Binding Properties}" Focusable="False" Margin="0,2,0,0">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Border Style="{StaticResource ParamRow}">
+                                                                <Grid>
+                                                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                                                    <TextBlock Text="{Binding Name}" Style="{StaticResource ParamName}"/>
+                                                                    <TextBox Grid.Column="1" Text="{Binding Value, Mode=OneWay}" Style="{StaticResource ValueText}"/>
+                                                                </Grid>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </Expander>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
                 </TabItem>
 
                 <TabItem x:Name="ModelsTab" Header="Models">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <StackPanel Margin="12">
-                            <DockPanel Margin="0,4,0,6">
-                                <Button x:Name="AddModelButton" DockPanel.Dock="Right" Content="+ Add model…" MinWidth="0" Padding="8,2" Click="LoadIfc_Click"
-                                        ToolTip="Add another IFC (e.g. structure or building services); all models are shown together"/>
-                                <TextBlock Text="IFC MODELS" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" Margin="0"/>
-                            </DockPanel>
-                            <StackPanel x:Name="NoModelPanel">
-                                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8"
-                                           Text="No model yet. Add the IFC exported from Revit (File → Export → IFC, with &quot;Export Revit property sets&quot; on)."/>
-                                <Button Content="+ Add IFC model…" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Click="LoadIfc_Click"/>
-                            </StackPanel>
-                            <ItemsControl x:Name="ModelCards">
+                        <StackPanel Margin="16">
+                            <Button x:Name="AddModelButton" Content="+ Add model…" Style="{StaticResource AccentButton}" FontSize="13" Height="38" Margin="0,0,0,16" Click="LoadIfc_Click"
+                                    ToolTip="Add an IFC (e.g. architecture, structure or building services); all models are shown together"/>
+                            <TextBlock x:Name="NoModelPanel" TextWrapping="Wrap" Style="{StaticResource Muted}"
+                                       Text="No model yet. Add the IFC exported from Revit (File → Export → IFC, with &quot;Export Revit property sets&quot; on)."/>
+                            <ItemsControl x:Name="ModelCards" Focusable="False">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+                                        <Border x:Name="ModelCard" Style="{StaticResource Card}" Padding="12" Margin="0,0,0,10" MouseLeftButtonUp="ModelCard_Click" Tag="{Binding}">
                                             <StackPanel>
-                                                <DockPanel>
-                                                    <CheckBox VerticalAlignment="Center" Margin="0,0,6,0" IsChecked="{Binding Visible, Mode=OneWay}"
+                                                <DockPanel ToolTip="{Binding DetailsText}">
+                                                    <CheckBox DockPanel.Dock="Left" VerticalAlignment="Top" Margin="0,1,10,0" IsChecked="{Binding Visible, Mode=OneWay}"
                                                               Click="ModelVisible_Click" Tag="{Binding}" ToolTip="Show / hide the model"/>
-                                                    <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding FileText}" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                                        <TextBlock Text="{Binding InfoText}" Style="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                                    </StackPanel>
                                                 </DockPanel>
-                                                <TextBlock Text="{Binding FileText}" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                                                <TextBlock Text="{Binding InfoText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                                                <Border Visibility="{Binding RevitWarning}" Background="#FFF4D6" BorderBrush="#E8C766" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,8,0,0">
-                                                    <TextBlock TextWrapping="Wrap">
+                                                <Border Visibility="{Binding RevitWarning}" Style="{StaticResource NoteBox}" Margin="0,10,0,0">
+                                                    <TextBlock TextWrapping="Wrap" FontSize="12">
                                                         <Run FontWeight="SemiBold" Text="No Revit parameters in this IFC."/>
                                                         <Run Text="Only standard IFC parameters were exported. In Revit: Export → IFC → Modify setup → Property Sets → tick &quot;Export Revit property sets&quot;, then export again and use Update."/>
                                                     </TextBlock>
                                                 </Border>
-                                                <StackPanel Visibility="{Binding SkippedVisibility}" Margin="0,8,0,0">
+                                                <StackPanel Visibility="{Binding SkippedVisibility}" Margin="0,10,0,0">
                                                     <TextBlock Text="{Binding SkippedText}" TextWrapping="Wrap" Foreground="{StaticResource OrangeBrush}"/>
                                                     <ItemsControl ItemsSource="{Binding Skipped}" Margin="0,4,0,0">
                                                         <ItemsControl.ItemTemplate>
                                                             <DataTemplate>
-                                                                <TextBlock Margin="0,1"><Hyperlink Click="SkippedElement_Click" Tag="{Binding}"><Run Text="{Binding LongName, Mode=OneWay}"/></Hyperlink></TextBlock>
+                                                                <TextBlock Margin="0,1"><Hyperlink Click="SkippedElement_Click" Tag="{Binding}" Foreground="{StaticResource PrimaryBrush}"><Run Text="{Binding LongName, Mode=OneWay}"/></Hyperlink></TextBlock>
                                                             </DataTemplate>
                                                         </ItemsControl.ItemTemplate>
                                                     </ItemsControl>
-                                                    <TextBlock Margin="0,4,0,0"><Hyperlink Click="OpenGeometryLog_Click" Tag="{Binding}">Open the 3D log</Hyperlink></TextBlock>
+                                                    <TextBlock Margin="0,4,0,0"><Hyperlink Click="OpenGeometryLog_Click" Tag="{Binding}" Foreground="{StaticResource PrimaryBrush}">Open the 3D log</Hyperlink></TextBlock>
                                                 </StackPanel>
-                                                <WrapPanel Margin="0,10,0,0">
-                                                    <Button Content="⟳ Update…" Style="{StaticResource PrimaryButton}" Margin="0,0,6,6" Click="UpdateModel_Click" Tag="{Binding}"
-                                                            ToolTip="Load a new export of this model; work orders stay linked, and you see what changed"/>
-                                                    <Button Content="↺ Reload" Margin="0,0,6,6" Click="ReloadModel_Click" ToolTip="Read all models again from their files"/>
-                                                    <Button Content="Remove" Foreground="{StaticResource RedBrush}" Margin="0,0,6,6" Click="RemoveModel_Click" Tag="{Binding}"/>
-                                                </WrapPanel>
-                                                <StackPanel Visibility="{Binding VersionsVisibility}" Margin="0,8,0,0">
-                                                    <TextBlock Text="EARLIER VERSIONS" Style="{StaticResource SectionTitle}"/>
-                                                    <ItemsControl ItemsSource="{Binding Versions}">
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate>
-                                                                <DockPanel Margin="0,0,0,6">
-                                                                    <Button DockPanel.Dock="Right" Content="Restore" MinWidth="0" Padding="8,2" Margin="6,0,0,0" Click="RestoreVersion_Click" Tag="{Binding Version}"/>
-                                                                    <StackPanel>
-                                                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold"/>
-                                                                        <TextBlock Text="{Binding Sub}" Foreground="{StaticResource MutedBrush}" FontSize="11" TextTrimming="CharacterEllipsis"/>
-                                                                    </StackPanel>
-                                                                </DockPanel>
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                    </ItemsControl>
-                                                    <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="11" TextWrapping="Wrap"
-                                                               Text="The last 3 versions are kept in the project's Models\versions folder."/>
+                                                <StackPanel x:Name="CardBody" Visibility="Collapsed">
+                                                    <Grid Height="32" Margin="0,12,0,0">
+                                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition Width="54"/></Grid.ColumnDefinitions>
+                                                        <Button Content="Update…" Style="{StaticResource PrimaryButton}" MinWidth="0" Padding="4,0" Click="UpdateModel_Click" Tag="{Binding}"
+                                                                ToolTip="Load a new export of this model; work orders stay linked, and you see what changed"/>
+                                                        <Button Grid.Column="1" Content="Reload" MinWidth="0" Padding="4,0" Click="ReloadModel_Click" ToolTip="Read all models again from their files"/>
+                                                        <Button Grid.Column="2" Style="{StaticResource MoreButton}" Padding="4,0" Margin="0" Click="CardMore_Click">
+                                                            <Button.ContextMenu>
+                                                                <ContextMenu><MenuItem Header="Remove…" Foreground="{StaticResource RedBrush}" Click="RemoveModel_Click" Tag="{Binding}"/></ContextMenu>
+                                                            </Button.ContextMenu>
+                                                        </Button>
+                                                    </Grid>
+                                                    <StackPanel Visibility="{Binding VersionsVisibility}" Margin="0,4,0,0">
+                                                        <TextBlock Text="Earlier versions" Style="{StaticResource FieldLabel}" ToolTip="The last 3 versions are kept in the project's Models\versions folder."/>
+                                                        <ItemsControl ItemsSource="{Binding Versions}" Focusable="False">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Height="31">
+                                                                        <DockPanel ToolTip="{Binding Sub}">
+                                                                            <Button DockPanel.Dock="Right" Content="Restore" Style="{StaticResource LinkButton}" Padding="0" Click="RestoreVersion_Click" Tag="{Binding Version}"/>
+                                                                            <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis"><Run Text="{Binding Title, Mode=OneWay}"/><Run Text="   "/><Run Text="{Binding Date, Mode=OneWay}" Foreground="{StaticResource MutedBrush}"/></TextBlock>
+                                                                        </DockPanel>
+                                                                    </Border>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </StackPanel>
                                                 </StackPanel>
                                             </StackPanel>
                                         </Border>
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding IsOpen}" Value="True"><Setter TargetName="CardBody" Property="Visibility" Value="Visible"/></DataTrigger>
+                                            <DataTrigger Binding="{Binding IsOpen}" Value="False"><Setter TargetName="ModelCard" Property="Cursor" Value="Hand"/></DataTrigger>
+                                        </DataTemplate.Triggers>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <TextBlock x:Name="SeveralModelsNote" Visibility="Collapsed" Foreground="{StaticResource MutedBrush}" FontSize="11" TextWrapping="Wrap"
-                                       Text="All models are shown together, placed by their IFC coordinates. Levels with the same name are one level in the element tree and in the plan view."/>
+                            <TextBlock x:Name="SeveralModelsNote" Visibility="Collapsed" Style="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"
+                                       Text="All models are shown together, placed by their IFC coordinates. Levels with the same name are one level in the plan view."/>
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>
 
                 <TabItem x:Name="SectionsTab" Header="Sections">
-                    <DockPanel Margin="12">
-                        <TextBlock DockPanel.Dock="Top" Text="SECTIONS" Style="{StaticResource SectionTitle}" Margin="0,4,0,6"/>
-                        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                            <Button Content="✂ Add section" Style="{StaticResource PrimaryButton}" Click="AddSection_Click"
-                                    ToolTip="Then click a surface in the model"/>
-                            <Button Content="Remove all" Click="RemoveAllSections_Click"/>
-                        </WrapPanel>
-                        <TextBlock DockPanel.Dock="Bottom" FontSize="11" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,8,0,0"
+                    <DockPanel Margin="16">
+                        <Button DockPanel.Dock="Top" Content="+ Add section" Style="{StaticResource AccentButton}" FontSize="13" Height="38" Click="AddSection_Click" ToolTip="Then click a surface in the model"/>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,16,0,6">
+                            <Button DockPanel.Dock="Right" Content="Remove all" Style="{StaticResource LinkButton}" Padding="0" Click="RemoveAllSections_Click"/>
+                            <TextBlock Text="Sections" Style="{StaticResource SectionTitle}" Margin="0"/>
+                        </DockPanel>
+                        <TextBlock DockPanel.Dock="Bottom" FontSize="12" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,8,0,0"
                                    Text="Click a section's outline (or its row) to select it, then drag its arrows. With several sections only what is inside all of them is shown. Sections are not saved with the project."/>
-                        <TextBlock x:Name="NoSectionsText" DockPanel.Dock="Top" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
+                        <TextBlock x:Name="NoSectionsText" DockPanel.Dock="Top" Style="{StaticResource Muted}" TextWrapping="Wrap"
                                    Text="No sections. Click &quot;Add section&quot; and then a surface in the model: a wall, a floor or a sloped roof."/>
-                        <ListBox x:Name="SectionList" BorderThickness="0" HorizontalContentAlignment="Stretch" SelectionChanged="SectionList_SelectionChanged">
-                            <ListBox.ItemContainerStyle>
-                                <Style TargetType="ListBoxItem">
-                                    <Setter Property="Padding" Value="4,2"/>
-                                    <Style.Triggers>
-                                        <Trigger Property="IsSelected" Value="True">
-                                            <Setter Property="Background" Value="#DCEBFF"/>
-                                            <Setter Property="FontWeight" Value="SemiBold"/>
-                                        </Trigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </ListBox.ItemContainerStyle>
+                        <ListBox x:Name="SectionList" BorderThickness="0,1,0,0" Padding="0" SelectionChanged="SectionList_SelectionChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
-                                    <DockPanel Margin="0,2">
-                                        <Button DockPanel.Dock="Right" Content="🗑" MinWidth="0" Padding="6,1" Margin="3,0,0,0" Click="DeleteSection_Click" Tag="{Binding}" ToolTip="Delete"/>
-                                        <Button DockPanel.Dock="Right" Content="⇄" MinWidth="0" Padding="6,1" Margin="3,0,0,0" Click="FlipSection_Click" Tag="{Binding}" ToolTip="Show the other side"/>
-                                        <CheckBox DockPanel.Dock="Left" IsChecked="{Binding IsOn}" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="On / off"/>
+                                    <DockPanel Height="30">
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource CrossButton}" Click="DeleteSection_Click" Tag="{Binding}" ToolTip="Delete"/>
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Margin="3,0,4,0" Click="FlipSection_Click" Tag="{Binding}" ToolTip="Show the other side">
+                                            <Path Data="{StaticResource IconFlip}" Width="20" Height="20" Stroke="{StaticResource PrimaryBrush}" StrokeThickness="1.4"/>
+                                        </Button>
+                                        <CheckBox DockPanel.Dock="Left" IsChecked="{Binding IsOn}" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="On / off"/>
                                         <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Background="Transparent"
                                                    MouseLeftButtonDown="SectionName_MouseDown" Tag="{Binding}" ToolTip="Double-click to rename"/>
                                     </DockPanel>
@@ -402,71 +490,70 @@
 
                 <TabItem x:Name="DrawingsTab" Header="Drawings">
                     <Border x:Name="DrawingsPanel" Background="White">
-                    <DockPanel Margin="12">
-                        <TextBlock DockPanel.Dock="Top" Text="DRAWINGS (DWG / DXF)" Style="{StaticResource SectionTitle}" Margin="0,4,0,6"/>
-                        <Button DockPanel.Dock="Top" Content="+ Add DWG / DXF plan…" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left"
-                                Margin="0,0,0,8" Click="AddDrawing_Click"/>
-                        <TextBlock x:Name="NoDrawingsText" DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8"
+                    <DockPanel Margin="16">
+                        <Button DockPanel.Dock="Top" Content="+ Add DWG / DXF plan…" Style="{StaticResource AccentButton}" FontSize="13" Height="38" Margin="0,0,0,12" Click="AddDrawing_Click"/>
+                        <TextBlock x:Name="NoDrawingsText" DockPanel.Dock="Top" TextWrapping="Wrap" Style="{StaticResource Muted}" Margin="0,0,0,8"
                                    Text="Add a floor plan from AutoCAD, assign it to a level and align it with the model by clicking two matching points (e.g. two building corners)."/>
-                        <ListBox x:Name="DrawingList" DockPanel.Dock="Top" MaxHeight="140" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                        <ListBox x:Name="DrawingList" DockPanel.Dock="Top" MaxHeight="150" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                  SelectionChanged="DrawingList_SelectionChanged">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
-                                    <DockPanel>
-                                        <CheckBox IsChecked="{Binding Visible, Mode=OneWay}" VerticalAlignment="Center" Margin="0,0,6,0"
+                                    <DockPanel Height="26">
+                                        <CheckBox IsChecked="{Binding Visible, Mode=OneWay}" VerticalAlignment="Center" Margin="0,0,10,0"
                                                   Click="DrawingVisible_Click" Tag="{Binding}" ToolTip="Show / hide"/>
-                                        <TextBlock DockPanel.Dock="Right" Text="{Binding StateText}" Foreground="{StaticResource OrangeBrush}" Margin="6,0,0,0"/>
-                                        <TextBlock TextTrimming="CharacterEllipsis"><Run Text="{Binding Name, Mode=OneWay}"/><Run Text="  "/><Run Text="{Binding Level, Mode=OneWay}" Foreground="{StaticResource MutedBrush}"/></TextBlock>
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding StateText}" Foreground="{StaticResource OrangeBrush}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                        <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis"><Run Text="{Binding Name, Mode=OneWay}"/><Run Text="  "/><Run Text="{Binding Level, Mode=OneWay}" Foreground="{StaticResource MutedBrush}"/></TextBlock>
                                     </DockPanel>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
 
                         <StackPanel x:Name="DrawingDetails" DockPanel.Dock="Top" Visibility="Collapsed">
-                            <Grid Margin="0,8,0,0">
-                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition Width="90"/></Grid.ColumnDefinitions>
+                            <Grid Margin="0,4,0,0">
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition Width="86"/></Grid.ColumnDefinitions>
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource FieldLabel}" Text="Level"/>
                                     <ComboBox x:Name="DrawingLevelBox" SelectionChanged="DrawingLevel_Changed"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2">
                                     <TextBlock Style="{StaticResource FieldLabel}" Text="Height (m)"/>
-                                    <TextBox x:Name="DrawingElevationBox" Padding="3" LostFocus="DrawingElevation_Changed" KeyDown="DrawingElevation_KeyDown"
+                                    <TextBox x:Name="DrawingElevationBox" LostFocus="DrawingElevation_Changed" KeyDown="DrawingElevation_KeyDown"
                                              ToolTip="Height of the plan in the model view"/>
                                 </StackPanel>
                             </Grid>
                             <TextBlock Style="{StaticResource FieldLabel}" Text="Opacity"/>
                             <Slider x:Name="DrawingOpacity" Minimum="0.1" Maximum="1" SmallChange="0.05" LargeChange="0.1" ValueChanged="DrawingOpacity_Changed"/>
-                            <TextBlock x:Name="DrawingScaleText" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-                            <WrapPanel Margin="0,8,0,0">
-                                <Button x:Name="AlignButton" Content="📍 Align with 2 points" Style="{StaticResource PrimaryButton}" Margin="0,0,6,6" Click="AlignStart_Click"/>
-                                <Button Content="Place roughly" Margin="0,0,6,6" Click="FitDrawing_Click" ToolTip="Centre the plan on the model using the drawing units"/>
-                                <Button Content="Remove" Foreground="{StaticResource RedBrush}" Margin="0,0,6,6" Click="RemoveDrawing_Click"/>
-                            </WrapPanel>
-                            <CheckBox x:Name="KeepScaleBox" Content="Keep the scale from the drawing units" Margin="0,0,0,6"
+                            <TextBlock x:Name="DrawingScaleText" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                            <Button x:Name="AlignButton" Content="Align with 2 points" Style="{StaticResource PrimaryButton}" Height="32" Padding="4,0" Margin="0,10,0,8" Click="AlignStart_Click"/>
+                            <Grid Height="32" Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="86"/></Grid.ColumnDefinitions>
+                                <Button Content="Place roughly" Padding="4,0" Click="FitDrawing_Click" ToolTip="Centre the plan on the model using the drawing units"/>
+                                <Button Grid.Column="1" Content="Remove" Style="{StaticResource DangerButton}" Padding="4,0" Margin="0" Click="RemoveDrawing_Click"/>
+                            </Grid>
+                            <CheckBox x:Name="KeepScaleBox" Content="Keep the scale from the drawing units" Margin="0,0,0,8"
                                       ToolTip="When aligning, only rotate and move the plan (use if the drawing units are correct)"/>
-                            <Border x:Name="AlignBox" Visibility="Collapsed" Background="#FFF4D6" BorderBrush="#E8C766" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,6">
+                            <Border x:Name="AlignBox" Visibility="Collapsed" Style="{StaticResource NoteBox}" Margin="0,0,0,6">
                                 <StackPanel>
                                     <TextBlock x:Name="AlignText" TextWrapping="Wrap" FontWeight="SemiBold"/>
-                                    <TextBlock Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,6"
+                                    <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" FontSize="12" Margin="0,3,0,8"
                                                Text="Points snap to line ends in the plan and to corners in the model. Plan view (from above) makes this easier."/>
                                     <Button Content="Cancel alignment" HorizontalAlignment="Left" Click="AlignCancel_Click"/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
 
-                        <DockPanel x:Name="LayersPanel" Visibility="Collapsed" Margin="0,6,0,0">
-                            <DockPanel DockPanel.Dock="Top">
-                                <Button DockPanel.Dock="Right" Content="None" MinWidth="0" Padding="8,2" Margin="0" Click="LayersNone_Click"/>
-                                <Button DockPanel.Dock="Right" Content="All" MinWidth="0" Padding="8,2" Click="LayersAll_Click"/>
-                                <TextBlock Text="LAYERS" Style="{StaticResource SectionTitle}" Margin="0,0,0,4" VerticalAlignment="Center"/>
+                        <DockPanel x:Name="LayersPanel" Visibility="Collapsed" Margin="0,8,0,0">
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                                <Button DockPanel.Dock="Right" Content="None" Style="{StaticResource LinkButton}" Padding="0" Click="LayersNone_Click"/>
+                                <Button DockPanel.Dock="Right" Content="All" Style="{StaticResource LinkButton}" Padding="0" Margin="0,0,14,0" Click="LayersAll_Click"/>
+                                <TextBlock Text="Layers" Style="{StaticResource SectionTitle}" Margin="0"/>
                             </DockPanel>
-                            <ListBox x:Name="LayerList" BorderThickness="1">
+                            <ListBox x:Name="LayerList" Padding="0">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal">
                                             <CheckBox IsChecked="{Binding IsOn, Mode=OneWay}" Click="Layer_Click" Tag="{Binding}" VerticalAlignment="Center"/>
-                                            <Border Width="12" Height="12" Margin="6,0" Background="{Binding Brush}" BorderBrush="#888" BorderThickness="1"/>
+                                            <Border Width="12" Height="12" Margin="8,0" Background="{Binding Brush}" BorderBrush="{StaticResource FaintBrush}" BorderThickness="1"/>
                                             <TextBlock Text="{Binding Name}"/>
                                             <TextBlock Text="{Binding CountText}" Foreground="{StaticResource MutedBrush}" Margin="6,0,0,0"/>
                                         </StackPanel>

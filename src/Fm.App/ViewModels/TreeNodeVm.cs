@@ -29,6 +29,10 @@ public sealed partial class TreeNodeVm : ObservableObject
     [ObservableProperty] private bool _isExpanded;
     [ObservableProperty] private bool _isVisible = true;
     [ObservableProperty] private bool _isSelected;
+    /// <summary>Hidden in the 3D view with the eye (for a level or category: everything in it).</summary>
+    [ObservableProperty] private bool _isHidden;
+    /// <summary>False when nothing of it is drawn (there is nothing to hide).</summary>
+    [ObservableProperty] private bool _canHide = true;
 
     public IEnumerable<TreeNodeVm> Descendants()
     {
@@ -58,6 +62,27 @@ public sealed partial class TreeNodeVm : ObservableObject
             }
             level.Count = level.Children.Sum(c => c.Count);
             roots.Add(level);
+        }
+        return roots;
+    }
+
+    /// <summary>The same elements the other way round: category → level → element.</summary>
+    public static List<TreeNodeVm> BuildByCategory(IEnumerable<StoreyNode> levels)
+    {
+        var roots = new List<TreeNodeVm>();
+        foreach (var g in levels.SelectMany(s => s.Categories.Select(c => (Level: s.Name, Category: c)))
+                     .GroupBy(x => x.Category.Name).OrderBy(g => g.Key, StringComparer.CurrentCulture))
+        {
+            var cat = new TreeNodeVm(g.Key);
+            foreach (var (level, c) in g)
+            {
+                var node = new TreeNodeVm(level, null, cat);
+                foreach (var e in c.Elements) node.Children.Add(new TreeNodeVm(e.DisplayName, e, node) { Count = 1 });
+                node.Count = node.Children.Count;
+                cat.Children.Add(node);
+            }
+            cat.Count = cat.Children.Sum(c => c.Count);
+            roots.Add(cat);
         }
         return roots;
     }

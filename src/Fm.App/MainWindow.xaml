@@ -2,367 +2,782 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:Fm.App.Views"
-        Title="{Binding WindowTitle}" Width="1400" Height="860" MinWidth="900" MinHeight="600"
-        WindowStartupLocation="CenterScreen" Background="{StaticResource PageBrush}">
+        xmlns:vm="clr-namespace:Fm.App.ViewModels"
+        xmlns:l="clr-namespace:Fm.App"
+        Title="{Binding WindowTitle}" Width="1400" Height="860" MinWidth="1000" MinHeight="600"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource PageBrush}" Foreground="{StaticResource TextBrush}"
+        FontSize="13" UseLayoutRounding="True" StateChanged="Window_StateChanged">
+    <!-- No title bar: the program draws its own top, Windows still moves, snaps and resizes the window -->
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="56" ResizeBorderThickness="6" GlassFrameThickness="0,0,0,1" CornerRadius="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
     <Window.Resources>
-        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
-
-        <!-- Order row colour: done orders grey, overdue red -->
-        <Style x:Key="OrderRowStyle" TargetType="DataGridRow">
+        <!-- Done orders are grey -->
+        <Style x:Key="OrderRowStyle" TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
             <Style.Triggers>
-                <DataTrigger Binding="{Binding IsDone}" Value="True">
-                    <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
-                </DataTrigger>
-                <DataTrigger Binding="{Binding IsOverdue}" Value="True">
-                    <Setter Property="Foreground" Value="{StaticResource RedBrush}"/>
-                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDone}" Value="True"><Setter Property="Foreground" Value="{StaticResource MutedBrush}"/></DataTrigger>
             </Style.Triggers>
         </Style>
-        <Style x:Key="PersonRowStyle" TargetType="DataGridRow">
+        <Style x:Key="PersonRowStyle" TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+            <EventSetter Event="PreviewMouseRightButtonDown" Handler="PersonRow_RightClick"/>
             <Style.Triggers>
-                <DataTrigger Binding="{Binding Active}" Value="False">
-                    <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
-                </DataTrigger>
+                <DataTrigger Binding="{Binding Active}" Value="False"><Setter Property="Foreground" Value="{StaticResource FaintBrush}"/></DataTrigger>
             </Style.Triggers>
         </Style>
-        <Style x:Key="PriorityCell" TargetType="TextBlock">
-            <Setter Property="FontWeight" Value="SemiBold"/>
+
+        <!-- Minimise, maximise, close -->
+        <Style x:Key="WindowButton" TargetType="Button">
+            <Setter Property="Width" Value="46"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid Background="{TemplateBinding Background}">
+                            <Rectangle x:Name="Shade" Fill="{TemplateBinding Foreground}" Opacity="0"/>
+                            <Path x:Name="Sign" Data="{TemplateBinding l:Look.Icon}" Stroke="{TemplateBinding Foreground}" StrokeThickness="1"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" SnapsToDevicePixels="True"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Shade" Property="Opacity" Value="0.14"/></Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions><Condition Property="IsMouseOver" Value="True"/><Condition Property="Tag" Value="Close"/></MultiTrigger.Conditions>
+                                <Setter TargetName="Shade" Property="Fill" Value="#C42B1C"/>
+                                <Setter TargetName="Shade" Property="Opacity" Value="1"/>
+                                <Setter TargetName="Sign" Property="Stroke" Value="White"/>
+                            </MultiTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
             <Style.Triggers>
-                <DataTrigger Binding="{Binding Priority}" Value="Urgent"><Setter Property="Foreground" Value="{StaticResource RedBrush}"/></DataTrigger>
-                <DataTrigger Binding="{Binding Priority}" Value="High"><Setter Property="Foreground" Value="{StaticResource OrangeBrush}"/></DataTrigger>
-                <DataTrigger Binding="{Binding Priority}" Value="Medium"><Setter Property="Foreground" Value="{StaticResource YellowBrush}"/></DataTrigger>
-                <DataTrigger Binding="{Binding Priority}" Value="Low"><Setter Property="Foreground" Value="{StaticResource GreenBrush}"/></DataTrigger>
+                <DataTrigger Binding="{Binding HasProject}" Value="False"><Setter Property="Foreground" Value="{StaticResource TextBrush}"/></DataTrigger>
             </Style.Triggers>
         </Style>
-    </Window.Resources>
 
-    <DockPanel>
-        <Menu DockPanel.Dock="Top" Padding="4,2">
-            <MenuItem Header="_File">
-                <MenuItem Header="_New project…" Click="NewProject_Click"/>
-                <MenuItem Header="_Open project…" Click="OpenProject_Click"/>
-                <MenuItem Header="_Projects (start screen)" Click="CloseProject_Click" IsEnabled="{Binding HasProject}"/>
-                <Separator/>
-                <MenuItem Header="Export orders to _Excel (CSV)…" Click="ExportCsv_Click" IsEnabled="{Binding HasProject}"/>
-                <MenuItem Header="Open project folder" Click="OpenFolder_Click" IsEnabled="{Binding HasProject}"/>
-                <Separator/>
-                <MenuItem Header="E_xit" Click="Exit_Click"/>
-            </MenuItem>
-        </Menu>
+        <!-- Texts in the navy bar that can be clicked -->
+        <Style x:Key="BarButton" TargetType="Button">
+            <Setter Property="Foreground" Value="#D5E2EF"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="White"/></Trigger>
+            </Style.Triggers>
+        </Style>
 
-        <Grid>
-            <!-- Start screen when no project is open -->
-            <Border x:Name="StartScreen" Background="{StaticResource PageBrush}" Panel.ZIndex="10">
-                <Border.Style>
-                    <Style TargetType="Border">
-                        <Setter Property="Visibility" Value="Visible"/>
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding HasProject}" Value="True">
-                                <Setter Property="Visibility" Value="Collapsed"/>
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </Border.Style>
-                <DockPanel Margin="40,28,40,20">
-                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,18">
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Content="+ New project" Style="{StaticResource PrimaryButton}" Padding="14,8" Click="NewProject_Click"/>
-                            <Button Content="Open project…" Padding="14,8" Click="OpenProject_Click"/>
-                        </StackPanel>
+        <Style TargetType="TabItem" x:Key="BarTab">
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Foreground" Value="#D5E2EF"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="0,4,0,4" Padding="20,0" Height="56">
+                            <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="White"/></Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource PrimaryDarkBrush}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush">
+                                    <Setter.Value>
+                                        <!-- Only the bottom edge is orange -->
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                            <GradientStop Color="#163A5B" Offset="0"/><GradientStop Color="#163A5B" Offset="0.5"/>
+                                            <GradientStop Color="#F28C28" Offset="0.5"/><GradientStop Color="#F28C28" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Foreground" Value="White"/>
+                    <Setter Property="FontWeight" Value="SemiBold"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- A number on the Overview: a click opens those orders -->
+        <Style x:Key="StatTile" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLine}"/>
+            <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,14,0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1,0,1,1" Height="84" SnapsToDevicePixels="True">
+                            <DockPanel>
+                                <Rectangle DockPanel.Dock="Top" Height="4" Margin="-1,0" Fill="{TemplateBinding BorderBrush}"/>
+                                <StackPanel Margin="16,0,8,12" VerticalAlignment="Bottom">
+                                    <ContentPresenter TextElement.FontWeight="Bold"/>
+                                    <TextBlock Text="{TemplateBinding Tag}" FontSize="13" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{StaticResource HoverBrush}"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="StatNumber" TargetType="TextBlock"><Setter Property="FontSize" Value="28"/><Setter Property="LineHeight" Value="34"/></Style>
+        <Style x:Key="PanelRow" TargetType="DockPanel"><Setter Property="Height" Value="31"/></Style>
+        <Style x:Key="PanelValue" TargetType="TextBlock">
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        </Style>
+        <Style x:Key="PanelLabel" TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+            <Setter Property="DockPanel.Dock" Value="Left"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,16,0"/>
+        </Style>
+        <Style x:Key="PanelLine" TargetType="Rectangle"><Setter Property="Height" Value="1"/><Setter Property="Fill" Value="{StaticResource LineBrush}"/></Style>
+
+        <!-- ===== A project on the start page ===== -->
+        <DataTemplate DataType="{x:Type vm:ProjectCard}">
+            <Border x:Name="CardBorder" Style="{StaticResource Card}" Cursor="Hand" Tag="{Binding}" Height="292" MouseLeftButtonUp="ProjectCard_Click" ToolTip="{Binding Path}">
+                <Border.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="Open" Click="ProjectOpen_Click" Tag="{Binding}" IsEnabled="{Binding Exists}"/>
+                        <Separator/>
+                        <MenuItem Header="Change picture…" Click="ProjectPicture_Click" Tag="{Binding}" IsEnabled="{Binding Exists}"/>
+                        <MenuItem Header="Use the model picture" Click="ProjectModelPicture_Click" Tag="{Binding}" IsEnabled="{Binding HasOwnPicture}"/>
+                        <Separator/>
+                        <MenuItem Header="{Binding PinText}" Click="ProjectPin_Click" Tag="{Binding}"/>
+                        <MenuItem Header="Open folder" Click="ProjectFolder_Click" Tag="{Binding}"/>
+                        <Separator/>
+                        <MenuItem Header="Remove from list" Foreground="{StaticResource RedBrush}" Click="ProjectRemove_Click" Tag="{Binding}"
+                                  ToolTip="The project's files stay on the disk"/>
+                    </ContextMenu>
+                </Border.ContextMenu>
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" Height="178" Background="#E9EDF2" ClipToBounds="True">
+                        <Path x:Name="NoPicture" Data="{StaticResource IconBuilding}" Stroke="#B9C6D6" StrokeThickness="1.6" Width="30" Height="28" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <Button HorizontalAlignment="Right" VerticalAlignment="Top" Width="37" Height="32" Click="ProjectPin_Click" Tag="{Binding}" ToolTip="{Binding PinText}" Focusable="False">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border Background="White">
+                                        <Path x:Name="Star" Data="{StaticResource IconStar}" Width="20" Height="20" StrokeThickness="1.6" Stroke="{StaticResource FaintBrush}" Fill="Transparent"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Star" Property="Stroke" Value="{StaticResource AccentBrush}"/></Trigger>
+                                        <DataTrigger Binding="{Binding Pinned}" Value="True">
+                                            <Setter TargetName="Star" Property="Stroke" Value="{StaticResource AccentBrush}"/>
+                                            <Setter TargetName="Star" Property="Fill" Value="{StaticResource AccentBrush}"/>
+                                        </DataTrigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+                    </Grid>
+                    <DockPanel Margin="16,12,12,12">
+                        <DockPanel DockPanel.Dock="Bottom" Visibility="{Binding Exists, Converter={StaticResource BoolToVis}}">
+                            <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="•••" Padding="8,2" Tag="{Binding}" Click="ProjectMore_Click" ToolTip="More"/>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding OrdersText}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <Label Style="{StaticResource Tag}" Background="{StaticResource RedBrush}" Margin="8,0,0,0" Content="{Binding UrgentText}" Visibility="{Binding UrgentText, Converter={StaticResource AnyToVis}}"/>
+                                <Label Style="{StaticResource Tag}" Margin="8,0,0,0" Content="{Binding OverdueText}" Visibility="{Binding OverdueText, Converter={StaticResource AnyToVis}}"/>
+                            </StackPanel>
+                        </DockPanel>
                         <StackPanel>
-                            <TextBlock Text="FM Maintenance" FontSize="28" FontWeight="SemiBold" Foreground="{StaticResource PrimaryBrush}"/>
-                            <TextBlock Text="Building maintenance tracking with a BIM model · choose a project" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0"/>
+                            <TextBlock Text="{Binding Name}" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding Folder}" Style="{StaticResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding LastOpenedText}" Style="{StaticResource Muted}" FontSize="12"/>
+                            <TextBlock Text="The file is missing (moved, renamed or on a drive that is not connected)." Foreground="{StaticResource RedBrush}" FontSize="12" TextWrapping="Wrap"
+                                       Visibility="{Binding Missing, Converter={StaticResource BoolToVis}}"/>
                         </StackPanel>
                     </DockPanel>
-                    <TextBlock DockPanel.Dock="Bottom" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,12,0,0" FontSize="11"
-                               Text="A project is one .fmdb file (orders, companies, people). The IFC model and drawings are copied into folders next to it. Several people can open the same project from a shared drive."/>
-                    <Grid>
-                        <TextBlock x:Name="NoProjectsText" Visibility="Collapsed" Foreground="{StaticResource MutedBrush}" FontSize="14"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"
-                                   Text="No projects yet. Create a new one, or open an existing .fmdb file."/>
-                        <ScrollViewer VerticalScrollBarVisibility="Auto">
-                            <ItemsControl x:Name="ProjectCards">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Width="280" Margin="0,0,14,14" Background="White" CornerRadius="8" BorderThickness="1"
-                                                BorderBrush="{StaticResource BorderBrush}" Cursor="Hand" Tag="{Binding}"
-                                                MouseLeftButtonUp="ProjectCard_Click" ToolTip="{Binding Path}">
-                                            <Border.ContextMenu>
-                                                <ContextMenu>
-                                                    <MenuItem Header="Pin / unpin" Click="ProjectPin_Click" Tag="{Binding}"/>
-                                                    <MenuItem Header="Open folder" Click="ProjectFolder_Click" Tag="{Binding}"/>
-                                                    <MenuItem Header="Remove from list" Click="ProjectRemove_Click" Tag="{Binding}"/>
-                                                </ContextMenu>
-                                            </Border.ContextMenu>
-                                            <StackPanel>
-                                                <Border Height="130" CornerRadius="8,8,0,0" Background="#E9EDF2" ClipToBounds="True">
-                                                    <Grid>
-                                                        <TextBlock Text="🏢" FontSize="44" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.35"/>
-                                                        <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
-                                                        <Button Content="{Binding PinGlyph}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4"
-                                                                MinWidth="0" Padding="6,0" FontSize="16" Background="#CCFFFFFF" BorderThickness="0"
-                                                                Foreground="#D4A106" Click="ProjectPin_Click" Tag="{Binding}" ToolTip="Pin to the top"/>
-                                                    </Grid>
-                                                </Border>
-                                                <StackPanel Margin="12,10,12,12">
-                                                    <TextBlock Text="{Binding Name}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Text="{Binding Folder}" Foreground="{StaticResource MutedBrush}" FontSize="11" TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Text="{Binding LastOpenedText}" Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,2,0,6"/>
-                                                    <TextBlock Foreground="{StaticResource RedBrush}" TextWrapping="Wrap"
-                                                               Visibility="{Binding Missing, Converter={StaticResource BoolToVis}}"
-                                                               Text="⚠ The file is missing (moved, renamed or on a drive that is not connected)."/>
-                                                    <WrapPanel Visibility="{Binding Exists, Converter={StaticResource BoolToVis}}">
-                                                        <TextBlock Text="{Binding OrdersText}" Margin="0,0,10,0"/>
-                                                        <TextBlock Foreground="{StaticResource RedBrush}" FontWeight="SemiBold" Margin="0,0,10,0"
-                                                                   Text="{Binding Urgent, StringFormat={}{0} urgent}">
-                                                            <TextBlock.Style>
-                                                                <Style TargetType="TextBlock">
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding Urgent}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </TextBlock.Style>
-                                                        </TextBlock>
-                                                        <TextBlock Foreground="{StaticResource OrangeBrush}" FontWeight="SemiBold"
-                                                                   Text="{Binding Overdue, StringFormat={}{0} overdue}">
-                                                            <TextBlock.Style>
-                                                                <Style TargetType="TextBlock">
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding Overdue}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </TextBlock.Style>
-                                                        </TextBlock>
-                                                    </WrapPanel>
-                                                </StackPanel>
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-                    </Grid>
                 </DockPanel>
             </Border>
+            <DataTemplate.Triggers>
+                <Trigger SourceName="CardBorder" Property="IsMouseOver" Value="True"><Setter TargetName="CardBorder" Property="BorderBrush" Value="{StaticResource BlueBrush}"/></Trigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:NewProjectTile}">
+            <Grid Height="292" Background="Transparent" Cursor="Hand" MouseLeftButtonUp="NewProjectTile_Click">
+                <Rectangle Stroke="{StaticResource InputBorderBrush}" StrokeThickness="2" StrokeDashArray="4 3"/>
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <Path Data="M9 0V18M0 9H18" Stroke="{StaticResource AccentBrush}" StrokeThickness="2.4" Width="18" Height="18"/>
+                    <TextBlock Text="New project" Style="{StaticResource Muted}" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,14,0,6"/>
+                    <TextBlock Text="or drop a .fmdb file here" Style="{StaticResource Muted}" FontSize="12" HorizontalAlignment="Center"/>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+    </Window.Resources>
 
-            <TabControl x:Name="Tabs" Margin="8" SelectionChanged="Tabs_SelectionChanged">
-                <!-- OVERVIEW -->
-                <TabItem Header="  📊 Overview  ">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <StackPanel Margin="12">
-                            <UniformGrid Columns="6">
-                                <Border Style="{StaticResource StatTile}"><StackPanel>
-                                    <TextBlock Text="{Binding Stats.OpenOrders}" FontSize="28" FontWeight="Bold"/>
-                                    <TextBlock Text="Open orders" Foreground="{StaticResource MutedBrush}"/></StackPanel></Border>
-                                <Border Style="{StaticResource StatTile}"><StackPanel>
-                                    <TextBlock Text="{Binding Stats.UrgentOrders}" FontSize="28" FontWeight="Bold" Foreground="{StaticResource RedBrush}"/>
-                                    <TextBlock Text="Urgent" Foreground="{StaticResource MutedBrush}"/></StackPanel></Border>
-                                <Border Style="{StaticResource StatTile}"><StackPanel>
-                                    <TextBlock Text="{Binding Stats.OverdueOrders}" FontSize="28" FontWeight="Bold" Foreground="{StaticResource RedBrush}"/>
-                                    <TextBlock Text="Overdue" Foreground="{StaticResource MutedBrush}"/></StackPanel></Border>
-                                <Border Style="{StaticResource StatTile}"><StackPanel>
-                                    <TextBlock Text="{Binding Stats.DueThisWeek}" FontSize="28" FontWeight="Bold" Foreground="{StaticResource OrangeBrush}"/>
-                                    <TextBlock Text="Due in the next 7 days" Foreground="{StaticResource MutedBrush}"/></StackPanel></Border>
-                                <Border Style="{StaticResource StatTile}"><StackPanel>
-                                    <TextBlock Text="{Binding Stats.CompletedThisMonth}" FontSize="28" FontWeight="Bold"/>
-                                    <TextBlock Text="Done this month" Foreground="{StaticResource MutedBrush}"/></StackPanel></Border>
-                                <Border Style="{StaticResource StatTile}"><StackPanel>
-                                    <TextBlock Text="{Binding Stats.CostThisMonth, StringFormat={}{0:N0}}" FontSize="22" FontWeight="Bold" Margin="0,5,0,4"/>
-                                    <TextBlock Text="Cost this month" Foreground="{StaticResource MutedBrush}"/></StackPanel></Border>
-                            </UniformGrid>
+    <Grid x:Name="Root" Background="{StaticResource PageBrush}">
+        <!-- =============== START PAGE =============== -->
+        <DockPanel x:Name="StartScreen" Panel.ZIndex="10" Background="{StaticResource PageBrush}" AllowDrop="True" DragOver="Start_DragOver" Drop="Start_Drop"
+                   Visibility="{Binding HasProject, Converter={StaticResource InverseBoolToVis}}">
+            <Border DockPanel.Dock="Left" Width="290" Background="{StaticResource PrimaryBrush}">
+                <DockPanel Margin="28,36,28,32">
+                    <StackPanel DockPanel.Dock="Bottom">
+                        <TextBlock Text="A project is one .fmdb file. The model and drawings are in folders next to it." TextWrapping="Wrap" FontSize="12" Foreground="#A9C0D6" LineHeight="17"/>
+                        <TextBlock x:Name="VersionText" FontSize="12" Foreground="#A9C0D6" Margin="0,16,0,0"/>
+                    </StackPanel>
+                    <StackPanel>
+                        <Image Source="{StaticResource Logo}" Height="92" HorizontalAlignment="Left"/>
+                        <TextBlock Text="FM Maintenance" FontSize="26" FontWeight="SemiBold" Foreground="White" Margin="0,18,0,0"/>
+                        <TextBlock Text="Building maintenance with a BIM model" Foreground="#CFDDEA" FontSize="12.5"/>
+                        <Button Content="+ New project" Style="{StaticResource AccentButton}" Height="40" Margin="0,28,0,10" Click="NewProject_Click"/>
+                        <Button Content="Open project…" Style="{StaticResource PrimaryButton}" BorderBrush="#7FA0BF" FontSize="14" Height="40" Margin="0" Click="OpenProject_Click"/>
+                        <Rectangle Height="1" Fill="#3D688F" Margin="0,36,0,20"/>
+                        <DockPanel Height="30"><TextBlock x:Name="TotalOpen" DockPanel.Dock="Right" FontSize="16" FontWeight="Bold" Foreground="White"/><TextBlock Text="Open orders" Foreground="#CFDDEA"/></DockPanel>
+                        <DockPanel Height="30"><TextBlock x:Name="TotalUrgent" DockPanel.Dock="Right" FontSize="16" FontWeight="Bold" Foreground="White"/><TextBlock Text="Urgent" Foreground="#CFDDEA"/></DockPanel>
+                        <DockPanel Height="30"><TextBlock x:Name="TotalOverdue" DockPanel.Dock="Right" FontSize="16" FontWeight="Bold" Foreground="#FFB765"/><TextBlock Text="Overdue" Foreground="#CFDDEA"/></DockPanel>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+            <DockPanel Margin="34,48,0,0">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,34,22">
+                    <TextBox x:Name="ProjectSearch" DockPanel.Dock="Right" Width="280" Height="36" l:Look.Hint="Search projects…" TextChanged="ProjectSearch_TextChanged"
+                             WindowChrome.IsHitTestVisibleInChrome="True"/>
+                    <TextBlock Text="Projects" Style="{StaticResource PageTitle}"/>
+                </DockPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <ItemsControl x:Name="ProjectCards" Margin="0,0,34,16" Focusable="False">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><l:CardsPanel/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </DockPanel>
 
-                            <TextBlock Text="URGENT AND OVERDUE" Style="{StaticResource SectionTitle}"/>
-                            <DataGrid ItemsSource="{Binding UrgentOrders}" RowStyle="{StaticResource OrderRowStyle}" MaxHeight="320"
-                                      MouseDoubleClick="OrderGrid_DoubleClick">
-                                <DataGrid.Columns>
-                                    <DataGridTextColumn Header="No." Binding="{Binding Number}" Width="50"/>
-                                    <DataGridTextColumn Header="Title" Binding="{Binding Title}" Width="2*"/>
-                                    <DataGridTextColumn Header="Priority" Binding="{Binding PriorityText}" Width="90" ElementStyle="{StaticResource PriorityCell}"/>
-                                    <DataGridTextColumn Header="Status" Binding="{Binding StatusText}" Width="140"/>
-                                    <DataGridTextColumn Header="Location" Binding="{Binding Location}" Width="*"/>
-                                    <DataGridTextColumn Header="Due" Binding="{Binding DueDate, StringFormat=d}" Width="100"/>
-                                    <DataGridTextColumn Header="Assigned to" Binding="{Binding Assignee}" Width="*"/>
-                                </DataGrid.Columns>
-                            </DataGrid>
-
-                            <TextBlock Text="RECURRING WORK – NEXT 30 DAYS" Style="{StaticResource SectionTitle}"/>
-                            <DataGrid ItemsSource="{Binding UpcomingRecurring}" RowStyle="{StaticResource OrderRowStyle}" MaxHeight="320"
-                                      MouseDoubleClick="OrderGrid_DoubleClick">
-                                <DataGrid.Columns>
-                                    <DataGridTextColumn Header="No." Binding="{Binding Number}" Width="50"/>
-                                    <DataGridTextColumn Header="Title" Binding="{Binding Title}" Width="2*"/>
-                                    <DataGridTextColumn Header="Location" Binding="{Binding Location}" Width="*"/>
-                                    <DataGridTextColumn Header="Equipment" Binding="{Binding Equipment}" Width="*"/>
-                                    <DataGridTextColumn Header="Repeats" Binding="{Binding RepeatText}" Width="130"/>
-                                    <DataGridTextColumn Header="Due" Binding="{Binding DueDate, StringFormat=d}" Width="100"/>
-                                    <DataGridTextColumn Header="When" Binding="{Binding WhenText}" Width="100"/>
-                                    <DataGridTextColumn Header="Assigned to" Binding="{Binding Assignee}" Width="*"/>
-                                </DataGrid.Columns>
-                            </DataGrid>
-
-                            <StackPanel Visibility="{Binding Documents.HasExpiring, Converter={StaticResource BoolToVis}}">
-                                <TextBlock Text="DOCUMENTS – EXPIRED OR EXPIRING IN 30 DAYS" Style="{StaticResource SectionTitle}"/>
-                                <DataGrid x:Name="ExpiringGrid" ItemsSource="{Binding Documents.Expiring}" MaxHeight="260"
-                                          MouseDoubleClick="ExpiringGrid_DoubleClick">
-                                    <DataGrid.Columns>
-                                        <DataGridTextColumn Header="" Binding="{Binding Icon}" Width="30"/>
-                                        <DataGridTextColumn Header="Document" Binding="{Binding Name}" Width="2*"/>
-                                        <DataGridTextColumn Header="Folder" Binding="{Binding FolderName}" Width="*"/>
-                                        <DataGridTextColumn Header="Expires" Binding="{Binding ExpiresAt, StringFormat=d}" Width="100"/>
-                                        <DataGridTextColumn Header="" Binding="{Binding StatusText}" Width="120">
-                                            <DataGridTextColumn.ElementStyle>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="FontWeight" Value="SemiBold"/>
-                                                    <Setter Property="Foreground" Value="{StaticResource OrangeBrush}"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsExpired}" Value="True"><Setter Property="Foreground" Value="{StaticResource RedBrush}"/></DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </DataGridTextColumn.ElementStyle>
-                                        </DataGridTextColumn>
-                                        <DataGridTextColumn Header="Model" Binding="{Binding ElementsText}" Width="60"/>
-                                    </DataGrid.Columns>
-                                </DataGrid>
+        <!-- =============== PROJECT =============== -->
+        <TabControl x:Name="Tabs" SelectionChanged="Tabs_SelectionChanged" ItemContainerStyle="{StaticResource BarTab}">
+            <TabControl.Template>
+                <ControlTemplate TargetType="TabControl">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Height="56" Background="{StaticResource PrimaryBrush}">
+                            <Image DockPanel.Dock="Left" Source="{StaticResource Logo}" Height="38" Margin="17,0,15,0"/>
+                            <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center" MaxWidth="210">
+                                <TextBlock Text="{Binding ProjectName}" ToolTip="{Binding ProjectName}" Foreground="White" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                <Button Content="‹ All projects" Style="{StaticResource BarButton}" FontSize="12" HorizontalAlignment="Left" Click="CloseProject_Click"/>
                             </StackPanel>
-                        </StackPanel>
-                    </ScrollViewer>
-                </TabItem>
-
-                <!-- WORK ORDERS -->
-                <TabItem x:Name="OrdersTab" Header="  🛠 Work orders  ">
-                    <DockPanel Margin="10">
-                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" LastChildFill="False">
-                            <Button Content="+ New order" Style="{StaticResource PrimaryButton}" Click="NewOrder_Click"/>
-                            <Button Content="Edit" Click="EditOrder_Click"/>
-                            <Button Content="🧊 Show in model" Click="OrderInModel_Click"/>
-                            <ComboBox DockPanel.Dock="Right" Width="170" ItemsSource="{Binding StatusFilters}" SelectedItem="{Binding StatusFilter}"/>
-                            <ComboBox x:Name="AssigneeFilterBox" DockPanel.Dock="Right" Width="190" Margin="0,0,8,0"
-                                      ItemsSource="{Binding AssigneeFilters}" SelectedItem="{Binding AssigneeFilter}" ToolTip="Show orders of a company or person"/>
-                            <TextBox DockPanel.Dock="Right" Width="220" Margin="0,0,8,0" Padding="4"
-                                     Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" ToolTip="Search (number, title, location, equipment, person, element…)"/>
-                            <TextBlock DockPanel.Dock="Right" Text="Search:" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{StaticResource MutedBrush}"/>
+                            <Rectangle DockPanel.Dock="Left" Width="1" Fill="#3D688F" Margin="24,0,10,0"/>
+                            <Button DockPanel.Dock="Right" Style="{StaticResource BarButton}" Content="File" FontSize="14" Padding="14,0" Margin="0,0,146,0" Click="More_Click">
+                                <Button.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="_New project…" Click="NewProject_Click"/>
+                                        <MenuItem Header="_Open project…" Click="OpenProject_Click"/>
+                                        <MenuItem Header="_All projects" Click="CloseProject_Click"/>
+                                        <Separator/>
+                                        <MenuItem Header="Export orders to _Excel (CSV)…" Click="ExportCsv_Click"/>
+                                        <MenuItem Header="Open project _folder" Click="OpenFolder_Click"/>
+                                        <Separator/>
+                                        <MenuItem Header="E_xit" Click="Exit_Click"/>
+                                    </ContextMenu>
+                                </Button.ContextMenu>
+                            </Button>
+                            <StackPanel Orientation="Horizontal" IsItemsHost="True" KeyboardNavigation.TabIndex="1"/>
                         </DockPanel>
-                        <DataGrid x:Name="OrdersGrid" ItemsSource="{Binding Orders}" RowStyle="{StaticResource OrderRowStyle}"
-                                  MouseDoubleClick="OrderGrid_DoubleClick">
-                            <DataGrid.Columns>
-                                <DataGridTextColumn Header="No." Binding="{Binding Number}" Width="50"/>
-                                <DataGridTextColumn Header="Title" Binding="{Binding Title}" Width="2*"/>
-                                <DataGridTextColumn Header="Type" Binding="{Binding TypeText}" Width="85"/>
-                                <DataGridTextColumn Header="Priority" Binding="{Binding PriorityText}" Width="75" ElementStyle="{StaticResource PriorityCell}"/>
-                                <DataGridTextColumn Header="Status" Binding="{Binding StatusText}" Width="130"/>
-                                <DataGridTextColumn Header="Location" Binding="{Binding Location}" Width="*"/>
-                                <DataGridTextColumn Header="Equipment" Binding="{Binding Equipment}" Width="*"/>
-                                <DataGridTextColumn Header="Due" Binding="{Binding DueDate, StringFormat=d}" Width="90"/>
-                                <DataGridTextColumn Header="Repeats" Binding="{Binding RepeatText}" Width="115"/>
-                                <DataGridTextColumn Header="Assigned to" Binding="{Binding Assignee}" Width="*"/>
-                                <DataGridTextColumn Header="Cost" Binding="{Binding Cost, StringFormat={}{0:N0}}" Width="80"/>
-                                <DataGridTextColumn Header="Model" Binding="{Binding ModelText}" Width="55"/>
-                            </DataGrid.Columns>
-                        </DataGrid>
+                        <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent"/>
                     </DockPanel>
-                </TabItem>
+                </ControlTemplate>
+            </TabControl.Template>
 
-                <!-- PEOPLE -->
-                <TabItem x:Name="PeopleTab" Header="  👥 People  " DataContext="{Binding People}">
-                    <Grid Margin="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="330"/>
-                            <ColumnDefinition Width="14"/>
-                            <ColumnDefinition/>
-                        </Grid.ColumnDefinitions>
-
-                        <DockPanel Grid.Column="0">
-                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                                <Button Content="+ Company" Style="{StaticResource PrimaryButton}" Click="NewCompany_Click"/>
-                                <TextBlock Text="COMPANIES" Style="{StaticResource SectionTitle}" Margin="8,0,0,0" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <Grid>
-                                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="4,10"
-                                           Visibility="{Binding HasCompanies, Converter={StaticResource InverseBoolToVis}}"
-                                           Text="Add your own maintenance team and the companies you work with. Each company has its own people, and orders are assigned to a company and a person."/>
-                                <ListBox x:Name="CompanyList" ItemsSource="{Binding Companies}" SelectedItem="{Binding SelectedCompany}"
-                                         BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch"
-                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" MouseDoubleClick="CompanyList_DoubleClick">
-                                    <ListBox.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12,9" Margin="0,0,0,6">
-                                                <StackPanel>
-                                                    <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Text="{Binding Contact}" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Text="{Binding Summary}" Margin="0,4,0,0">
-                                                        <TextBlock.Style>
-                                                            <Style TargetType="TextBlock">
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding HasOverdue}" Value="True">
-                                                                        <Setter Property="Foreground" Value="{StaticResource RedBrush}"/>
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </TextBlock.Style>
-                                                    </TextBlock>
-                                                </StackPanel>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ListBox.ItemTemplate>
-                                </ListBox>
-                            </Grid>
+            <!-- ===== OVERVIEW ===== -->
+            <TabItem x:Name="OverviewTab" Header="Overview">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="30,24,30,24">
+                        <DockPanel Margin="0,0,0,18">
+                            <Button DockPanel.Dock="Right" Content="+ New work order" Style="{StaticResource AccentButton}" Click="NewOrder_Click"/>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Overview" Style="{StaticResource PageTitle}" Margin="0,0,18,0"/>
+                                <Button x:Name="CurrencyButton" Height="32" Padding="12,0" MinWidth="0" VerticalAlignment="Center" Click="CurrencyButton_Click" ToolTip="Currency of the costs in this project">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding CurrencyButtonText}"/>
+                                        <Path Data="{StaticResource ArrowDown}" Fill="{StaticResource PrimaryBrush}" Margin="11,1,0,0" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Popup x:Name="CurrencyPopup" PlacementTarget="{Binding ElementName=CurrencyButton}" Placement="Bottom" VerticalOffset="5" StaysOpen="False" AllowsTransparency="True">
+                                    <Border x:Name="CurrencyPanel" Style="{StaticResource Card}" BorderBrush="{StaticResource InputBorderBrush}" Width="262" Padding="16,6,16,16"
+                                            TextElement.FontSize="13" TextElement.Foreground="{StaticResource TextBrush}">
+                                        <StackPanel>
+                                            <TextBlock Text="Main currency" Style="{StaticResource FieldLabel}"/>
+                                            <ComboBox x:Name="MainCurrencyBox" ItemsSource="{Binding MainCurrencies}" SelectedValuePath="Code" SelectedValue="{Binding MainCurrency}"/>
+                                            <CheckBox x:Name="SecondCurrencyCheck" Content="Use a second currency" Margin="0,14,0,0" IsChecked="{Binding UseSecondCurrency}"/>
+                                            <ComboBox x:Name="SecondCurrencyBox" Margin="0,10,0,0" ItemsSource="{Binding SecondCurrencies}" SelectedValuePath="Code" SelectedValue="{Binding SecondCurrency}"
+                                                      Visibility="{Binding UseSecondCurrency, Converter={StaticResource BoolToVis}}"/>
+                                        </StackPanel>
+                                    </Border>
+                                </Popup>
+                            </StackPanel>
                         </DockPanel>
 
-                        <Border Grid.Column="2" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16"
-                                Visibility="{Binding HasCompanies, Converter={StaticResource BoolToVis}}">
-                            <DockPanel DataContext="{Binding SelectedCompany}">
-                                <StackPanel DockPanel.Dock="Top">
-                                    <DockPanel>
-                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                            <Button Content="Show orders" Click="CompanyOrders_Click"/>
-                                            <Button Content="Edit" Click="EditCompany_Click"/>
-                                            <Button Content="Delete" Foreground="{StaticResource RedBrush}" Margin="0" Click="DeleteCompany_Click"/>
-                                        </StackPanel>
-                                        <TextBlock Text="{Binding Name}" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                    </DockPanel>
-                                    <TextBlock Text="{Binding Contact}" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0"/>
-                                    <TextBlock Text="{Binding Company.Address}" Foreground="{StaticResource MutedBrush}"/>
-                                    <TextBlock Text="{Binding Company.Note}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                                    <TextBlock Text="{Binding Summary}" Margin="0,6,0,0" FontWeight="SemiBold"/>
-                                    <DockPanel Margin="0,14,0,8">
-                                        <Button Content="+ Person" Style="{StaticResource PrimaryButton}" Click="NewPerson_Click"/>
-                                        <Button Content="Edit" Click="EditPerson_Click"/>
-                                        <Button Content="Delete" Click="DeletePerson_Click"/>
-                                        <Button Content="Show orders" Click="PersonOrders_Click"/>
-                                        <TextBlock Text="PEOPLE" Style="{StaticResource SectionTitle}" Margin="8,0,0,0" VerticalAlignment="Center"/>
-                                    </DockPanel>
+                        <UniformGrid Rows="1" Margin="0,0,-14,0">
+                            <Button Style="{StaticResource StatTile}" BorderBrush="{StaticResource PrimaryBrush}" Tag="Open orders" Click="StatOpen_Click">
+                                <TextBlock Text="{Binding Stats.OpenOrders}" Style="{StaticResource StatNumber}"/>
+                            </Button>
+                            <Button Style="{StaticResource StatTile}" BorderBrush="{StaticResource RedBrush}" Tag="Urgent" Click="StatUrgent_Click">
+                                <TextBlock Text="{Binding Stats.UrgentOrders}" Style="{StaticResource StatNumber}" Foreground="{StaticResource RedBrush}"/>
+                            </Button>
+                            <Button Style="{StaticResource StatTile}" BorderBrush="{StaticResource AccentBrush}" Tag="Overdue" Click="StatOverdue_Click">
+                                <TextBlock Text="{Binding Stats.OverdueOrders}" Style="{StaticResource StatNumber}" Foreground="{StaticResource OrangeBrush}"/>
+                            </Button>
+                            <Button Style="{StaticResource StatTile}" BorderBrush="{StaticResource BlueBrush}" Tag="Due in the next 7 days" Click="StatDue_Click">
+                                <TextBlock Text="{Binding Stats.DueThisWeek}" Style="{StaticResource StatNumber}"/>
+                            </Button>
+                            <Button Style="{StaticResource StatTile}" BorderBrush="{StaticResource GreenBrush}" Tag="Done this month" Click="StatDone_Click">
+                                <TextBlock Text="{Binding Stats.CompletedThisMonth}" Style="{StaticResource StatNumber}" Foreground="{StaticResource GreenBrush}"/>
+                            </Button>
+                            <Button Style="{StaticResource StatTile}" BorderBrush="{StaticResource FaintBrush}" Tag="Cost this month" Click="StatDone_Click">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding CostThisMonthText}" TextTrimming="CharacterEllipsis" ToolTip="{Binding CostThisMonthText}">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="FontSize" Value="22"/>
+                                                <Setter Property="LineHeight" Value="33"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding UseSecondCurrency}" Value="True"><Setter Property="FontSize" Value="17"/><Setter Property="LineHeight" Value="20"/></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Text="{Binding SecondCostText}" FontSize="17" LineHeight="20" TextTrimming="CharacterEllipsis" ToolTip="{Binding SecondCostText}"
+                                               Visibility="{Binding UseSecondCurrency, Converter={StaticResource BoolToVis}}"/>
                                 </StackPanel>
-                                <DataGrid x:Name="PeopleGrid" ItemsSource="{Binding People}" RowStyle="{StaticResource PersonRowStyle}"
-                                          MouseDoubleClick="PeopleGrid_DoubleClick">
+                            </Button>
+                        </UniformGrid>
+
+                        <Border Style="{StaticResource Card}" Margin="0,18,0,0">
+                            <DockPanel>
+                                <DockPanel DockPanel.Dock="Top" Height="45" Margin="16,0,12,0">
+                                    <Button DockPanel.Dock="Right" Content="All work orders ›" Style="{StaticResource LinkButton}" Click="StatOpen_Click"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="Urgent and overdue" Style="{StaticResource CardTitle}"/>
+                                        <Label Style="{StaticResource CountTag}" Content="{Binding UrgentOrders.Count}"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <TextBlock DockPanel.Dock="Bottom" Text="Nothing urgent and nothing late." Style="{StaticResource Muted}" Margin="16,12"
+                                           Visibility="{Binding UrgentOrders.Count, Converter={StaticResource NoneToVis}}"/>
+                                <DataGrid x:Name="UrgentGrid" ItemsSource="{Binding UrgentOrders}" Style="{StaticResource CardGrid}" RowStyle="{StaticResource OrderRowStyle}" MouseDoubleClick="OrderGrid_DoubleClick">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*"/>
-                                        <DataGridTextColumn Header="Role" Binding="{Binding Role}" Width="*"/>
-                                        <DataGridTextColumn Header="Phone" Binding="{Binding Phone}" Width="120"/>
-                                        <DataGridTextColumn Header="Email" Binding="{Binding Email}" Width="*"/>
-                                        <DataGridTextColumn Header="Open" Binding="{Binding Open}" Width="55"/>
-                                        <DataGridTextColumn Header="Overdue" Binding="{Binding Overdue}" Width="70"/>
-                                        <DataGridTextColumn Header="Done this month" Binding="{Binding DoneThisMonth}" Width="115"/>
-                                        <DataGridTextColumn Header="" Binding="{Binding StatusText}" Width="70"/>
+                                        <DataGridTextColumn Header="No." Binding="{Binding Number}" Width="60" ElementStyle="{StaticResource CellText}"/>
+                                        <DataGridTemplateColumn Header="Title" Width="2.2*" CellTemplate="{StaticResource OrderTitleCell}" SortMemberPath="Title"/>
+                                        <DataGridTemplateColumn Header="Priority" Width="95" CellTemplate="{StaticResource PriorityCell}" SortMemberPath="Priority"/>
+                                        <DataGridTemplateColumn Header="Status" Width="125" CellTemplate="{StaticResource StatusCell}" SortMemberPath="Status"/>
+                                        <DataGridTextColumn Header="Location" Binding="{Binding Location}" Width="1.4*" ElementStyle="{StaticResource CellText}"/>
+                                        <DataGridTemplateColumn Header="Due" Width="165" CellTemplate="{StaticResource DueLateCell}" SortMemberPath="DueDate"/>
+                                        <DataGridTemplateColumn Header="Assigned to" Width="1.4*" CellTemplate="{StaticResource AssigneeCell}" SortMemberPath="Assignee"/>
                                     </DataGrid.Columns>
                                 </DataGrid>
                             </DockPanel>
                         </Border>
-                    </Grid>
-                </TabItem>
 
-                <!-- MODEL -->
-                <TabItem x:Name="ModelTab" Header="  🧊 Model  ">
-                    <views:ModelView x:Name="ModelView"/>
-                </TabItem>
+                        <Grid Margin="0,18,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="1.55*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition>
+                                    <ColumnDefinition.Style>
+                                        <!-- Without expiring documents, the recurring work takes the full width -->
+                                        <Style TargetType="ColumnDefinition">
+                                            <Setter Property="Width" Value="*"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Documents.HasExpiring}" Value="False"><Setter Property="Width" Value="0"/></DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ColumnDefinition.Style>
+                                </ColumnDefinition>
+                            </Grid.ColumnDefinitions>
+                            <Border Style="{StaticResource Card}">
+                                <DockPanel>
+                                    <DockPanel DockPanel.Dock="Top" Height="45" Margin="16,0,12,0">
+                                        <Button DockPanel.Dock="Right" Content="Show all ›" Style="{StaticResource LinkButton}" Click="StatRecurring_Click"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="Recurring work – next 30 days" Style="{StaticResource CardTitle}"/>
+                                            <Label Style="{StaticResource CountTag}" Content="{Binding UpcomingRecurring.Count}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <TextBlock DockPanel.Dock="Bottom" Text="No recurring work in the next 30 days." Style="{StaticResource Muted}" Margin="16,12"
+                                               Visibility="{Binding UpcomingRecurring.Count, Converter={StaticResource NoneToVis}}"/>
+                                    <DataGrid ItemsSource="{Binding UpcomingRecurring}" Style="{StaticResource CardGrid}" RowStyle="{StaticResource OrderRowStyle}" MouseDoubleClick="OrderGrid_DoubleClick">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="Title" Binding="{Binding Title}" Width="1.8*" ElementStyle="{StaticResource CellBold}"/>
+                                            <DataGridTextColumn Header="Repeats" Binding="{Binding RepeatText}" Width="*" MinWidth="110" ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTextColumn Header="Due" Binding="{Binding WhenText}" SortMemberPath="DueDate" Width="110" ElementStyle="{StaticResource DueText}"/>
+                                            <DataGridTemplateColumn Header="Assigned to" Width="1.3*" CellTemplate="{StaticResource AssigneeCell}" SortMemberPath="Assignee"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </DockPanel>
+                            </Border>
+                            <Border Grid.Column="2" Style="{StaticResource Card}" Margin="18,0,0,0">
+                                <DockPanel>
+                                    <DockPanel DockPanel.Dock="Top" Height="45" Margin="16,0,12,0">
+                                        <Button DockPanel.Dock="Right" Content="Documentation ›" Style="{StaticResource LinkButton}" Click="ExpiringAll_Click"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="Documents expiring" Style="{StaticResource CardTitle}"/>
+                                            <Label Style="{StaticResource CountTag}" Content="{Binding Documents.Expiring.Count}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <DataGrid x:Name="ExpiringGrid" ItemsSource="{Binding Documents.Expiring}" Style="{StaticResource CardGrid}" MouseDoubleClick="ExpiringGrid_DoubleClick">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="Document" Binding="{Binding Name}" Width="*" ElementStyle="{StaticResource CellBold}"/>
+                                            <DataGridTextColumn Header="Expires" Binding="{Binding ExpiresText}" SortMemberPath="ExpiresAt" Width="105" ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTemplateColumn Header="" Width="86">
+                                                <DataGridTemplateColumn.CellTemplate><DataTemplate><Label Style="{StaticResource ExpiryTag}"/></DataTemplate></DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </DockPanel>
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
 
-                <!-- DOCUMENTATION -->
-                <TabItem x:Name="DocumentsTab" Header="  📁 Documentation  ">
-                    <views:DocumentsView x:Name="DocumentsView" DataContext="{Binding Documents}"/>
-                </TabItem>
-            </TabControl>
-        </Grid>
-    </DockPanel>
+            <!-- ===== WORK ORDERS ===== -->
+            <TabItem x:Name="OrdersTab">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Work orders" VerticalAlignment="Center"/>
+                        <Label Style="{StaticResource Tag}" Padding="6,0,6,1" Margin="8,0,0,0" Content="{Binding Stats.OverdueOrders}" ToolTip="Overdue"
+                               Visibility="{Binding Stats.OverdueOrders, Converter={StaticResource AnyToVis}}"/>
+                    </StackPanel>
+                </TabItem.Header>
+                <DockPanel>
+                    <!-- The selected order -->
+                    <Border x:Name="OrderPanel" DockPanel.Dock="Right" Width="320" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1,0,0,0"
+                            Visibility="{Binding PanelOrder, Converter={StaticResource AnyToVis}}">
+                        <DockPanel Margin="20,20,20,20">
+                            <DockPanel DockPanel.Dock="Top" DataContext="{Binding PanelOrder}">
+                                <Button DockPanel.Dock="Right" Style="{StaticResource CrossButton}" Click="ClosePanel_Click" ToolTip="Close"/>
+                                <TextBlock Style="{StaticResource Muted}" VerticalAlignment="Center"><Run Text="Work order "/><Run Text="{Binding Number, Mode=OneWay}"/></TextBlock>
+                            </DockPanel>
+                            <UniformGrid DockPanel.Dock="Bottom" Rows="1" Margin="0,14,-10,0">
+                                <Button Content="Show in model" Style="{StaticResource PrimaryButton}" Height="36" Margin="0,0,10,0" MinWidth="0" Padding="4,0" Click="OrderInModel_Click" IsEnabled="{Binding PanelOrder.HasElements}"/>
+                                <Button Content="Edit" Height="36" Margin="0,0,10,0" MinWidth="0" Padding="4,0" Click="EditOrder_Click"/>
+                            </UniformGrid>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,0,-12,0">
+                                <StackPanel Margin="0,0,12,0">
+                                    <StackPanel DataContext="{Binding PanelOrder}">
+                                        <TextBlock Text="{Binding Title}" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,10"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Label Style="{StaticResource PriorityTag}" Margin="0,0,8,0"/>
+                                            <Label Style="{StaticResource Tag}" Content="{Binding LateText}" Visibility="{Binding LateText, Converter={StaticResource AnyToVis}}"/>
+                                        </StackPanel>
+                                        <TextBlock Text="Status" Style="{StaticResource FieldLabel}" Margin="0,14,0,5"/>
+                                        <Border BorderBrush="{StaticResource InputBorderBrush}" BorderThickness="1" Margin="0,0,0,8">
+                                            <Grid Height="29">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="1.15*"/><ColumnDefinition Width="1.2*"/><ColumnDefinition/><ColumnDefinition Width="0.8*"/></Grid.ColumnDefinitions>
+                                                <Button Content="Reported" Style="{StaticResource SegmentButton}" FontSize="12" Padding="0" l:Look.IsActive="{Binding IsReported}" Click="StatusReported_Click"/>
+                                                <Button Grid.Column="1" Content="In progress" Style="{StaticResource SegmentButton}" FontSize="12" Padding="0" l:Look.IsActive="{Binding IsInProgress}" Click="StatusInProgress_Click"/>
+                                                <Button Grid.Column="2" Content="Waiting" Style="{StaticResource SegmentButton}" FontSize="12" Padding="0" l:Look.IsActive="{Binding IsWaiting}" Click="StatusWaiting_Click" ToolTip="Waiting for parts / contractor"/>
+                                                <Button Grid.Column="3" Content="Done" Style="{StaticResource SegmentButton}" FontSize="12" Padding="0" l:Look.IsActive="{Binding IsDone}" Click="StatusDone_Click"/>
+                                            </Grid>
+                                        </Border>
+                                        <DockPanel Style="{StaticResource PanelRow}"><TextBlock Text="Type" Style="{StaticResource PanelLabel}"/><TextBlock Text="{Binding TypeText}" Style="{StaticResource PanelValue}"/></DockPanel><Rectangle Style="{StaticResource PanelLine}"/>
+                                        <DockPanel Style="{StaticResource PanelRow}"><TextBlock Text="Location" Style="{StaticResource PanelLabel}"/><TextBlock Text="{Binding Location}" Style="{StaticResource PanelValue}"/></DockPanel><Rectangle Style="{StaticResource PanelLine}"/>
+                                        <DockPanel Style="{StaticResource PanelRow}"><TextBlock Text="Equipment" Style="{StaticResource PanelLabel}"/><TextBlock Text="{Binding Equipment}" Style="{StaticResource PanelValue}"/></DockPanel><Rectangle Style="{StaticResource PanelLine}"/>
+                                        <DockPanel Style="{StaticResource PanelRow}"><TextBlock Text="Due" Style="{StaticResource PanelLabel}"/><TextBlock Text="{Binding DueText}" Style="{StaticResource PanelValue}"/></DockPanel><Rectangle Style="{StaticResource PanelLine}"/>
+                                        <DockPanel Style="{StaticResource PanelRow}"><TextBlock Text="Repeats" Style="{StaticResource PanelLabel}"/><TextBlock Text="{Binding RepeatOrNo}" Style="{StaticResource PanelValue}"/></DockPanel><Rectangle Style="{StaticResource PanelLine}"/>
+                                        <DockPanel Style="{StaticResource PanelRow}"><TextBlock Text="Assigned to" Style="{StaticResource PanelLabel}"/><TextBlock Text="{Binding AssigneeOrNone}" Style="{StaticResource PanelValue}"/></DockPanel><Rectangle Style="{StaticResource PanelLine}"/>
+                                        <DockPanel Style="{StaticResource PanelRow}"><TextBlock Text="Cost" Style="{StaticResource PanelLabel}"/><TextBlock Text="{Binding CostText}" Style="{StaticResource PanelValue}"/></DockPanel><Rectangle Style="{StaticResource PanelLine}"/>
+                                        <StackPanel Visibility="{Binding Description, Converter={StaticResource AnyToVis}}">
+                                            <TextBlock Text="Description" Style="{StaticResource FieldLabel}" Margin="0,14,0,4"/>
+                                            <TextBlock Text="{Binding Description}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <StackPanel Visibility="{Binding Order.Note, Converter={StaticResource AnyToVis}}">
+                                            <TextBlock Text="Note / work done" Style="{StaticResource FieldLabel}" Margin="0,14,0,4"/>
+                                            <TextBlock Text="{Binding Order.Note}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <StackPanel Visibility="{Binding HasElements, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="Model elements" Style="{StaticResource FieldLabel}" Margin="0,14,0,2"/>
+                                            <ItemsControl ItemsSource="{Binding Order.Elements}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Button Style="{StaticResource LinkButton}" Padding="0,2" HorizontalAlignment="Left" Click="PanelElement_Click" Tag="{Binding Guid}" ToolTip="Show in the model">
+                                                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                                        </Button>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <StackPanel Visibility="{Binding PanelDocuments.Count, Converter={StaticResource AnyToVis}}">
+                                        <TextBlock Text="Documents" Style="{StaticResource FieldLabel}" Margin="0,14,0,2"/>
+                                        <ItemsControl ItemsSource="{Binding PanelDocuments}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Button Style="{StaticResource LinkButton}" Padding="0,2" HorizontalAlignment="Left" Click="PanelDocument_Click" Tag="{Binding Document}" ToolTip="Open">
+                                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Border>
+
+                    <DockPanel Margin="30,24,24,24">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,18">
+                            <Button DockPanel.Dock="Right" Content="+ New work order" Style="{StaticResource AccentButton}" Click="NewOrder_Click"/>
+                            <TextBlock Text="Work orders" Style="{StaticResource PageTitle}"/>
+                        </DockPanel>
+                        <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding OrderChips}" Focusable="False" Margin="0,0,0,4">
+                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Style="{StaticResource ChipButton}" Margin="0,0,8,8" l:Look.IsActive="{Binding IsSelected}" Click="OrderChip_Click" Tag="{Binding}"
+                                            Visibility="{Binding IsShown, Converter={StaticResource BoolToVis}}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding Text}" VerticalAlignment="Center"/>
+                                            <Label Content="{Binding Count}">
+                                                <Label.Style>
+                                                    <Style TargetType="Label" BasedOn="{StaticResource CountTag}">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsAlert}" Value="True">
+                                                                <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
+                                                                <Setter Property="Foreground" Value="White"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Label.Style>
+                                            </Label>
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Grid DockPanel.Dock="Top" Margin="0,0,0,12" HorizontalAlignment="Left">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="208"/><ColumnDefinition Width="158"/></Grid.ColumnDefinitions>
+                            <TextBox x:Name="OrderSearch" Height="34" l:Look.Hint="Search orders…" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="Number, title, location, equipment, person, model element…"/>
+                            <ComboBox x:Name="AssigneeFilterBox" Grid.Column="1" Margin="8,0,0,0" ItemsSource="{Binding AssigneeFilters}" SelectedItem="{Binding AssigneeFilter}" ToolTip="Orders of a company or person"/>
+                            <ComboBox x:Name="TypeFilterBox" Grid.Column="2" Margin="8,0,0,0" ItemsSource="{Binding TypeFilters}" SelectedItem="{Binding TypeFilter}" ToolTip="Fault, preventive or other work"/>
+                        </Grid>
+                        <Grid>
+                            <DataGrid x:Name="OrdersGrid" ItemsSource="{Binding Orders}" SelectedItem="{Binding SelectedOrder}" RowStyle="{StaticResource OrderRowStyle}" MouseDoubleClick="OrderGrid_DoubleClick">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="No." Binding="{Binding Number}" Width="48" ElementStyle="{StaticResource CellText}"/>
+                                    <DataGridTemplateColumn Header="Title" Width="2.2*" MinWidth="110" CellTemplate="{StaticResource OrderTitleCell}" SortMemberPath="Title"/>
+                                    <DataGridTemplateColumn Header="Priority" Width="84" CellTemplate="{StaticResource PriorityCell}" SortMemberPath="Priority"/>
+                                    <DataGridTemplateColumn Header="Status" Width="106" CellTemplate="{StaticResource StatusCell}" SortMemberPath="Status"/>
+                                    <DataGridTextColumn Header="Location" Binding="{Binding Location}" Width="1.1*" ElementStyle="{StaticResource CellText}"/>
+                                    <DataGridTemplateColumn Header="Due" Width="104" CellTemplate="{StaticResource DueCell}" SortMemberPath="DueDate"/>
+                                    <DataGridTemplateColumn Header="Assigned to" Width="1.1*" CellTemplate="{StaticResource AssigneeCell}" SortMemberPath="Assignee"/>
+                                    <DataGridTextColumn Header="Cost" Binding="{Binding CostText}" SortMemberPath="Cost" Width="92" ElementStyle="{StaticResource CellRight}" HeaderStyle="{StaticResource RightHeader}"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <TextBlock Text="No work orders here." Style="{StaticResource Muted}" Margin="10,46,0,0" VerticalAlignment="Top" IsHitTestVisible="False"
+                                       Visibility="{Binding Orders.Count, Converter={StaticResource NoneToVis}}"/>
+                        </Grid>
+                    </DockPanel>
+                </DockPanel>
+            </TabItem>
+
+            <!-- ===== PEOPLE ===== -->
+            <TabItem x:Name="PeopleTab" Header="People" DataContext="{Binding People}">
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="392"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <DockPanel Margin="30,24,0,0">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,18">
+                            <Button DockPanel.Dock="Right" Content="+ Company" Style="{StaticResource AccentButton}" Click="NewCompany_Click"/>
+                            <TextBlock Text="People" Style="{StaticResource PageTitle}"/>
+                        </DockPanel>
+                        <TextBox x:Name="PeopleSearch" DockPanel.Dock="Top" Height="34" Margin="0,0,0,12" l:Look.Hint="Search companies and people…" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}"/>
+                        <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Style="{StaticResource Muted}" Margin="0,4" Visibility="{Binding HasCompanies, Converter={StaticResource InverseBoolToVis}}"
+                                   Text="Add your own maintenance team and the companies you work with. Each company has its own people, and orders are assigned to a company and a person."/>
+                        <TextBlock DockPanel.Dock="Top" Text="Nothing found." Style="{StaticResource Muted}" Margin="0,4" Visibility="{Binding NothingFound, Converter={StaticResource BoolToVis}}"/>
+                        <ListBox x:Name="CompanyList" ItemsSource="{Binding Companies}" SelectedItem="{Binding SelectedCompany}" BorderThickness="0" Background="Transparent" Padding="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" MouseDoubleClick="CompanyList_DoubleClick">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <Border x:Name="Bd" Style="{StaticResource Card}" Margin="0,0,0,8" Height="66">
+                                                    <Grid>
+                                                        <Rectangle x:Name="Bar" Width="4" HorizontalAlignment="Left" Fill="{StaticResource AccentBrush}" Visibility="Collapsed"/>
+                                                        <ContentPresenter Margin="14,0"/>
+                                                    </Grid>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{StaticResource HoverBrush}"/></Trigger>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter TargetName="Bd" Property="Background" Value="{StaticResource SelectedBrush}"/>
+                                                        <Setter TargetName="Bar" Property="Visibility" Value="Visible"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Left" Width="38" Height="38" Background="{StaticResource PrimaryBrush}" Margin="0,0,12,0">
+                                            <TextBlock Text="{Binding Initials}" Foreground="White" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="10,0,0,0">
+                                            <TextBlock Text="{Binding OpenText}" FontWeight="SemiBold" HorizontalAlignment="Right"/>
+                                            <Label Style="{StaticResource Tag}" FontSize="11" Padding="6,0,6,1" HorizontalAlignment="Right" Content="{Binding OverdueText}" Visibility="{Binding OverdueText, Converter={StaticResource AnyToVis}}"/>
+                                        </StackPanel>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Summary}" Style="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+
+                    <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Visibility="{Binding SelectedCompany, Converter={StaticResource AnyToVis}}">
+                        <StackPanel Margin="30,24,30,24" DataContext="{Binding SelectedCompany}">
+                            <Border Style="{StaticResource Card}" Padding="24,22,24,22">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Left" Width="52" Height="52" Background="{StaticResource PrimaryBrush}" Margin="0,0,16,0">
+                                            <TextBlock Text="{Binding Initials}" Foreground="White" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                            <Button Content="Edit" Height="36" MinWidth="58" Click="EditCompany_Click"/>
+                                            <Button Style="{StaticResource MoreButton}" Height="36" Margin="0" Click="More_Click">
+                                                <Button.ContextMenu>
+                                                    <ContextMenu>
+                                                        <MenuItem Header="Show all orders" Click="CompanyOrders_Click"/>
+                                                        <MenuItem Header="Delete…" Foreground="{StaticResource RedBrush}" Click="DeleteCompany_Click"/>
+                                                    </ContextMenu>
+                                                </Button.ContextMenu>
+                                            </Button>
+                                        </StackPanel>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" FontSize="21" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Company.Note}" Style="{StaticResource Muted}" TextWrapping="Wrap" Visibility="{Binding Company.Note, Converter={StaticResource AnyToVis}}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Rectangle Height="1" Fill="{StaticResource LineBrush}" Margin="0,18,0,8"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="1.3*"/><ColumnDefinition Width="1.6*"/></Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,12,0">
+                                            <TextBlock Text="Phone" Style="{StaticResource FieldLabel}" Margin="0,8,0,1"/>
+                                            <TextBlock Text="{Binding Company.Phone}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Cursor="Hand" ToolTip="Click to copy" MouseLeftButtonUp="CopyText_Click"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Margin="0,0,12,0">
+                                            <TextBlock Text="Email" Style="{StaticResource FieldLabel}" Margin="0,8,0,1"/>
+                                            <TextBlock Text="{Binding Company.Email}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Cursor="Hand" ToolTip="Click to copy" MouseLeftButtonUp="CopyText_Click"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="Address" Style="{StaticResource FieldLabel}" Margin="0,8,0,1"/>
+                                            <TextBlock Text="{Binding Company.Address}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource Card}" Margin="0,18,0,0">
+                                <DockPanel>
+                                    <DockPanel DockPanel.Dock="Top" Height="45" Margin="16,0,12,0">
+                                        <Button DockPanel.Dock="Right" Content="+ Person" Style="{StaticResource LinkButton}" Click="NewPerson_Click"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="People" Style="{StaticResource CardTitle}"/>
+                                            <Label Style="{StaticResource CountTag}" Content="{Binding People.Count}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <DataGrid x:Name="PeopleGrid" ItemsSource="{Binding People}" Style="{StaticResource CardGrid}" RowHeight="46" RowStyle="{StaticResource PersonRowStyle}" MouseDoubleClick="PeopleGrid_DoubleClick">
+                                        <DataGrid.ContextMenu>
+                                            <ContextMenu Opened="PersonMenu_Opened">
+                                                <MenuItem Header="Edit…" Click="EditPerson_Click"/>
+                                                <MenuItem Header="Show orders" Click="PersonOrders_Click"/>
+                                                <MenuItem Header="Delete…" Foreground="{StaticResource RedBrush}" Click="DeletePerson_Click"/>
+                                            </ContextMenu>
+                                        </DataGrid.ContextMenu>
+                                        <DataGrid.Columns>
+                                            <DataGridTemplateColumn Header="Name" Width="1.4*" SortMemberPath="Name">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <DockPanel>
+                                                            <Border Width="26" Height="26" Background="#E1EAF2" Margin="6,0,10,0">
+                                                                <TextBlock Text="{Binding Initials}" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                            </Border>
+                                                            <TextBlock DockPanel.Dock="Right" Text="{Binding StatusText}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                                            <TextBlock Text="{Binding Name}" Style="{StaticResource CellBold}"/>
+                                                        </DockPanel>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTextColumn Header="Role" Binding="{Binding Role}" Width="*" ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTextColumn Header="Phone" Binding="{Binding Phone}" Width="*" ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTextColumn Header="Email" Binding="{Binding Email}" Width="1.4*" ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTextColumn Header="Open" Binding="{Binding Open}" Width="70" ElementStyle="{StaticResource CellRight}" HeaderStyle="{StaticResource RightHeader}"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </DockPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource Card}" Margin="0,18,0,0">
+                                <DockPanel>
+                                    <DockPanel DockPanel.Dock="Top" Height="45" Margin="16,0,12,0">
+                                        <Button DockPanel.Dock="Right" Content="Show all ›" Style="{StaticResource LinkButton}" Click="CompanyOrders_Click" ToolTip="Also the done ones"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="Open work orders" Style="{StaticResource CardTitle}"/>
+                                            <Label Style="{StaticResource CountTag}" Content="{Binding OpenOrders.Count}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <DataGrid ItemsSource="{Binding OpenOrders}" Style="{StaticResource CardGrid}" RowHeight="39" RowStyle="{StaticResource OrderRowStyle}" MouseDoubleClick="OrderGrid_DoubleClick">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="No." Binding="{Binding Number}" Width="54" ElementStyle="{StaticResource CellText}"/>
+                                            <DataGridTemplateColumn Header="Title" Width="2.4*" CellTemplate="{StaticResource OrderTitleCell}" SortMemberPath="Title"/>
+                                            <DataGridTemplateColumn Header="Priority" Width="92" CellTemplate="{StaticResource PriorityCell}" SortMemberPath="Priority"/>
+                                            <DataGridTemplateColumn Header="Status" Width="115" CellTemplate="{StaticResource StatusCell}" SortMemberPath="Status"/>
+                                            <DataGridTemplateColumn Header="Due" Width="110" CellTemplate="{StaticResource DueCell}" SortMemberPath="DueDate"/>
+                                            <DataGridTextColumn Header="Person" Binding="{Binding PersonName}" Width="*" ElementStyle="{StaticResource CellText}"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </DockPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </TabItem>
+
+            <!-- ===== MODEL ===== -->
+            <TabItem x:Name="ModelTab" Header="Model">
+                <views:ModelView x:Name="ModelView"/>
+            </TabItem>
+
+            <!-- ===== DOCUMENTATION ===== -->
+            <TabItem x:Name="DocumentsTab" Header="Documentation">
+                <views:DocumentsView x:Name="DocumentsView" DataContext="{Binding Documents}"/>
+            </TabItem>
+        </TabControl>
+
+        <!-- Window buttons, above both pages -->
+        <StackPanel Panel.ZIndex="20" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
+            <Button Style="{StaticResource WindowButton}" l:Look.Icon="M0 0.5H10" Click="Minimise_Click" ToolTip="Minimise"/>
+            <Button x:Name="MaximiseButton" Style="{StaticResource WindowButton}" l:Look.Icon="M0.5 0.5H9.5V9.5H0.5Z" Click="Maximise_Click" ToolTip="Maximise"/>
+            <Button Style="{StaticResource WindowButton}" Tag="Close" l:Look.Icon="M0 0L10 10M10 0L0 10" Click="Exit_Click" ToolTip="Close"/>
+        </StackPanel>
+    </Grid>
 </Window>

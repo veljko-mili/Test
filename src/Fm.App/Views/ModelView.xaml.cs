@@ -300,7 +300,7 @@ public partial class ModelView : UserControl
         Clear();
 
         EmptyText.Visibility = Visibility.Collapsed;
-        var names = files.Count == 1 ? Path.GetFileName(files[0].Path) : $"{files.Count} models";
+        var names = Path.GetFileName(files[0].Path) + (files.Count > 1 ? $" + {files.Count - 1} more" : "");
         StatusText.Text = $"Loading {names}…";
         Progress.Value = 0;
         Progress.Visibility = Visibility.Visible;
@@ -587,13 +587,90 @@ public partial class ModelView : UserControl
     // ---------- Element tree ----------
     private void BuildTree(ModelSet model)
     {
-        // With several models, each model is a branch of its own (with its levels below it)
-        _treeRoots = model.Models.Count == 1 ? TreeNodeVm.Build(model.Tree)
+        // By level with several models, each model is a branch of its own (with its levels below it)
+        _treeRoots = TreeByCategory ? TreeNodeVm.BuildByCategory(model.Tree)
+            : model.Models.Count == 1 ? TreeNodeVm.Build(model.Tree)
             : _files.Select(f => TreeNodeVm.Group(f.Info.Name, f.Model.Tree)).ToList();
         _nodeByLabel.Clear();
         foreach (var n in _treeRoots.SelectMany(r => r.Descendants()).Where(n => n.IsElement))
             _nodeByLabel.TryAdd(n.Element!.Label, n);
+        SyncHidden();
         Tree.ItemsSource = _treeRoots;
+    }
+
+    /// <summary>The tree starts with categories instead of levels.</summary>
+    internal bool TreeByCategory { get; private set; }
+
+    private void LevelMode_Click(object sender, RoutedEventArgs e) => SetTreeMode(byCategory: false);
+    private void CategoryMode_Click(object sender, RoutedEventArgs e) => SetTreeMode(byCategory: true);
+
+    internal void SetTreeMode(bool byCategory)
+    {
+        if (TreeByCategory == byCategory) return;
+        TreeByCategory = byCategory;
+        Look.SetIsActive(LevelModeButton, !byCategory);
+        Look.SetIsActive(CategoryModeButton, byCategory);
+        if (_model is null) return;
+        BuildTree(_model);
+        SyncTree();
+        if (TreeSearch.Text.Trim().Length > 0) FilterTree();
+        ShowHiddenStatus();
+    }
+
+    /// <summary>The eye: hides a level, category or element in the 3D view, or shows it again.</summary>
+    private void NodeEye_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { Tag: TreeNodeVm node }) ToggleHidden(node);
+    }
+
+    internal void ToggleHidden(TreeNodeVm node)
+    {
+        var labels = node.Elements().Select(el => el.Label).Where(_parts.ContainsKey).ToList();
+        if (node.IsHidden) _hidden.ExceptWith(labels);
+        else
+        {
+            _hidden.UnionWith(labels);
+            // What cannot be seen is not selected
+            if (_selection.RemoveWhere(_hidden.Contains) > 0)
+            {
+                if (_focused is { } f && !_selection.Contains(f)) _focused = _selection.Count > 0 ? _selection.Last() : null;
+                SelectionChanged();
+            }
+        }
+        HiddenChanged();
+    }
+
+    /// <summary>Updates the eyes in the tree from the hidden elements.</summary>
+    private void SyncHidden()
+    {
+        foreach (var root in _treeRoots) Sync(root);
+
+        // null: nothing of the node is drawn
+        bool? Sync(TreeNodeVm n)
+        {
+            bool? hidden = null;
+            if (n.IsElement) hidden = _parts.ContainsKey(n.Element!.Label) ? _hidden.Contains(n.Element.Label) : null;
+            else
+                foreach (var c in n.Children)
+                    if (Sync(c) is { } h) hidden = h && hidden != false;
+            n.CanHide = hidden is not null;
+            n.IsHidden = hidden == true;
+            return hidden;
+        }
+    }
+
+    // ---------- Toolbar ----------
+    /// <summary>On a narrow window the texts under the icons go away.</summary>
+    private void Toolbar_SizeChanged(object sender, SizeChangedEventArgs e) => FitToolbar();
+
+    private void FitToolbar() => Look.SetCompact(Toolbar, Toolbar.ActualWidth < (PlanBar.Visibility == Visibility.Visible ? 1330 : 1070));
+
+    private void RightTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, RightTabs) || !IsInitialized) return;
+        Look.SetIsActive(ModelsButton, ReferenceEquals(RightTabs.SelectedItem, ModelsTab));
+        Look.SetIsActive(DrawingsButton, ReferenceEquals(RightTabs.SelectedItem, DrawingsTab));
     }
 
     private void NodeCheck_Click(object sender, RoutedEventArgs e)
@@ -647,7 +724,9 @@ public partial class ModelView : UserControl
         }
     }
 
-    private void TreeSearch_TextChanged(object sender, TextChangedEventArgs e)
+    private void TreeSearch_TextChanged(object sender, TextChangedEventArgs e) => FilterTree();
+
+    private void FilterTree()
     {
         var q = TreeSearch.Text.Trim();
         foreach (var root in _treeRoots) Filter(root);
@@ -904,12 +983,20 @@ public partial class ModelView : UserControl
         {
             MultiPanel.Visibility = Visibility.Visible;
             MultiText.Text = $"{_selection.Count} elements selected";
-            MultiSub.Text = string.Join(", ", _selection.Select(l => _model.Find(l)?.Category).Where(c => c is not null)
-                .GroupBy(c => c).OrderByDescending(g => g.Count()).Take(4).Select(g => $"{g.Count()} {g.Key}"));
+            var chosen = _selection.Select(l => _model.Find(l)).OfType<ElementInfo>().ToList();
+            var categories = chosen.GroupBy(e => e.Category).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).ToList();
+            var levels = chosen.GroupBy(e => e.Storey ?? IfcModel.NoLevel).OrderByDescending(g => g.Count()).ToList();
+            MultiSub.Text = (categories.Count == 1 ? categories[0].Key : $"{categories.Count} categories") + " · "
+                            + (levels.Count == 1 ? levels[0].Key : $"{levels.Count} levels");
+            // One category: how many on each level; several: how many of each
+            MultiGroups.ItemsSource = categories.Count == 1
+                ? levels.Select(g => new PropertyValue(g.Key, $"{g.Count()} {categories[0].Key.ToLowerInvariant()}")).ToList()
+                : categories.Select(g => new PropertyValue(g.Key, g.Count().ToString())).ToList();
         }
         else MultiPanel.Visibility = Visibility.Collapsed;
+        SelectedStatus.Text = _selection.Count == 0 ? "" : $"{_selection.Count} selected";
 
-        var el = Focused;
+        var el = _selection.Count > 1 ? null : Focused;
         if (el is null || _model is null)
         {
             NoSelectionText.Visibility = _selection.Count > 1 ? Visibility.Collapsed : Visibility.Visible;
@@ -936,7 +1023,7 @@ public partial class ModelView : UserControl
 
         var orders = string.IsNullOrEmpty(el.GlobalId) || _vm is null
             ? new List<WorkOrderRow>()
-            : _vm.OrdersForElement(el.GlobalId).Select(o => new WorkOrderRow(o, MainViewModel.Today)).ToList();
+            : _vm.OrdersForElement(el.GlobalId).Select(_vm.Row).ToList();
         OrdersList.ItemsSource = orders;
         NoOrdersText.Visibility = orders.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -1071,7 +1158,7 @@ public partial class ModelView : UserControl
         try
         {
             var added = _vm.LinkElements(order, elements);
-            StatusText.Text = $"{added} element(s) linked to order #{order.Number}.";
+            StatusText.Text = $"{added} element(s) linked to work order {order.Number}.";
         }
         catch (Exception ex)
         {
@@ -1232,7 +1319,7 @@ public partial class ModelView : UserControl
     {
         if (!IsPicking) return;
         var title = string.IsNullOrWhiteSpace(_pickDraft?.Title) ? "the new order" : $"\"{_pickDraft!.Title}\"";
-        PickText.Text = $"Selecting elements for {title}. Click elements (no Ctrl needed), tick them in the tree, or use Select by parameters.";
+        PickText.Text = $"Selecting elements for {title}. Click elements (no Ctrl needed), tick them in the tree, or use Select (by parameters).";
         PickDoneButton.Content = $"Done ({_selection.Count})";
     }
 

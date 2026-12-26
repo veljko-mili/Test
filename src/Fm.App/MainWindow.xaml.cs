@@ -19,6 +19,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = _vm;
+        _vm.Confirm = text => Ui.Show(this, text, "Currency", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+        _vm.Warn = text => Ui.Show(this, text, "Currency", MessageBoxButton.OK, MessageBoxImage.Information);
+        VersionText.Text = "v" + typeof(MainWindow).Assembly.GetName().Version?.ToString(3);
         ModelView.Attach(_vm);
         ModelView.OpenOrderRequested += o => EditOrder(o);
         ModelView.NewOrderRequested += o => EditOrder(o);
@@ -68,13 +71,131 @@ public partial class MainWindow : Window
     /// <summary>Shows the project cards; the numbers and pictures are read in the background.</summary>
     internal void RefreshStartScreen()
     {
-        var cards = AppSettings.RecentProjects.Items.Select(p => new ProjectCard(p)).ToList();
-        StartCards = cards;
-        ProjectCards.ItemsSource = cards;
-        NoProjectsText.Visibility = cards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        StartCards = AppSettings.RecentProjects.Items.Select(p => new ProjectCard(p)).ToList();
+        ShowCards();
+        ShowTotals();
         var today = MainViewModel.Today;
-        foreach (var card in cards)
-            _ = Task.Run(() => card.LoadDetails(today, a => Dispatcher.BeginInvoke(a)));
+        foreach (var card in StartCards)
+            _ = Task.Run(() => card.LoadDetails(today, a => Dispatcher.BeginInvoke(() => { a(); ShowTotals(); })));
+    }
+
+    private void ShowCards()
+    {
+        var q = ProjectSearch.Text.Trim();
+        var cards = StartCards.Where(c => q.Length == 0 || c.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase)
+                                                        || c.Folder.Contains(q, StringComparison.CurrentCultureIgnoreCase));
+        ProjectCards.ItemsSource = cards.Cast<object>().Append(new NewProjectTile()).ToList();
+    }
+
+    /// <summary>The numbers of all projects together.</summary>
+    private void ShowTotals()
+    {
+        TotalOpen.Text = StartCards.Sum(c => c.OpenOrders).ToString();
+        TotalUrgent.Text = StartCards.Sum(c => c.Urgent).ToString();
+        TotalOverdue.Text = StartCards.Sum(c => c.Overdue).ToString();
+    }
+
+    private void ProjectSearch_TextChanged(object sender, TextChangedEventArgs e) => ShowCards();
+    private void NewProjectTile_Click(object sender, MouseButtonEventArgs e) => NewProject_Click(sender, e);
+
+    private static string? DroppedProject(DragEventArgs e) => e.Data.GetData(DataFormats.FileDrop) is string[] files
+        ? files.FirstOrDefault(f => f.EndsWith(ProjectDatabase.FileExtension, StringComparison.OrdinalIgnoreCase)) : null;
+
+    private void Start_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = DroppedProject(e) is null ? DragDropEffects.None : DragDropEffects.Link;
+        e.Handled = true;
+    }
+
+    private void Start_Drop(object sender, DragEventArgs e)
+    {
+        if (DroppedProject(e) is { } file) OpenProject(file);
+    }
+
+    private void ProjectOpen_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: ProjectCard card }) OpenProject(card.Path);
+    }
+
+    /// <summary>"•••" on a card: the same menu as a right click on the card.</summary>
+    private void ProjectMore_Click(object sender, RoutedEventArgs e)
+    {
+        for (var d = sender as DependencyObject; d is not null; d = System.Windows.Media.VisualTreeHelper.GetParent(d))
+            if (d is Border { ContextMenu: { } menu } card)
+            {
+                menu.PlacementTarget = card;
+                menu.Placement = PlacementMode.MousePoint;
+                menu.IsOpen = true;
+                break;
+            }
+        e.Handled = true;
+    }
+
+    private void ProjectPicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: ProjectCard card }) return;
+        var dlg = new OpenFileDialog { Title = $"Picture of {card.Name}", Filter = "Pictures|*.jpg;*.jpeg;*.png;*.bmp" };
+        if (dlg.ShowDialog(this) == true) Try(() => SetProjectPicture(card, dlg.FileName));
+    }
+
+    /// <summary>The user's own picture on a card; null goes back to the picture of the model.</summary>
+    internal void SetProjectPicture(ProjectCard card, string? file)
+    {
+        if (file is null) ProjectCard.RemoveOwnPicture(card.Path);
+        else ProjectCard.SetOwnPicture(card.Path, file);
+        RefreshStartScreen();
+    }
+
+    private void ProjectModelPicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: ProjectCard card }) Try(() => SetProjectPicture(card, null));
+    }
+
+    // ---------- The window ----------
+    private void Minimise_Click(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
+
+    private void Maximise_Click(object sender, RoutedEventArgs e)
+    {
+        if (WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(this);
+        else SystemCommands.MaximizeWindow(this);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+
+    /// <summary>A maximised window without a title bar reaches over the screen edge by its invisible frame: keep the content inside.</summary>
+    private void Window_StateChanged(object? sender, EventArgs e)
+    {
+        bool max = WindowState == WindowState.Maximized;
+        const int paddedBorder = 92; // SM_CXPADDEDBORDER
+        var pad = max ? SystemParameters.WindowResizeBorderThickness.Left
+                        + GetSystemMetrics(paddedBorder) / System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX : 0;
+        Root.Margin = new Thickness(pad);
+        Look.SetIcon(MaximiseButton, System.Windows.Media.Geometry.Parse(max ? "M2.5 2.5V0.5H9.5V7.5H7.5M0.5 2.5H7.5V9.5H0.5Z" : "M0.5 0.5H9.5V9.5H0.5Z"));
+        MaximiseButton.ToolTip = max ? "Restore" : "Maximise";
+    }
+
+    private void More_Click(object sender, RoutedEventArgs e) => Look.OpenMenu(sender);
+
+    // ---------- Overview ----------
+    private void OpenOrders(OrderFilter filter)
+    {
+        _vm.ShowOrders(filter);
+        Tabs.SelectedItem = OrdersTab;
+    }
+
+    private void StatOpen_Click(object sender, RoutedEventArgs e) => OpenOrders(OrderFilter.Open);
+    private void StatUrgent_Click(object sender, RoutedEventArgs e) => OpenOrders(OrderFilter.Urgent);
+    private void StatOverdue_Click(object sender, RoutedEventArgs e) => OpenOrders(OrderFilter.Overdue);
+    private void StatDue_Click(object sender, RoutedEventArgs e) => OpenOrders(OrderFilter.DueSoon);
+    private void StatDone_Click(object sender, RoutedEventArgs e) => OpenOrders(OrderFilter.DoneThisMonth);
+    private void StatRecurring_Click(object sender, RoutedEventArgs e) => OpenOrders(OrderFilter.Recurring);
+    private void CurrencyButton_Click(object sender, RoutedEventArgs e) => CurrencyPopup.IsOpen = true;
+
+    private void ExpiringAll_Click(object sender, RoutedEventArgs e)
+    {
+        _vm.Documents.ShowAll();
+        Tabs.SelectedItem = DocumentsTab;
     }
 
     private void ProjectCard_Click(object sender, MouseButtonEventArgs e)
@@ -194,7 +315,41 @@ public partial class MainWindow : Window
     }
 
     // ---------- Work orders ----------
-    private WorkOrderRow? SelectedOrderRow => OrdersGrid.SelectedItem as WorkOrderRow;
+    private WorkOrderRow? SelectedOrderRow => _vm.PanelOrder;
+
+    private void OrderChip_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: OrderChip chip }) _vm.OrderFilter = chip.Filter;
+    }
+
+    private void ClosePanel_Click(object sender, RoutedEventArgs e) => _vm.ClosePanel();
+    private void StatusReported_Click(object sender, RoutedEventArgs e) => SetStatus(WorkOrderStatus.Reported);
+    private void StatusInProgress_Click(object sender, RoutedEventArgs e) => SetStatus(WorkOrderStatus.InProgress);
+    private void StatusWaiting_Click(object sender, RoutedEventArgs e) => SetStatus(WorkOrderStatus.Waiting);
+    private void StatusDone_Click(object sender, RoutedEventArgs e) => SetStatus(WorkOrderStatus.Done);
+
+    /// <summary>Changes the status of the order in the panel.</summary>
+    internal void SetStatus(WorkOrderStatus status)
+    {
+        if (_vm.PanelOrder?.Order is { } o) Try(() => TellAboutNext(o, _vm.SetStatus(o, status)));
+    }
+
+    private void TellAboutNext(WorkOrder done, WorkOrder? next)
+    {
+        if (next is not null)
+            Ui.Show(this, $"Work order {done.Number} is done. The next one, {next.Number}, was created for {Look.Date(next.DueDate)}.",
+                "Recurring order", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void PanelElement_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string guid }) ShowInModel(new[] { guid });
+    }
+
+    private void PanelDocument_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: DocumentInfo d }) DocumentUi.Open(this, _vm, d);
+    }
 
     private void NewOrder_Click(object sender, RoutedEventArgs e) => EditOrder(new WorkOrder());
 
@@ -225,10 +380,7 @@ public partial class MainWindow : Window
             switch (dlg.Outcome)
             {
                 case WorkOrderDialogResult.Saved:
-                    var next = _vm.SaveOrder(dlg.Result);
-                    if (next is not null)
-                        Ui.Show(this, $"Order #{dlg.Result.Number} is done. The next one, #{next.Number}, was created for {next.DueDate:d}.",
-                            "Recurring order", MessageBoxButton.OK, MessageBoxImage.Information);
+                    TellAboutNext(dlg.Result, _vm.SaveOrder(dlg.Result));
                     break;
                 case WorkOrderDialogResult.Deleted:
                     _vm.DeleteOrder(original);
@@ -284,6 +436,27 @@ public partial class MainWindow : Window
     // ---------- Companies and people ----------
     private CompanyCard? SelectedCompany => _vm.People.SelectedCompany;
     private PersonRow? SelectedPerson => PeopleGrid.SelectedItem as PersonRow;
+
+    private void PersonRow_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is DataGridRow row) row.IsSelected = true;
+    }
+
+    private void PersonMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        if (SelectedPerson is null) ((ContextMenu)sender).IsOpen = false;
+    }
+
+    private void CopyText_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not TextBlock { Text.Length: > 0 } t) return;
+        try { Clipboard.SetText(t.Text); }
+        catch (System.Runtime.InteropServices.ExternalException) { return; } // another program holds the clipboard
+        var tip = new ToolTip { Content = "Copied", PlacementTarget = t, Placement = PlacementMode.Bottom, IsOpen = true };
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) };
+        timer.Tick += (_, _) => { timer.Stop(); tip.IsOpen = false; };
+        timer.Start();
+    }
 
     private void NewCompany_Click(object sender, RoutedEventArgs e) => EditCompany(new Company());
 

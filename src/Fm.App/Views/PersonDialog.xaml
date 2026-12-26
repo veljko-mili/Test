@@ -2,17 +2,17 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Person" Width="460" SizeToContent="Height"
-        WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
+        Style="{StaticResource Dialog}" WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
         FocusManager.FocusedElement="{Binding ElementName=NameBox}">
-    <DockPanel Margin="16">
+    <DockPanel Margin="24,20,24,20">
         <DockPanel DockPanel.Dock="Bottom" Margin="0,16,0,0" LastChildFill="False">
             <Button DockPanel.Dock="Right" Content="Save" IsDefault="True" Style="{StaticResource PrimaryButton}" Margin="0" Click="Save_Click"/>
             <Button DockPanel.Dock="Right" Content="Cancel" IsCancel="True"/>
         </DockPanel>
         <StackPanel>
-            <TextBlock x:Name="HeaderText" FontSize="18" FontWeight="SemiBold" Text="New person"/>
+            <TextBlock x:Name="HeaderText" FontSize="19" FontWeight="SemiBold" Text="New person"/>
             <TextBlock Style="{StaticResource FieldLabel}" Text="Name *"/>
-            <TextBox x:Name="NameBox" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Padding="4"/>
+            <TextBox x:Name="NameBox" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"/>
             <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <StackPanel>
@@ -21,22 +21,22 @@
                 </StackPanel>
                 <StackPanel Grid.Column="2">
                     <TextBlock Style="{StaticResource FieldLabel}" Text="Role"/>
-                    <TextBox Text="{Binding Role}" Padding="4" ToolTip="e.g. Electrician, HVAC technician, Facility manager"/>
+                    <TextBox Text="{Binding Role}" ToolTip="e.g. Electrician, HVAC technician, Facility manager"/>
                 </StackPanel>
             </Grid>
             <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <StackPanel>
                     <TextBlock Style="{StaticResource FieldLabel}" Text="Phone"/>
-                    <TextBox Text="{Binding Phone}" Padding="4"/>
+                    <TextBox Text="{Binding Phone}"/>
                 </StackPanel>
                 <StackPanel Grid.Column="2">
                     <TextBlock Style="{StaticResource FieldLabel}" Text="Email"/>
-                    <TextBox Text="{Binding Email}" Padding="4"/>
+                    <TextBox Text="{Binding Email}"/>
                 </StackPanel>
             </Grid>
             <TextBlock Style="{StaticResource FieldLabel}" Text="Note"/>
-            <TextBox Text="{Binding Note}" AcceptsReturn="True" TextWrapping="Wrap" Height="50" VerticalScrollBarVisibility="Auto" Padding="4"/>
+            <TextBox Text="{Binding Note}" AcceptsReturn="True" TextWrapping="Wrap" Height="50" VerticalScrollBarVisibility="Auto"/>
             <CheckBox Content="Active (can be assigned to new orders)" IsChecked="{Binding Active}" Margin="0,10,0,0"/>
         </StackPanel>
     </DockPanel>

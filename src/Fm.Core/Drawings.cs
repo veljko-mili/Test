@@ -100,6 +100,8 @@ public sealed class ModelInfo
     /// <summary>When the current file was loaded (added or updated).</summary>
     public DateTime UpdatedAt { get; set; }
     public bool Visible { get; set; } = true;
+    /// <summary>The number of the current file: 1 for the first one, one more with every update.</summary>
+    public int Version { get; set; } = 1;
 }
 
 /// <summary>An earlier file of a model, kept so an update can be undone.</summary>
@@ -112,4 +114,6 @@ public sealed class ModelVersion
     public DateTime LoadedAt { get; set; }
     /// <summary>When it was replaced by a newer file.</summary>
     public DateTime ReplacedAt { get; set; }
+    /// <summary>The number the file had while it was the current one.</summary>
+    public int Number { get; set; } = 1;
 }

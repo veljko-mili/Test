@@ -256,8 +256,19 @@ public partial class ModelView
     {
         Recolor();
         RefreshEdges();
+        SyncHidden();
+        ShowHiddenStatus();
+    }
+
+    /// <summary>"3 categories hidden" when whole branches of the tree are hidden, otherwise the number of elements.</summary>
+    private void ShowHiddenStatus()
+    {
         HiddenStatus.Visibility = _hidden.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        HiddenRun.Text = $"{_hidden.Count} hidden";
+        var whole = _treeRoots.Where(n => n.IsHidden).ToList();
+        bool all = whole.Count > 0 && whole.Sum(n => n.Elements().Count(e => _hidden.Contains(e.Label))) == _hidden.Count;
+        HiddenRun.Text = !all ? $"{Look.Count(_hidden.Count, "element")} hidden"
+            : TreeByCategory ? $"{Look.Count(whole.Count, "category", "categories")} hidden"
+            : $"{Look.Count(whole.Count, _files.Count > 1 ? "model" : "level")} hidden";
     }
 
     private void ShowAll_Click(object sender, RoutedEventArgs e) => ShowAllElements();

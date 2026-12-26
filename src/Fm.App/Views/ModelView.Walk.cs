@@ -503,6 +503,6 @@ public partial class ModelView
         WalkBanner.Visibility = _walking ? Visibility.Visible : Visibility.Collapsed;
         HintText.Visibility = _walking ? Visibility.Collapsed : Visibility.Visible;
         if (!_walking) return;
-        WalkTitle.Text = (_ghost ? "👻 Ghost" : "🚶 Walking") + (_walkLevel is { } l ? " · " + l : "") + (Math.Abs(_walkSpeedFactor - 1) > 0.01 ? $" · speed ×{_walkSpeedFactor:0.##}" : "");
+        WalkTitle.Text = (_ghost ? "Ghost" : "Walking") + (_walkLevel is { } l ? " · " + l : "") + (Math.Abs(_walkSpeedFactor - 1) > 0.01 ? $" · speed ×{_walkSpeedFactor:0.##}" : "");
     }
 }

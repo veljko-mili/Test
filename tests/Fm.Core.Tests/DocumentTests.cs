@@ -232,6 +232,8 @@ public sealed class DocumentTests : IDisposable
                 DROP TABLE document_folders;
                 ALTER TABLE f4 RENAME TO document_folders;
                 ALTER TABLE work_orders DROP COLUMN Currency;
+                ALTER TABLE models DROP COLUMN Version;
+                ALTER TABLE model_versions DROP COLUMN Number;
                 PRAGMA user_version = 4;
                 """;
             cmd.ExecuteNonQuery();

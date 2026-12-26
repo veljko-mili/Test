@@ -1,14 +1,15 @@
 <Window x:Class="Fm.App.Views.DocumentPickerDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:l="clr-namespace:Fm.App"
         Title="Documents" Width="620" Height="560"
-        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Style="{StaticResource Dialog}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         FocusManager.FocusedElement="{Binding ElementName=SearchBox}">
-    <DockPanel Margin="16">
-        <TextBlock DockPanel.Dock="Top" x:Name="HeaderText" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
+    <DockPanel Margin="24,20,24,20">
+        <TextBlock DockPanel.Dock="Top" x:Name="HeaderText" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap"/>
         <DockPanel DockPanel.Dock="Top" Margin="0,10,0,8">
             <ComboBox x:Name="FolderBox" DockPanel.Dock="Right" Width="160" Margin="8,0,0,0" DisplayMemberPath="Name" SelectionChanged="Filter_Changed"/>
-            <TextBox x:Name="SearchBox" Padding="4" TextChanged="Filter_Changed" ToolTip="Search documents"/>
+            <TextBox x:Name="SearchBox" TextChanged="Filter_Changed" l:Look.Hint="Search documents…"/>
         </DockPanel>
         <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" LastChildFill="False">
             <Button x:Name="AddFileButton" DockPanel.Dock="Left" Content="+ Add new file…" Margin="0" Click="AddFile_Click"/>
@@ -26,12 +27,11 @@
                         <DockPanel Margin="2,3">
                             <CheckBox DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,8,0" IsHitTestVisible="False"
                                       IsChecked="{Binding IsSelected, Mode=OneWay, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"/>
-                            <TextBlock DockPanel.Dock="Left" Text="{Binding Icon}" FontSize="16" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <Label DockPanel.Dock="Left" Style="{StaticResource FileTag}" Margin="0,0,10,0"/>
+                            <Label DockPanel.Dock="Right" Style="{StaticResource ExpiryTag}" Margin="10,0,0,0"/>
                             <StackPanel>
                                 <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="11" TextTrimming="CharacterEllipsis">
-                                    <Run Text="{Binding FolderName, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding AddedAt, Mode=OneWay, StringFormat=d}"/><Run Text="  "/><Run Text="{Binding StatusText, Mode=OneWay}" Foreground="{StaticResource RedBrush}"/>
-                                </TextBlock>
+                                <TextBlock Style="{StaticResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis"><Run Text="{Binding FolderName, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding AddedText, Mode=OneWay}"/></TextBlock>
                             </StackPanel>
                         </DockPanel>
                     </DataTemplate>

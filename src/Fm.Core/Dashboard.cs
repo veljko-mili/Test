@@ -18,13 +18,13 @@ public static class Dashboard
     {
         var open = orders.Where(o => o.IsOpen).ToList();
         var doneThisMonth = orders
-            .Where(o => o.Status == WorkOrderStatus.Done && o.CompletedAt is { } c && c.Year == today.Year && c.Month == today.Month)
+            .Where(o => IsDoneThisMonth(o, today))
             .ToList();
         return new DashboardStats(
             OpenOrders: open.Count,
             UrgentOrders: open.Count(o => o.Priority == Priority.Urgent),
             OverdueOrders: open.Count(o => o.IsOverdue(today)),
-            DueThisWeek: open.Count(o => o.DueDate is { } d && d.Date >= today.Date && d.Date <= today.Date.AddDays(7)),
+            DueThisWeek: open.Count(o => IsDueSoon(o, today)),
             CompletedThisMonth: doneThisMonth.Count,
             // Amounts in the second currency are added separately and never converted
             CostThisMonth: doneThisMonth.Where(o => !IsSecond(o)).Sum(o => o.Cost ?? 0m),
@@ -32,6 +32,13 @@ public static class Dashboard
 
         bool IsSecond(WorkOrder o) => secondCurrency is not null && o.Currency == secondCurrency;
     }
+
+    /// <summary>Open and due from today to 7 days from now.</summary>
+    public static bool IsDueSoon(WorkOrder o, DateTime today) =>
+        o.IsOpen && o.DueDate is { } d && d.Date >= today.Date && d.Date <= today.Date.AddDays(7);
+
+    public static bool IsDoneThisMonth(WorkOrder o, DateTime today) =>
+        o.Status == WorkOrderStatus.Done && o.CompletedAt is { } c && c.Year == today.Year && c.Month == today.Month;
 
     public static WorkloadStats Workload(IEnumerable<WorkOrder> orders, DateTime today)
     {

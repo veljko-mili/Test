@@ -25,6 +25,9 @@ public sealed partial class WorkOrderEditor : ObservableObject
         KnownLocations = vm.KnownLocations;
         KnownEquipment = vm.KnownEquipment;
         CostText = order.Cost?.ToString("0.##", CultureInfo.CurrentCulture) ?? "";
+        var currencies = vm.ProjectCurrencies;
+        CurrencyCodes = currencies.Second is { } second ? new[] { currencies.Main, second } : new[] { currencies.Main };
+        CurrencyCode = currencies.Of(order);
         Elements = new ObservableCollection<OrderElement>(order.Elements);
         Elements.CollectionChanged += (_, _) => { OnPropertyChanged(nameof(HasElements)); OnPropertyChanged(nameof(ElementsTitle)); };
         var docIds = order.DocumentIds ?? (order.Id == 0 ? new List<long>() : vm.Documents.ForOrder(order.Id).Select(d => d.Id).ToList());
@@ -50,6 +53,10 @@ public sealed partial class WorkOrderEditor : ObservableObject
     public IReadOnlyList<string> KnownLocations { get; }
     public IReadOnlyList<string> KnownEquipment { get; }
     public string CostText { get; set; }
+    public IReadOnlyList<string> CurrencyCodes { get; }
+    public bool HasTwoCurrencies => CurrencyCodes.Count > 1;
+    /// <summary>The currency of the cost; can be chosen when the project uses two.</summary>
+    public string CurrencyCode { get; set; }
     public ObservableCollection<OrderElement> Elements { get; }
     public bool HasElements => Elements.Count > 0;
     public ObservableCollection<DocumentRow> Documents { get; }
@@ -130,8 +137,8 @@ public sealed partial class WorkOrderEditor : ObservableObject
     }
 
     public string RepeatHint => Recurrence is { IsSet: true } r
-        ? $"↻ {r}. When this order is marked Done, the next one is created automatically" +
-          (Order.DueDate is { } d ? $" (due {r.After(d):d})." : ".")
+        ? $"{r}. When this order is marked Done, the next one is created automatically" +
+          (Order.DueDate is { } d ? $" (due {Look.Date(r.After(d))})." : ".")
         : "";
 }
 
@@ -156,10 +163,10 @@ public partial class WorkOrderDialog : Window
         DataContext = _editor;
 
         var isNew = original.Id == 0;
-        HeaderText.Text = isNew ? "New work order" : $"Work order #{original.Number}";
+        HeaderText.Text = isNew ? "New work order" : $"Work order {original.Number}";
         DeleteButton.Visibility = isNew ? Visibility.Collapsed : Visibility.Visible;
         NoCompaniesHint.Visibility = vm.Companies.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        MetaText.Text = isNew ? "" : $"Created {original.CreatedAt:d}" + (original.CompletedAt is { } c ? $" · Done {c:d}" : "")
+        MetaText.Text = isNew ? "" : $"Created {Look.Date(original.CreatedAt)}" + (original.CompletedAt is { } c ? $" · Done {Look.Date(c)}" : "")
             + (original.NextOrderId is not null ? " · The next order of the series was already created" : "");
     }
 
@@ -195,6 +202,7 @@ public partial class WorkOrderDialog : Window
     {
         var o = _editor.Order;
         o.Recurrence = _editor.Recurrence ?? Fm.Core.Recurrence.None;
+        o.Currency = _editor.CurrencyCode;
         o.CompanyId = _editor.CompanyId;
         o.PersonId = _editor.CompanyId is null ? null : _editor.PersonId;
         o.Elements = _editor.Elements.ToList();
@@ -209,7 +217,7 @@ public partial class WorkOrderDialog : Window
     private void AttachDocument_Click(object sender, RoutedEventArgs e)
     {
         if (_vm.Documents.Library is not { } lib) return;
-        var dlg = new DocumentPickerDialog(_vm, $"Attach documents to order #{OrderNumber}",
+        var dlg = new DocumentPickerDialog(_vm, $"Attach documents to work order {OrderNumber}",
             _editor.Documents.Select(d => d.Document.Id), () => lib.WorkOrdersFolder(), $"#{OrderNumber} ", "Attach") { Owner = this };
         if (dlg.ShowDialog() != true) return;
         AttachDocuments(dlg.Result);
@@ -249,7 +257,7 @@ public partial class WorkOrderDialog : Window
 
     private void OpenDocument_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkContentElement { Tag: DocumentRow d }) DocumentUi.Open(this, _vm, d.Document);
+        if (sender is FrameworkElement { Tag: DocumentRow d }) DocumentUi.Open(this, _vm, d.Document);
     }
 
     internal int AttachedDocumentCount => _editor.Documents.Count;
@@ -274,7 +282,7 @@ public partial class WorkOrderDialog : Window
 
     private void Delete_Click(object sender, RoutedEventArgs e)
     {
-        if (Ui.Show(this, $"Delete work order #{_editor.Order.Number}?", "Delete", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (Ui.Show(this, $"Delete work order {_editor.Order.Number}?", "Delete", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         Outcome = WorkOrderDialogResult.Deleted;
         DialogResult = true;
     }
