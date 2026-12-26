@@ -38,7 +38,8 @@ jobs:
       # The normal size of the program's window fits on the screen (for the screenshots)
       - name: Screen size
         shell: pwsh
-        run: try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "Screen size not changed: $_" }
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "Screen size not changed: $_" }
 
       - name: Tests
         run: dotnet test FmMaintenance.sln -c Release --no-build --logger "console;verbosity=normal"
