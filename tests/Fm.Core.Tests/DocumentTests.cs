@@ -231,6 +231,7 @@ public sealed class DocumentTests : IDisposable
                 INSERT INTO f4 SELECT Id, Name, SortOrder FROM document_folders;
                 DROP TABLE document_folders;
                 ALTER TABLE f4 RENAME TO document_folders;
+                ALTER TABLE work_orders DROP COLUMN Currency;
                 PRAGMA user_version = 4;
                 """;
             cmd.ExecuteNonQuery();

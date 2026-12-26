@@ -6,14 +6,15 @@ public sealed record DashboardStats(
     int OverdueOrders,
     int DueThisWeek,
     int CompletedThisMonth,
-    decimal CostThisMonth);
+    decimal CostThisMonth,
+    decimal SecondCostThisMonth = 0m);
 
 /// <summary>Open and completed order counts for a company or a person.</summary>
 public sealed record WorkloadStats(int Open, int Overdue, int DoneThisMonth);
 
 public static class Dashboard
 {
-    public static DashboardStats Compute(IReadOnlyCollection<WorkOrder> orders, DateTime today)
+    public static DashboardStats Compute(IReadOnlyCollection<WorkOrder> orders, DateTime today, string? secondCurrency = null)
     {
         var open = orders.Where(o => o.IsOpen).ToList();
         var doneThisMonth = orders
@@ -25,7 +26,11 @@ public static class Dashboard
             OverdueOrders: open.Count(o => o.IsOverdue(today)),
             DueThisWeek: open.Count(o => o.DueDate is { } d && d.Date >= today.Date && d.Date <= today.Date.AddDays(7)),
             CompletedThisMonth: doneThisMonth.Count,
-            CostThisMonth: doneThisMonth.Sum(o => o.Cost ?? 0m));
+            // Amounts in the second currency are added separately and never converted
+            CostThisMonth: doneThisMonth.Where(o => !IsSecond(o)).Sum(o => o.Cost ?? 0m),
+            SecondCostThisMonth: doneThisMonth.Where(IsSecond).Sum(o => o.Cost ?? 0m));
+
+        bool IsSecond(WorkOrder o) => secondCurrency is not null && o.Currency == secondCurrency;
     }
 
     public static WorkloadStats Workload(IEnumerable<WorkOrder> orders, DateTime today)

@@ -118,4 +118,8 @@ public static class SettingKeys
     public const string DefaultFmCodeParameter = "Mark";
     /// <summary>Height of the plan view's cut above the level, in metres (default 1).</summary>
     public const string PlanCutHeight = "plan_cut_height";
+    /// <summary>The project's main currency (ISO code, default EUR).</summary>
+    public const string MainCurrency = "currency";
+    /// <summary>The second currency; not set when the project uses only one.</summary>
+    public const string SecondCurrency = "currency_second";
 }

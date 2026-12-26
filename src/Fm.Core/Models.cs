@@ -83,6 +83,8 @@ public class WorkOrder
     public string? Note { get; set; }
     public DateTime? DueDate { get; set; }
     public decimal? Cost { get; set; }
+    /// <summary>The cost's currency; null = the project's main currency.</summary>
+    public string? Currency { get; set; }
     /// <summary>Creation date; set by <see cref="ProjectDatabase.SaveWorkOrder"/> for a new order.</summary>
     public DateTime CreatedAt { get; set; }
     public DateTime? CompletedAt { get; set; }

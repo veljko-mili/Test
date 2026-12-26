@@ -11,7 +11,7 @@ namespace Fm.Core;
 public sealed class ProjectDatabase : IDisposable
 {
     public const string FileExtension = ".fmdb";
-    private const int SchemaVersion = 5;
+    private const int SchemaVersion = 6;
 
     /// <summary>Name of the company that old free-text assignees are moved into.</summary>
     public const string MigratedCompanyName = "Internal team";
@@ -82,6 +82,7 @@ public sealed class ProjectDatabase : IDisposable
         if (version < 3) MigrateToV3(tx);
         if (version < 4) MigrateToV4(tx);
         if (version < 5) MigrateToV5(tx);
+        if (version < 6) MigrateToV6(tx);
         _conn.Execute($"PRAGMA user_version = {SchemaVersion}", transaction: tx);
         tx.Commit();
     }
@@ -211,6 +212,10 @@ public sealed class ProjectDatabase : IDisposable
         CREATE UNIQUE INDEX ux_document_folders_name ON document_folders(IFNULL(ParentId, 0), Name COLLATE NOCASE);
         CREATE INDEX ix_document_folders_parent ON document_folders(ParentId);
         """, transaction: tx);
+
+    /// <summary>v6: an order's cost can be in the project's second currency (null = the main one).</summary>
+    private void MigrateToV6(SqliteTransaction tx) =>
+        _conn.Execute("ALTER TABLE work_orders ADD COLUMN Currency TEXT", transaction: tx);
 
     private static string ModelName(string path) => Path.GetFileNameWithoutExtension(path.Replace('\\', '/'));
 
@@ -344,6 +349,47 @@ public sealed class ProjectDatabase : IDisposable
             _conn.Execute("INSERT INTO settings(key, value) VALUES(@key, @value) ON CONFLICT(key) DO UPDATE SET value = excluded.value", new { key, value });
     }
 
+    // ---------- Currencies ----------
+    public ProjectCurrencies GetCurrencies()
+    {
+        var main = GetSetting(SettingKeys.MainCurrency) is { Length: > 0 } m ? m : Currencies.Default;
+        var second = GetSetting(SettingKeys.SecondCurrency);
+        return new ProjectCurrencies(main, string.IsNullOrEmpty(second) || second == main ? null : second);
+    }
+
+    /// <summary>How many orders have a cost in the main currency, or in the second one.</summary>
+    public int CountCosts(bool second) => _conn.ExecuteScalar<int>(
+        $"SELECT COUNT(*) FROM work_orders WHERE Cost IS NOT NULL AND Currency IS {(second ? "NOT NULL" : "NULL")}");
+
+    /// <summary>
+    /// Changes the project's currencies. Amounts are never converted: when the two currencies change places every
+    /// order keeps its own one, otherwise the orders of a replaced currency get the new one. The second currency
+    /// cannot be removed while orders use it.
+    /// </summary>
+    public void SetCurrencies(string main, string? second)
+    {
+        var old = GetCurrencies();
+        // The old second currency becomes the main one: the old main one stays as the second while orders use it
+        bool swap = old.Second is not null && main == old.Second;
+        if (swap && (second is null || second == main) && CountCosts(second: false) > 0) second = old.Main;
+        if (second == main) second = null;
+        if (!swap && second is null && CountCosts(second: true) is var used and > 0)
+            throw new InvalidOperationException($"{used} orders have a cost in {old.Second}.");
+
+        using var tx = _conn.BeginTransaction();
+        if (swap)
+            _conn.Execute("UPDATE work_orders SET Currency = CASE WHEN Currency IS NULL THEN @second ELSE NULL END WHERE Cost IS NOT NULL",
+                new { second }, tx);
+        else if (second is not null)
+            _conn.Execute("UPDATE work_orders SET Currency = @second WHERE Currency IS NOT NULL", new { second }, tx);
+        Write(SettingKeys.MainCurrency, main);
+        Write(SettingKeys.SecondCurrency, second);
+        tx.Commit();
+
+        void Write(string key, string? value) =>
+            _conn.Execute("INSERT INTO settings(key, value) VALUES(@key, @value) ON CONFLICT(key) DO UPDATE SET value = excluded.value", new { key, value }, tx);
+    }
+
     // ---------- Work orders ----------
     private const string OrderSelect = """
         SELECT w.*, c.Name AS CompanyName, p.Name AS PersonName
@@ -385,6 +431,7 @@ public sealed class ProjectDatabase : IDisposable
         if (order.Title.Length == 0) throw new ArgumentException("The order title is required.");
         if (order.RepeatUnit != RepeatUnit.None && order.RepeatEvery < 1)
             throw new ArgumentException("The repeat interval must be at least 1.");
+        if (order.Cost is null || string.IsNullOrEmpty(order.Currency) || order.Currency == GetCurrencies().Main) order.Currency = null;
         if (order.PersonId is { } pid)
         {
             var personCompany = _conn.ExecuteScalar<long?>("SELECT CompanyId FROM people WHERE Id = @pid", new { pid });
@@ -403,7 +450,7 @@ public sealed class ProjectDatabase : IDisposable
             _conn.Execute("""
                 UPDATE work_orders SET Title=@Title, Type=@Type, Priority=@Priority, Status=@Status,
                     Location=@Location, Equipment=@Equipment, Description=@Description,
-                    Note=@Note, DueDate=@DueDate, Cost=@Cost, CompletedAt=@CompletedAt,
+                    Note=@Note, DueDate=@DueDate, Cost=@Cost, Currency=@Currency, CompletedAt=@CompletedAt,
                     RepeatUnit=@RepeatUnit, RepeatEvery=@RepeatEvery, NextOrderId=@NextOrderId,
                     CompanyId=@CompanyId, PersonId=@PersonId
                 WHERE Id=@Id
@@ -428,9 +475,9 @@ public sealed class ProjectDatabase : IDisposable
         order.CreatedAt = order.CreatedAt == default ? day : order.CreatedAt.Date;
         order.Id = _conn.ExecuteScalar<long>("""
             INSERT INTO work_orders (Number, Title, Type, Priority, Status, Location, Equipment, Description,
-                Note, DueDate, Cost, CreatedAt, CompletedAt, RepeatUnit, RepeatEvery, NextOrderId, CompanyId, PersonId)
+                Note, DueDate, Cost, Currency, CreatedAt, CompletedAt, RepeatUnit, RepeatEvery, NextOrderId, CompanyId, PersonId)
             VALUES (@Number, @Title, @Type, @Priority, @Status, @Location, @Equipment, @Description,
-                @Note, @DueDate, @Cost, @CreatedAt, @CompletedAt, @RepeatUnit, @RepeatEvery, @NextOrderId, @CompanyId, @PersonId);
+                @Note, @DueDate, @Cost, @Currency, @CreatedAt, @CompletedAt, @RepeatUnit, @RepeatEvery, @NextOrderId, @CompanyId, @PersonId);
             SELECT last_insert_rowid();
             """, order, tx);
         WriteElements(order, tx);
@@ -454,6 +501,7 @@ public sealed class ProjectDatabase : IDisposable
         next.CreatedAt = default;
         next.CompletedAt = null;
         next.Cost = null;
+        next.Currency = null;
         next.Note = null;
         next.NextOrderId = null;
         next.DueDate = due;
