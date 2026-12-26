@@ -89,7 +89,7 @@
                               ToolTip="Walk through the building as a person (or press Alt with the mouse over the model)"/>
                 <ToggleButton x:Name="GhostButton" Style="{StaticResource ToolToggle}" Content="Ghost" l:Look.Icon="{StaticResource IconGhost}" Click="GhostButton_Click"
                               ToolTip="Walk through walls and floors and fly (G). E: up, Q: down"/>
-                <ComboBox x:Name="WalkLevelBox" Width="138" Margin="8,0,0,0" VerticalAlignment="Center" SelectionChanged="WalkLevel_Changed"
+                <ComboBox x:Name="WalkLevelBox" Width="152" Margin="8,0,0,0" VerticalAlignment="Center" SelectionChanged="WalkLevel_Changed"
                           ToolTip="Level to start walking on (while walking: go there). Page Up / Page Down: the level above or below"/>
             </DockPanel>
         </Border>
@@ -152,7 +152,7 @@
                             <DockPanel Background="Transparent">
                                 <CheckBox DockPanel.Dock="Left" IsChecked="{Binding IsChecked, Mode=OneWay}" IsThreeState="False" Focusable="False"
                                           VerticalAlignment="Center" Margin="0,0,8,0" Click="NodeCheck_Click" Tag="{Binding}" ToolTip="Select"/>
-                                <Button x:Name="EyeButton" DockPanel.Dock="Right" Width="30" Margin="4,0,8,0" Click="NodeEye_Click" Tag="{Binding}" Focusable="False" Cursor="Hand" ToolTip="Hide">
+                                <Button x:Name="EyeButton" DockPanel.Dock="Right" Width="30" MinWidth="0" Margin="4,0,4,0" Click="NodeEye_Click" Tag="{Binding}" Focusable="False" Cursor="Hand" ToolTip="Hide">
                                     <Button.Template>
                                         <ControlTemplate TargetType="Button">
                                             <Border Background="Transparent" Height="24">
@@ -216,7 +216,7 @@
                     </StackPanel>
                 </Border>
                 <TextBlock x:Name="HintText" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="14,0,180,12" Foreground="{StaticResource MutedBrush}" FontSize="12"
-                           IsHitTestVisible="False" TextTrimming="CharacterEllipsis"
+                           IsHitTestVisible="False" TextWrapping="Wrap"
                            Text="Left drag: rotate · Right drag: pan · Wheel: zoom · Space: fit · Ctrl+click: add · Shift+drag: box · Right click: menu"/>
                 <Border x:Name="WalkBanner" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8"
                         Background="#E6FFFFFF" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="10,6"
@@ -239,7 +239,7 @@
             <!-- Right panel: properties of the selection, models, sections, drawings -->
             <TabControl x:Name="RightTabs" Grid.Column="4" Style="{StaticResource PanelTabs}" ItemContainerStyle="{StaticResource PanelTab}" SelectionChanged="RightTabs_SelectionChanged">
                 <TabItem x:Name="PropertiesTab" Header="Properties">
-                    <ScrollViewer x:Name="PropertiesScroll" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="PropertiesScroll" TextElement.Foreground="{StaticResource TextBrush}" TextElement.FontWeight="Normal" TextElement.FontSize="13" VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="16,14,16,16">
                             <!-- Several elements selected -->
                             <StackPanel x:Name="MultiPanel" Visibility="Collapsed">
@@ -379,7 +379,7 @@
                 </TabItem>
 
                 <TabItem x:Name="ModelsTab" Header="Models">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer TextElement.Foreground="{StaticResource TextBrush}" TextElement.FontWeight="Normal" TextElement.FontSize="13" VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="16">
                             <Button x:Name="AddModelButton" Content="+ Add model…" Style="{StaticResource AccentButton}" FontSize="13" Height="38" Margin="0,0,0,16" Click="LoadIfc_Click"
                                     ToolTip="Add an IFC (e.g. architecture, structure or building services); all models are shown together"/>
@@ -460,7 +460,7 @@
                 </TabItem>
 
                 <TabItem x:Name="SectionsTab" Header="Sections">
-                    <DockPanel Margin="16">
+                    <DockPanel TextElement.Foreground="{StaticResource TextBrush}" TextElement.FontWeight="Normal" TextElement.FontSize="13" Margin="16">
                         <Button DockPanel.Dock="Top" Content="+ Add section" Style="{StaticResource AccentButton}" FontSize="13" Height="38" Click="AddSection_Click" ToolTip="Then click a surface in the model"/>
                         <DockPanel DockPanel.Dock="Top" Margin="0,16,0,6">
                             <Button DockPanel.Dock="Right" Content="Remove all" Style="{StaticResource LinkButton}" Padding="0" Click="RemoveAllSections_Click"/>
@@ -489,7 +489,7 @@
                 </TabItem>
 
                 <TabItem x:Name="DrawingsTab" Header="Drawings">
-                    <Border x:Name="DrawingsPanel" Background="White">
+                    <Border x:Name="DrawingsPanel" TextElement.Foreground="{StaticResource TextBrush}" TextElement.FontWeight="Normal" TextElement.FontSize="13" Background="White">
                     <DockPanel Margin="16">
                         <Button DockPanel.Dock="Top" Content="+ Add DWG / DXF plan…" Style="{StaticResource AccentButton}" FontSize="13" Height="38" Margin="0,0,0,12" Click="AddDrawing_Click"/>
                         <TextBlock x:Name="NoDrawingsText" DockPanel.Dock="Top" TextWrapping="Wrap" Style="{StaticResource Muted}" Margin="0,0,0,8"

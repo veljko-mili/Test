@@ -4,17 +4,17 @@ A Windows desktop program for facility-management maintenance tracking, with the
 
 ## What it does
 - **Project**: one `.fmdb` file (a SQLite database) holds the orders, companies, people and drawings. The IFC models are copied into a `Models` folder next to it, DWG/DXF plans into `Drawings`, and documents into `Documents`. Several people can work on the same project file on a shared drive.
-- **Overview**: open, urgent and overdue orders, recurring work due in the next 7 days, the cost for the current month, and documents that have expired or expire in the next 30 days.
-- **Work orders**: one place for everything (repairs, inspections, preventive work). Each order has a type, priority, status, location, due date, company and person, cost and notes. You can search, filter, and export to Excel (CSV).
+- **Overview**: open, urgent and overdue orders, recurring work due in the next 7 days, the cost for the current month (in the project's currency, and a second one if you turn it on), and documents that have expired or expire in the next 30 days.
+- **Work orders**: one place for everything (repairs, inspections, preventive work). Each order has a type, priority, status, location, due date, company and person, cost and notes. You can search, filter by status with one click, change the status in the side panel, and export to Excel (CSV).
 - **Recurring orders**: weekly, monthly, every 3 or 6 months, yearly, or every N days, weeks or months. When an order is marked Done, the next one is created automatically.
 - **People**: a card for each company with its own people. A company that takes over the facility can add and change its own people. Orders are assigned to a company and, optionally, a person.
-- **Start screen**: a card for each project with its open, urgent and overdue orders and a picture of the model; pin the ones you use most.
+- **Start screen**: a card for each project with its open, urgent and overdue orders and a picture of the model or your own picture; pin the ones you use most.
 - **3D model (IFC)**:
   - drawn by the graphics card (DirectX 11), smooth also with large models;
   - several models at once (architecture, structure, building services…), added several at a time, each shown or hidden on its own;
-  - walking through the building (Alt or 🚶 Walk): W A S D, up stairs, walls stop you, doors let you through (also closed ones), starting on the level you choose; ghost mode (👻) flies through walls;
+  - walking through the building (Alt or the Walk button): W A S D, up stairs, walls stop you, doors let you through (also closed ones), starting on the level you choose; ghost mode flies through walls;
   - large models are drawn faster: far and small elements are left out, far complex elements are drawn simplified, and what is hidden behind walls is not drawn (FPS box to see the effect);
-  - an element tree by level and category (a branch per model), and element properties (Revit parameters) with search;
+  - an element tree by level or by category, with an eye to hide and show each branch, and element properties (Revit parameters) with search;
   - elements with open orders are coloured by priority;
   - "Show in model" from an order;
   - Space zooms to the selection (or the whole model); the view rotates around the selection, or around the point under the mouse;

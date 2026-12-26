@@ -129,8 +129,8 @@ public partial class DocumentsView : UserControl
         var ids = db.SubtreeIds(f.Id).ToHashSet();
         var count = Vm!.AllDocuments.Count(d => ids.Contains(d.FolderId));
         var subs = ids.Count - 1;
-        var text = $"Delete the folder \"{f.Name}\"" + (subs > 0 ? $" and its {subs} sub-folder(s)" : "") + "?"
-                   + (count > 0 ? $"\n\nTheir {count} document(s) will be moved to \"{DocumentFolder.Other}\"." : "");
+        var text = $"Delete the folder \"{f.Name}\"" + (subs > 0 ? $" and its {Look.Count(subs, "sub-folder")}" : "") + "?"
+                   + (count > 0 ? $"\n\n{Look.Count(count, "document")} in it will be moved to \"{DocumentFolder.Other}\"." : "");
         if (Ui.Show(Owner, text, "Delete folder", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         Try(() => DeleteFolder(f));
     }

@@ -303,7 +303,8 @@
 
             <!-- ===== OVERVIEW ===== -->
             <TabItem x:Name="OverviewTab" Header="Overview">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <!-- The text on a page must not take the colour of its tab -->
+                <ScrollViewer TextElement.Foreground="{StaticResource TextBrush}" TextElement.FontWeight="Normal" TextElement.FontSize="13" VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="30,24,30,24">
                         <DockPanel Margin="0,0,0,18">
                             <Button DockPanel.Dock="Right" Content="+ New work order" Style="{StaticResource AccentButton}" Click="NewOrder_Click"/>
@@ -340,7 +341,7 @@
                             <Button Style="{StaticResource StatTile}" BorderBrush="{StaticResource AccentBrush}" Tag="Overdue" Click="StatOverdue_Click">
                                 <TextBlock Text="{Binding Stats.OverdueOrders}" Style="{StaticResource StatNumber}" Foreground="{StaticResource OrangeBrush}"/>
                             </Button>
-                            <Button Style="{StaticResource StatTile}" BorderBrush="{StaticResource BlueBrush}" Tag="Due in the next 7 days" Click="StatDue_Click">
+                            <Button Style="{StaticResource StatTile}" BorderBrush="{StaticResource BlueBrush}" Tag="Due in 7 days" Click="StatDue_Click">
                                 <TextBlock Text="{Binding Stats.DueThisWeek}" Style="{StaticResource StatNumber}"/>
                             </Button>
                             <Button Style="{StaticResource StatTile}" BorderBrush="{StaticResource GreenBrush}" Tag="Done this month" Click="StatDone_Click">
@@ -461,7 +462,7 @@
                                Visibility="{Binding Stats.OverdueOrders, Converter={StaticResource AnyToVis}}"/>
                     </StackPanel>
                 </TabItem.Header>
-                <DockPanel>
+                <DockPanel TextElement.Foreground="{StaticResource TextBrush}" TextElement.FontWeight="Normal" TextElement.FontSize="13">
                     <!-- The selected order -->
                     <Border x:Name="OrderPanel" DockPanel.Dock="Right" Width="320" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1,0,0,0"
                             Visibility="{Binding PanelOrder, Converter={StaticResource AnyToVis}}">
@@ -582,7 +583,7 @@
                                     <DataGridTemplateColumn Header="Priority" Width="84" CellTemplate="{StaticResource PriorityCell}" SortMemberPath="Priority"/>
                                     <DataGridTemplateColumn Header="Status" Width="106" CellTemplate="{StaticResource StatusCell}" SortMemberPath="Status"/>
                                     <DataGridTextColumn Header="Location" Binding="{Binding Location}" Width="1.1*" ElementStyle="{StaticResource CellText}"/>
-                                    <DataGridTemplateColumn Header="Due" Width="104" CellTemplate="{StaticResource DueCell}" SortMemberPath="DueDate"/>
+                                    <DataGridTemplateColumn Header="Due" Width="104" MinWidth="94" CellTemplate="{StaticResource DueCell}" SortMemberPath="DueDate"/>
                                     <DataGridTemplateColumn Header="Assigned to" Width="1.1*" CellTemplate="{StaticResource AssigneeCell}" SortMemberPath="Assignee"/>
                                     <DataGridTextColumn Header="Cost" Binding="{Binding CostText}" SortMemberPath="Cost" Width="92" ElementStyle="{StaticResource CellRight}" HeaderStyle="{StaticResource RightHeader}"/>
                                 </DataGrid.Columns>
@@ -596,7 +597,7 @@
 
             <!-- ===== PEOPLE ===== -->
             <TabItem x:Name="PeopleTab" Header="People" DataContext="{Binding People}">
-                <Grid>
+                <Grid TextElement.Foreground="{StaticResource TextBrush}" TextElement.FontWeight="Normal" TextElement.FontSize="13">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="392"/><ColumnDefinition/></Grid.ColumnDefinitions>
                     <DockPanel Margin="30,24,0,0">
                         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,18">
@@ -764,12 +765,12 @@
 
             <!-- ===== MODEL ===== -->
             <TabItem x:Name="ModelTab" Header="Model">
-                <views:ModelView x:Name="ModelView"/>
+                <views:ModelView x:Name="ModelView" TextElement.Foreground="{StaticResource TextBrush}" TextElement.FontWeight="Normal" TextElement.FontSize="13"/>
             </TabItem>
 
             <!-- ===== DOCUMENTATION ===== -->
             <TabItem x:Name="DocumentsTab" Header="Documentation">
-                <views:DocumentsView x:Name="DocumentsView" DataContext="{Binding Documents}"/>
+                <views:DocumentsView x:Name="DocumentsView" TextElement.Foreground="{StaticResource TextBrush}" TextElement.FontWeight="Normal" TextElement.FontSize="13" DataContext="{Binding Documents}"/>
             </TabItem>
         </TabControl>
 

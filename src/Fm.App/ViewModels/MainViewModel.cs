@@ -302,7 +302,7 @@ public partial class MainViewModel : ObservableObject
         string.Equals(ExportName(m.Path), ExportName(fileName), StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The file name of an export, without the date an earlier version carries (20240131-120000_name.ifc).</summary>
-    private static string ExportName(string path)
+    internal static string ExportName(string path)
     {
         var name = Path.GetFileName(path);
         return name.Length > 16 && name[8] == '-' && name[15] == '_' && name[..8].All(char.IsDigit) ? name[16..] : name;

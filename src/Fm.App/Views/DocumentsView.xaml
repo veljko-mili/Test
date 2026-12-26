@@ -221,8 +221,8 @@
                                 <DataTemplate><TextBlock Text="{Binding FolderLeaf}" ToolTip="{Binding FolderName}" Style="{StaticResource CellText}"/></DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTextColumn Header="Added" Binding="{Binding AddedText}" SortMemberPath="AddedAt" Width="104" ElementStyle="{StaticResource CellText}"/>
-                        <DataGridTemplateColumn Header="Expires" Width="170" SortMemberPath="ExpiresAt">
+                        <DataGridTextColumn Header="Added" Binding="{Binding AddedText}" SortMemberPath="AddedAt" Width="104" MinWidth="94" ElementStyle="{StaticResource CellText}"/>
+                        <DataGridTemplateColumn Header="Expires" Width="170" MinWidth="160" SortMemberPath="ExpiresAt">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                     <StackPanel Orientation="Horizontal">

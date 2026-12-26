@@ -132,7 +132,7 @@ public partial class ModelView
                 Info = info,
                 File = loaded,
                 FileText = file is { Exists: true }
-                    ? file.Name
+                    ? ViewModels.MainViewModel.ExportName(file.Name)
                     : $"{info.Path} · the file is missing",
                 InfoText = string.Join("\n", lines),
                 DetailsText = string.Join("\n", details),

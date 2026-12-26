@@ -300,8 +300,8 @@ public partial class ModelView : UserControl
         Clear();
 
         EmptyText.Visibility = Visibility.Collapsed;
-        var names = Path.GetFileName(files[0].Path) + (files.Count > 1 ? $" + {files.Count - 1} more" : "");
-        StatusText.Text = $"Loading {names}…";
+        string Names(IReadOnlyList<string> paths) => MainViewModel.ExportName(paths[0]) + (paths.Count > 1 ? $" + {paths.Count - 1} more" : "");
+        StatusText.Text = $"Loading {Names(files.Select(f => f.Path).ToList())}…";
         Progress.Value = 0;
         Progress.Visibility = Visibility.Visible;
         RefreshModelPanel();
@@ -459,7 +459,7 @@ public partial class ModelView : UserControl
             times.Total = sw.Elapsed;
             times.Elements = model.Elements.Count;
             times.Meshes = meshes.Count;
-            StatusText.Text = $"{names} · {model.Elements.Count} elements · opened in {sw.Elapsed.TotalSeconds:0.0} s"
+            StatusText.Text = $"{Names(_files.Select(f => f.Path).ToList())} · {model.Elements.Count} elements · opened in {sw.Elapsed.TotalSeconds:0.0} s"
                               + (times.FromCache ? " (saved 3D)" : "");
             if (missing > 0) StatusText.Text += $" · {Plural(missing, "model file")} not found (see the Models tab)";
             if (failed.Count > 0)
@@ -1143,7 +1143,7 @@ public partial class ModelView : UserControl
         try
         {
             foreach (var d in docs.ToList()) n += _vm.Documents.LinkElements(d, new[] { link });
-            StatusText.Text = $"{n} document(s) linked to {el.DisplayName}.";
+            StatusText.Text = $"{Look.Count(n, "document")} linked to {el.DisplayName}.";
         }
         catch (Exception ex) { Ui.Show(Owner, ex.Message, "Documents", MessageBoxButton.OK, MessageBoxImage.Error); }
         return n;
@@ -1158,7 +1158,7 @@ public partial class ModelView : UserControl
         try
         {
             var added = _vm.LinkElements(order, elements);
-            StatusText.Text = $"{added} element(s) linked to work order {order.Number}.";
+            StatusText.Text = $"{Look.Count(added, "element")} linked to work order {order.Number}.";
         }
         catch (Exception ex)
         {
@@ -1242,7 +1242,7 @@ public partial class ModelView : UserControl
         }
         foreach (var d in duplicates) byCode.Remove(d); // an ambiguous code must not move links
         var n = _vm.RelinkByFmCode(model.ByGlobalId.Keys.ToHashSet(), byCode);
-        if (n > 0) StatusText.Text += $" · {n} order link(s) updated by FM code";
+        if (n > 0) StatusText.Text += $" · {Look.Count(n, "order link")} updated by FM code";
     }
 
     // ---------- Select by parameters ----------
@@ -1283,7 +1283,7 @@ public partial class ModelView : UserControl
         _lastFilter = dlg.LastFilter;
         SetSelection(dlg.Result, dlg.AddToSelection);
         ZoomTo(_selection);
-        StatusText.Text = $"{dlg.Result.Count} element(s) match {(_lastFilter.MatchAll ? "all" : "any")} of: " +
+        StatusText.Text = $"{Look.Count(dlg.Result.Count, "element")} found with {(_lastFilter.MatchAll ? "all" : "any")} of: " +
                           string.Join("; ", _lastFilter.Conditions);
     }
 

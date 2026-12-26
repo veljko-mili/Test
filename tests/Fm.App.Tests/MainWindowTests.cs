@@ -349,6 +349,8 @@ public class MainWindowTests
 
     private static void ScreenshotCore(FrameworkElement element, string name)
     {
+        // A dialog with its background and margins
+        if (Window.GetWindow(element) is { } win and not MainWindow && ReferenceEquals(win.Content, element)) element = win;
         element.UpdateLayout();
         var w = (int)Math.Max(1, element.ActualWidth);
         var h = (int)Math.Max(1, element.ActualHeight);
