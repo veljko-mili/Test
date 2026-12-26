@@ -1,4 +1,4 @@
-# v0.1.10 – agreed design
+# v0.2.0 – agreed design
 
 The pictures show the agreed look. All names, orders and numbers in them are made-up examples.
 All text in the program is in English; what the user types and names from the IFC model stay as they are.
