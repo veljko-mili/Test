@@ -476,10 +476,11 @@
     </Style>
     <Geometry x:Key="IconCalendar">M0.5 2.5H13.5V13.5H0.5Z M0.5 5.8H13.5 M3.8 0.3V3.8 M10.2 0.3V3.8</Geometry>
     <Style TargetType="DatePicker">
+        <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="DatePicker">
-                    <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}">
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
                         <Grid x:Name="PART_Root">
                             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <DatePickerTextBox x:Name="PART_TextBox" VerticalContentAlignment="Center" Focusable="{TemplateBinding Focusable}"/>

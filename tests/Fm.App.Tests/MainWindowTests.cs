@@ -527,6 +527,13 @@ public class MainWindowTests
             Pump(500);
             Assert.Equal(Visibility.Visible, w.ModelView.MultiPanel.Visibility);
             Screenshot((FrameworkElement)w.Content, "07-model-filter");
+            w.ModelView.SetTreeMode(byCategory: true);
+            var railings = ((System.Collections.IEnumerable)w.ModelView.Tree.ItemsSource).Cast<TreeNodeVm>().Single(n => n.Name == "Railings");
+            w.ModelView.ToggleHidden(railings);
+            Pump(400);
+            Screenshot((FrameworkElement)w.Content, "07-model-category");
+            w.ModelView.ToggleHidden(railings);
+            w.ModelView.SetTreeMode(byCategory: false);
 
             // Pick mode from the order form: the picked elements come back to the order
             var draft = new WorkOrder { Title = "Paint the walls" };

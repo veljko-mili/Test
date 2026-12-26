@@ -982,6 +982,7 @@ public partial class ModelView : UserControl
         if (_selection.Count > 1 && _model is not null)
         {
             MultiPanel.Visibility = Visibility.Visible;
+            MultiButtons.Visibility = IsPicking ? Visibility.Collapsed : Visibility.Visible;
             MultiText.Text = $"{_selection.Count} elements selected";
             var chosen = _selection.Select(l => _model.Find(l)).OfType<ElementInfo>().ToList();
             var categories = chosen.GroupBy(e => e.Category).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).ToList();

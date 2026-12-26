@@ -245,12 +245,14 @@
                             <StackPanel x:Name="MultiPanel" Visibility="Collapsed">
                                 <TextBlock x:Name="MultiText" FontSize="18" FontWeight="SemiBold"/>
                                 <TextBlock x:Name="MultiSub" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,14"/>
+                                <StackPanel x:Name="MultiButtons">
                                 <Button Content="+ New work order for these" Style="{StaticResource AccentButton}" FontSize="13" Height="38" Padding="4,0" Click="NewOrderForSelection_Click"/>
                                 <Grid Margin="0,8,0,0" Height="32">
                                     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
                                     <Button Content="Link to order…" Padding="4,0" Click="LinkSelection_Click"/>
                                     <Button Grid.Column="1" Content="Zoom" Padding="4,0" Margin="0" Click="ZoomSelection_Click"/>
                                 </Grid>
+                                </StackPanel>
                                 <DockPanel Margin="0,14,0,2">
                                     <Button DockPanel.Dock="Right" Content="Clear" Style="{StaticResource LinkButton}" Padding="0" Click="ClearSelection_Click"/>
                                     <TextBlock Text="Selected" Style="{StaticResource SectionTitle}" Margin="0"/>
@@ -361,7 +363,7 @@
                                                         <DataTemplate>
                                                             <Border Style="{StaticResource ParamRow}">
                                                                 <Grid>
-                                                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="1.2*"/><ColumnDefinition/></Grid.ColumnDefinitions>
                                                                     <TextBlock Text="{Binding Name}" Style="{StaticResource ParamName}"/>
                                                                     <TextBox Grid.Column="1" Text="{Binding Value, Mode=OneWay}" Style="{StaticResource ValueText}"/>
                                                                 </Grid>
@@ -470,7 +472,7 @@
                                    Text="Click a section's outline (or its row) to select it, then drag its arrows. With several sections only what is inside all of them is shown. Sections are not saved with the project."/>
                         <TextBlock x:Name="NoSectionsText" DockPanel.Dock="Top" Style="{StaticResource Muted}" TextWrapping="Wrap"
                                    Text="No sections. Click &quot;Add section&quot; and then a surface in the model: a wall, a floor or a sloped roof."/>
-                        <ListBox x:Name="SectionList" BorderThickness="0,1,0,0" Padding="0" SelectionChanged="SectionList_SelectionChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox x:Name="SectionList" BorderThickness="0" Padding="0" SelectionChanged="SectionList_SelectionChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <DockPanel Height="30">

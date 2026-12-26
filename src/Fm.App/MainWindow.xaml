@@ -176,7 +176,7 @@
                     <Grid DockPanel.Dock="Top" Height="178" Background="#E9EDF2" ClipToBounds="True">
                         <Path x:Name="NoPicture" Data="{StaticResource IconBuilding}" Stroke="#B9C6D6" StrokeThickness="1.6" Width="30" Height="28" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                        <Button HorizontalAlignment="Right" VerticalAlignment="Top" Width="37" Height="32" Click="ProjectPin_Click" Tag="{Binding}" ToolTip="{Binding PinText}" Focusable="False">
+                        <Button HorizontalAlignment="Right" VerticalAlignment="Top" Width="37" MinWidth="0" Margin="0" Height="32" Click="ProjectPin_Click" Tag="{Binding}" ToolTip="{Binding PinText}" Focusable="False">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
                                     <Border Background="White">
