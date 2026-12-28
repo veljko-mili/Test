@@ -362,6 +362,188 @@ public class MainWindowTests
         enc.Save(fs);
     }
 
+    /// <summary>The wheel zooms to what is under the mouse, without a limit.</summary>
+    private static void TestZoom(MainWindow w)
+    {
+        var mv = w.ModelView;
+        mv.ClearSelection_ForTests();
+        mv.FitSmart();
+        Pump(500);
+        var vp = mv.Viewport;
+        var at = new Point(vp.ActualWidth * 0.42, vp.ActualHeight * 0.5);
+        var hit = mv.PickForTests(at);
+        Assert.NotNull(hit);
+        var cam = (System.Windows.Media.Media3D.ProjectionCamera)vp.Camera;
+        double Away() => (hit!.Point - cam.Position).Length;
+        Point OnScreen() => HelixToolkit.Wpf.Viewport3DHelper.Point3DtoPoint2D(vp.Viewport, hit!.Point);
+        var before = Away();
+        mv.ZoomAt(at, 1);
+        Assert.InRange(Away(), before * 0.75, before * 0.85);
+        mv.ZoomAt(at, 5);
+        Pump(50);
+        Assert.True((OnScreen() - at).Length < 1.5, $"The point under the mouse moved to {OnScreen()} from {at}");
+        mv.ZoomAt(at, -6);
+        Pump(50);
+        Assert.True((OnScreen() - at).Length < 1.5);
+        // On and on: through the surface instead of stopping in front of it
+        var dir = hit!.Point - cam.Position;
+        dir.Normalize();
+        for (int i = 0; i < 60 && System.Windows.Media.Media3D.Vector3D.DotProduct(hit.Point - cam.Position, dir) > 0; i++) mv.ZoomAt(at, 1);
+        Assert.True(System.Windows.Media.Media3D.Vector3D.DotProduct(hit.Point - cam.Position, dir) <= 0, "The zoom stopped in front of the surface");
+        mv.FitSmart();
+        Pump(500);
+        // From above: the point under the mouse stays too
+        mv.PlanViewButton.IsChecked = true;
+        Pump(400);
+        var ortho = (System.Windows.Media.Media3D.OrthographicCamera)vp.Camera;
+        var width = ortho.Width;
+        var ray = HelixToolkit.Wpf.Viewport3DHelper.GetRay(vp.Viewport, at)!.Origin;
+        mv.ZoomAt(at, 3);
+        Pump(50);
+        Assert.True(ortho.Width < width * 0.6);
+        var ray2 = HelixToolkit.Wpf.Viewport3DHelper.GetRay(vp.Viewport, at)!.Origin;
+        Assert.True(Math.Abs(ray.X - ray2.X) + Math.Abs(ray.Y - ray2.Y) < 0.02, $"{ray} -> {ray2}");
+        mv.PlanViewButton.IsChecked = false;
+        Pump(300);
+    }
+
+    /// <summary>A PDF with two A4 pages; the second one has the outline of a building of 200 × 160 mm.</summary>
+    private static void WritePdf(string path)
+    {
+        var pages = new[] { "0 0 0 rg 100 100 50 50 re f",
+            "1 1 1 rg 0 0 842 595 re f 0.1 0.25 0.75 RG 5 w 100 70 566.93 453.54 re S 2 w 100 300 m 666.93 300 l S 380 70 m 380 523.5 l S 0.8 0.1 0.1 RG 100 70 m 666.93 523.54 l S" };
+        var sb = new System.Text.StringBuilder("%PDF-1.4\n");
+        var offsets = new List<int>();
+        void Obj(string body) { offsets.Add(sb.Length); sb.Append($"{offsets.Count} 0 obj\n{body}\nendobj\n"); }
+        Obj("<</Type/Catalog/Pages 2 0 R>>");
+        Obj("<</Type/Pages/Count 2/Kids[3 0 R 5 0 R]>>");
+        for (int i = 0; i < 2; i++)
+        {
+            Obj($"<</Type/Page/Parent 2 0 R/MediaBox[0 0 842 595]/Contents {4 + 2 * i} 0 R>>");
+            Obj($"<</Length {pages[i].Length}>>stream\n{pages[i]}\nendstream");
+        }
+        int xref = sb.Length;
+        sb.Append($"xref\n0 {offsets.Count + 1}\n0000000000 65535 f \n");
+        foreach (var o in offsets) sb.Append($"{o:0000000000} 00000 n \n");
+        sb.Append($"trailer<</Size {offsets.Count + 1}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF");
+        File.WriteAllText(path, sb.ToString(), System.Text.Encoding.ASCII);
+    }
+
+    /// <summary>The floor plan next to 3D, a work order made on it, and a PDF over it.</summary>
+    private static void TestPlanAndOrderForm(MainWindow w, string folder)
+    {
+        var mv = w.ModelView;
+        var vm = w.ViewModel;
+        var model = mv.LoadedModel!;
+        foreach (var d in vm.Db!.GetDrawings()) mv.SetDrawingVisible(d.Id, false);
+        mv.ClearSelection_ForTests();
+        mv.SplitButton.IsChecked = true;
+        PumpUntil(() => mv.IsPlanShown, TimeSpan.FromSeconds(30));
+        Pump(300);
+        var plan = mv.Plan;
+        var data = plan.Data!;
+        Console.WriteLine($"Plan of {data.Level}: {data.Elements.Count} cut, {data.Lower.Count} lower, rooms {string.Join(", ", data.Rooms.Select(r => $"{r.Name} {r.Area:0.0}"))}; bounds {data.Bounds}");
+        Assert.Equal("Erdgeschoss", data.Level);
+        Assert.Contains(data.Elements, e => e.Kind == PlanKind.Wall);
+        Assert.Contains(data.Elements, e => e.Element.IfcType == "IFCDOOR");
+        Assert.InRange(data.Rooms.Count, 4, 9);
+        Assert.All(data.Rooms, r => Assert.InRange(r.Area, 1, 60));
+        Assert.True(plan.ActualWidth > 300);
+        Assert.NotEmpty(mv.ShownPins); // the order that is linked to an element of this level
+        Screenshot((FrameworkElement)w.Content, "40-plan-3d");
+
+        // A place without an element, in a room; then a door
+        int count = vm.AllOrders.Count;
+        mv.StartOrderForm(new WorkOrder());
+        Assert.True(mv.IsChoosingPlace);
+        var room = data.Rooms.OrderByDescending(r => r.Area).First();
+        plan.Click(plan.ToScreen(new Point(room.LabelAt.X + 0.4, room.LabelAt.Y + 0.3)));
+        PumpUntil(() => !mv.IsChoosingPlace, TimeSpan.FromSeconds(10));
+        var form = mv.OrderFormEditor!;
+        Assert.Equal(room.Name, form.Order.Place!.Room);
+        Assert.Equal("Erdgeschoss", form.Order.Place.Level);
+        Assert.Empty(form.Elements);
+        Assert.Equal($"Erdgeschoss, {room.Name}", form.Order.Location);
+        form.Order.Title = "Stain on the ceiling";
+        Assert.True(mv.SaveOrderForm());
+        var stain = vm.AllOrders.Single(o => o.Title == "Stain on the ceiling");
+        Assert.Equal(room.Name, stain.Place!.Room);
+        Assert.Empty(stain.Elements);
+        Assert.Contains(mv.ShownPins, p => p.Order.Id == stain.Id);
+
+        var door = data.Elements.Where(e => e.Element.IfcType == "IFCDOOR").OrderByDescending(e => e.Shape.MaxY).First();
+        mv.StartOrderForm(new WorkOrder { Priority = Priority.High });
+        var box = mv.BoundsOfElement(door.Element.Label);
+        plan.Click(plan.ToScreen(new Point(box.X + box.SizeX / 2, box.Y + box.SizeY / 2)));
+        PumpUntil(() => !mv.IsChoosingPlace, TimeSpan.FromSeconds(10));
+        form = mv.OrderFormEditor!;
+        Assert.Equal(door.Element.GlobalId, Assert.Single(form.Elements).Guid);
+        Assert.Equal(door.Element.DisplayName, form.Order.Equipment);
+        Assert.NotNull(form.Order.Place!.Room);
+        mv.FormTitleBox.Text = "Door does not close";
+        form.Order.Description = "The lower hinge is loose.";
+        Pump(900);
+        Screenshot((FrameworkElement)w.Content, "41-order-form");
+
+        // The same with a click in 3D: the pin moves to what is under the mouse
+        mv.StartOrderForm(new WorkOrder(), form.Order.Clone(), choosePlace: true);
+        var middle = new Point(mv.Viewport.Viewport.ActualWidth / 2, mv.Viewport.Viewport.ActualHeight / 2);
+        var under = mv.PickForTests(middle);
+        Assert.NotNull(under);
+        var click = mv.FormClickedIn3DAsync(middle);
+        PumpUntil(() => click.IsCompleted, TimeSpan.FromSeconds(10));
+        Assert.False(mv.IsChoosingPlace);
+        Assert.True(mv.SaveOrderForm());
+        var doorOrder = vm.AllOrders.Single(o => o.Title == "Door does not close");
+        Assert.NotNull(doorOrder.Place);
+        Assert.False(mv.IsOrderFormOpen);
+        Pump(300);
+
+        // Showing an order brings the plan and the 3D view to it
+        mv.ShowOrder(stain);
+        Pump(900);
+        mv.PlacePinsNow();
+        Assert.Contains(mv.Pins3D.Pins, p => p.Pin.Order.Id == stain.Id);
+        Screenshot((FrameworkElement)w.Content, "42-show-order");
+
+        // A page of a PDF over the plan, aligned with two points
+        var pdf = Path.Combine(folder, "Ground floor.pdf");
+        WritePdf(pdf);
+        var add = mv.AddDrawingAsync(pdf, "Erdgeschoss", page: 1);
+        PumpUntil(() => add.IsCompleted, TimeSpan.FromMinutes(1));
+        var info = add.Result!;
+        Assert.Equal(1, info.Page);
+        Assert.False(info.Aligned);
+        Console.WriteLine($"PDF: scale 1:{info.Scale * 1000:0}, {mv.LastDrawingTimings}");
+        var b = data.Bounds;
+        const double mm = 25.4 / 72;
+        mv.ApplyAlignment(info.Id, Similarity2D.FromTwoPoints((100 * mm, 70 * mm), (666.93 * mm, 70 * mm), (b.Left, b.Top), (b.Right, b.Top)));
+        Pump(300);
+        Assert.Single(plan.Overlays);
+        Assert.True(mv.IsDrawingShown(info.Id));
+        mv.FitSmart();
+        Pump(600);
+        Screenshot((FrameworkElement)w.Content, "43-plan-pdf");
+        var pages = new PdfPageDialog(pdf) { ShowActivated = false };
+        pages.Show();
+        PumpUntil(() => pages.PageList.Items.Count == 2, TimeSpan.FromSeconds(20));
+        Pump(200);
+        Screenshot((FrameworkElement)pages.Content, "44-pdf-pages");
+        pages.Close();
+
+        // Everything as it was
+        mv.RemoveDrawing(info.Id);
+        vm.DeleteOrder(stain);
+        vm.DeleteOrder(doorOrder);
+        Assert.Equal(count, vm.AllOrders.Count);
+        foreach (var d in vm.Db!.GetDrawings()) mv.SetDrawingVisible(d.Id, true);
+        mv.SplitButton.IsChecked = false;
+        mv.ClearSelection_ForTests();
+        Assert.Equal(0, plan.ActualWidth);
+        mv.FitSmart();
+        Pump(500);
+    }
+
     [Fact]
     public void Main_window_dialogs_and_model_work_end_to_end() => RunSta(() =>
     {
@@ -708,6 +890,9 @@ public class MainWindowTests
             var placed = mv.PlaceSectionAt(new Point(view.Width / 2, view.Height / 2));
             Assert.NotNull(placed);
             Assert.False(mv.IsPlacingSection);
+            // The arrows are where the click was
+            Assert.True((mv.ArrowsAt - new Point(view.Width / 2, view.Height / 2)).Length < 2, $"The arrows are at {mv.ArrowsAt}");
+            Assert.Equal("Section 1", placed!.Name);
             var second = mv.SetSection(1, 0.6);
             PumpUntil(() => !mv.IsClipping, TimeSpan.FromMinutes(1));
             Assert.Equal(2, mv.Sections.Count);
@@ -734,10 +919,18 @@ public class MainWindowTests
             second.IsOn = false;
             PumpUntil(() => !mv.IsClipping, TimeSpan.FromMinutes(1));
             Assert.Null(mv.ActiveSection);
+            // The number of a deleted section is free again
+            Assert.Equal("Section 2", second.Name);
+            mv.DeleteSectionForTests(placed);
+            Assert.Equal("Section 1", mv.SetSection(0, 0.5).Name);
+            Assert.Equal("Section 3", mv.SetSection(0, 0.6).Name);
             mv.ClearSections();
             PumpUntil(() => !mv.IsClipping, TimeSpan.FromMinutes(1));
             Assert.Equal(allParts, mv.VisiblePartCount);
             mv.Viewport.Children.Add(mv.DrawingRoot);
+
+            TestZoom(w);
+            TestPlanAndOrderForm(w, folder);
 
             // ---- v0.1.6: walking through the building ----
             Console.WriteLine($"Renderer: {mv.RendererInfo}");

@@ -472,7 +472,7 @@
                                 <TextBlock Style="{StaticResource Muted}" VerticalAlignment="Center"><Run Text="Work order "/><Run Text="{Binding Number, Mode=OneWay}"/></TextBlock>
                             </DockPanel>
                             <UniformGrid DockPanel.Dock="Bottom" Rows="1" Margin="0,14,-10,0">
-                                <Button Content="Show in model" Style="{StaticResource PrimaryButton}" Height="36" Margin="0,0,10,0" MinWidth="0" Padding="4,0" Click="OrderInModel_Click" IsEnabled="{Binding PanelOrder.HasElements}"/>
+                                <Button Content="Show in model" Style="{StaticResource PrimaryButton}" Height="36" Margin="0,0,10,0" MinWidth="0" Padding="4,0" Click="OrderInModel_Click" IsEnabled="{Binding PanelOrder.CanShowInModel}"/>
                                 <Button Content="Edit" Height="36" Margin="0,0,10,0" MinWidth="0" Padding="4,0" Click="EditOrder_Click"/>
                             </UniformGrid>
                             <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,0,-12,0">

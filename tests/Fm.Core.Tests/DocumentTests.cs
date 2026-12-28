@@ -233,6 +233,12 @@ public sealed class DocumentTests : IDisposable
                 ALTER TABLE f4 RENAME TO document_folders;
                 ALTER TABLE work_orders DROP COLUMN Currency;
                 ALTER TABLE models DROP COLUMN Version;
+                ALTER TABLE work_orders DROP COLUMN PlaceX;
+                ALTER TABLE work_orders DROP COLUMN PlaceY;
+                ALTER TABLE work_orders DROP COLUMN PlaceZ;
+                ALTER TABLE work_orders DROP COLUMN PlaceLevel;
+                ALTER TABLE work_orders DROP COLUMN PlaceRoom;
+                ALTER TABLE drawings DROP COLUMN Page;
                 ALTER TABLE model_versions DROP COLUMN Number;
                 PRAGMA user_version = 4;
                 """;

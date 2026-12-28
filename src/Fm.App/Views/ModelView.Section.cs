@@ -50,6 +50,7 @@ public partial class ModelView
         _cutModels.Clear();
         _modelBox = Rect3D.Empty;
         ClearSections();
+        ClearPlans();
     }
 
     // ---------- Levels ----------
@@ -83,6 +84,7 @@ public partial class ModelView
         PlanCutBox.Text = h.ToString("0.00");
         PlaceAllQuads();
         RequestClip();
+        ShowPlan(fit: false);
     }
 
     private void PlanCut_KeyDown(object sender, KeyEventArgs e)

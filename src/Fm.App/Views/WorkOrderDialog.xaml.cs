@@ -17,10 +17,12 @@ public sealed record RepeatChoice(Recurrence Recurrence, string Text, bool IsCus
 public sealed partial class WorkOrderEditor : ObservableObject
 {
     private readonly IReadOnlyList<Person> _people;
+    private readonly MainViewModel _vm;
 
     public WorkOrderEditor(WorkOrder order, MainViewModel vm)
     {
         Order = order;
+        _vm = vm;
         _people = vm.AllPeople;
         KnownLocations = vm.KnownLocations;
         KnownEquipment = vm.KnownEquipment;
@@ -29,7 +31,7 @@ public sealed partial class WorkOrderEditor : ObservableObject
         CurrencyCodes = currencies.Second is { } second ? new[] { currencies.Main, second } : new[] { currencies.Main };
         CurrencyCode = currencies.Of(order);
         Elements = new ObservableCollection<OrderElement>(order.Elements);
-        Elements.CollectionChanged += (_, _) => { OnPropertyChanged(nameof(HasElements)); OnPropertyChanged(nameof(ElementsTitle)); };
+        Elements.CollectionChanged += (_, _) => { OnPropertyChanged(nameof(HasElements)); OnPropertyChanged(nameof(CanShowInModel)); OnPropertyChanged(nameof(ElementsTitle)); };
         var docIds = order.DocumentIds ?? (order.Id == 0 ? new List<long>() : vm.Documents.ForOrder(order.Id).Select(d => d.Id).ToList());
         Documents = new ObservableCollection<DocumentRow>(docIds
             .Select(id => vm.Documents.AllDocuments.FirstOrDefault(d => d.Id == id)).OfType<DocumentInfo>().Select(vm.Documents.Row));
@@ -37,6 +39,11 @@ public sealed partial class WorkOrderEditor : ObservableObject
 
         Companies = new[] { new Option<long?>(null, "(not assigned)") }
             .Concat(vm.Companies.Select(c => new Option<long?>(c.Id, c.Name))).ToList();
+        // One list of companies with their people (the short form next to the model)
+        Assignees = new[] { new Option<(long?, long?)>((null, null), "Not assigned") }
+            .Concat(vm.Companies.SelectMany(c => new[] { new Option<(long?, long?)>((c.Id, null), c.Name) }
+                .Concat(vm.AllPeople.Where(p => p.CompanyId == c.Id && (p.Active || p.Id == order.PersonId))
+                    .Select(p => new Option<(long?, long?)>((c.Id, p.Id), "    " + p.Name))))).ToList();
         _companyId = order.CompanyId;
         _personId = order.PersonId;
         UpdatePeople();
@@ -59,6 +66,7 @@ public sealed partial class WorkOrderEditor : ObservableObject
     public string CurrencyCode { get; set; }
     public ObservableCollection<OrderElement> Elements { get; }
     public bool HasElements => Elements.Count > 0;
+    public bool CanShowInModel => HasElements || Order.Place is not null;
     public ObservableCollection<DocumentRow> Documents { get; }
     public string DocumentsTitle => Documents.Count switch
     {
@@ -87,6 +95,12 @@ public sealed partial class WorkOrderEditor : ObservableObject
     [ObservableProperty] private long? _companyId;
     [ObservableProperty] private long? _personId;
     public bool HasCompany => CompanyId is not null;
+    public IReadOnlyList<Option<(long? Company, long? Person)>> Assignees { get; }
+    public (long? Company, long? Person) Assignee
+    {
+        get => (CompanyId, PersonId);
+        set { CompanyId = value.Company; PersonId = value.Person; OnPropertyChanged(); }
+    }
 
     partial void OnCompanyIdChanged(long? value)
     {
@@ -140,9 +154,50 @@ public sealed partial class WorkOrderEditor : ObservableObject
         ? $"{r}. When this order is marked Done, the next one is created automatically" +
           (Order.DueDate is { } d ? $" (due {Look.Date(r.After(d))})." : ".")
         : "";
+
+    // ----- Place -----
+    public string PlaceTitle => Order.Place?.Text ?? "No place on the floor plan";
+
+    /// <summary>Copies the state of the editor into the order.</summary>
+    public void Apply()
+    {
+        Order.Recurrence = Recurrence ?? Fm.Core.Recurrence.None;
+        Order.Currency = CurrencyCode;
+        Order.CompanyId = CompanyId;
+        Order.PersonId = CompanyId is null ? null : PersonId;
+        Order.Elements = Elements.ToList();
+        Order.DocumentIds = Documents.Select(d => d.Document.Id).ToList();
+    }
+
+    // ----- Documents -----
+    /// <summary>The number the order has (or will get when it is saved).</summary>
+    public int OrderNumber => Order.Number > 0 ? Order.Number : (_vm.AllOrders.Count == 0 ? 0 : _vm.AllOrders.Max(o => o.Number)) + 1;
+
+    /// <summary>Adds documents to the order (saved with the order).</summary>
+    public void AttachDocuments(IEnumerable<DocumentInfo> docs)
+    {
+        foreach (var d in docs)
+            if (Documents.All(x => x.Document.Id != d.Id))
+                Documents.Add(_vm.Documents.Row(_vm.Documents.AllDocuments.FirstOrDefault(x => x.Id == d.Id) ?? d));
+    }
+
+    /// <summary>Copies new files into the "Work orders" folder with the "#N " prefix and attaches them.</summary>
+    public void AttachNewFiles(Window? owner, IEnumerable<string> files)
+    {
+        if (_vm.Documents.Library is not { } lib) return;
+        AttachDocuments(DocumentUi.AddFiles(owner!, _vm, files, lib.WorkOrdersFolder(), $"#{OrderNumber} "));
+    }
+
+    public void ChooseDocuments(Window? owner)
+    {
+        if (_vm.Documents.Library is not { } lib) return;
+        var dlg = new DocumentPickerDialog(_vm, $"Attach documents to work order {OrderNumber}",
+            Documents.Select(d => d.Document.Id), () => lib.WorkOrdersFolder(), $"#{OrderNumber} ", "Attach") { Owner = owner };
+        if (dlg.ShowDialog() == true) AttachDocuments(dlg.Result);
+    }
 }
 
-public enum WorkOrderDialogResult { Cancelled, Saved, Deleted, ShowInModel, PickElements }
+public enum WorkOrderDialogResult { Cancelled, Saved, Deleted, ShowInModel, PickElements, PickPlace }
 
 public partial class WorkOrderDialog : Window
 {
@@ -197,46 +252,13 @@ public partial class WorkOrderDialog : Window
         return true;
     }
 
-    /// <summary>Copies the editor state into the order.</summary>
-    private void Apply()
-    {
-        var o = _editor.Order;
-        o.Recurrence = _editor.Recurrence ?? Fm.Core.Recurrence.None;
-        o.Currency = _editor.CurrencyCode;
-        o.CompanyId = _editor.CompanyId;
-        o.PersonId = _editor.CompanyId is null ? null : _editor.PersonId;
-        o.Elements = _editor.Elements.ToList();
-        o.DocumentIds = _editor.Documents.Select(d => d.Document.Id).ToList();
-    }
+    private void Apply() => _editor.Apply();
 
     // ----- Documents -----
-    /// <summary>The number the order has (or will get when it is saved).</summary>
-    private int OrderNumber => _editor.Order.Number > 0 ? _editor.Order.Number
-        : (_vm.AllOrders.Count == 0 ? 0 : _vm.AllOrders.Max(o => o.Number)) + 1;
-
-    private void AttachDocument_Click(object sender, RoutedEventArgs e)
-    {
-        if (_vm.Documents.Library is not { } lib) return;
-        var dlg = new DocumentPickerDialog(_vm, $"Attach documents to work order {OrderNumber}",
-            _editor.Documents.Select(d => d.Document.Id), () => lib.WorkOrdersFolder(), $"#{OrderNumber} ", "Attach") { Owner = this };
-        if (dlg.ShowDialog() != true) return;
-        AttachDocuments(dlg.Result);
-    }
-
-    /// <summary>Adds documents to the order (saved with the order; also used by tests).</summary>
-    internal void AttachDocuments(IEnumerable<DocumentInfo> docs)
-    {
-        foreach (var d in docs)
-            if (_editor.Documents.All(x => x.Document.Id != d.Id))
-                _editor.Documents.Add(_vm.Documents.Row(_vm.Documents.AllDocuments.FirstOrDefault(x => x.Id == d.Id) ?? d));
-    }
-
-    /// <summary>Copies new files into the "Work orders" folder with the "#N " prefix and attaches them.</summary>
-    internal void AttachNewFiles(IEnumerable<string> files)
-    {
-        if (_vm.Documents.Library is not { } lib) return;
-        AttachDocuments(DocumentUi.AddFiles(this, _vm, files, lib.WorkOrdersFolder(), $"#{OrderNumber} "));
-    }
+    private void AttachDocument_Click(object sender, RoutedEventArgs e) => _editor.ChooseDocuments(this);
+    // For tests
+    internal void AttachDocuments(IEnumerable<DocumentInfo> docs) => _editor.AttachDocuments(docs);
+    internal void AttachNewFiles(IEnumerable<string> files) => _editor.AttachNewFiles(this, files);
 
     private void Documents_DragOver(object sender, DragEventArgs e)
     {
@@ -299,6 +321,14 @@ public partial class WorkOrderDialog : Window
         CommitFocusedField();
         Apply();
         Outcome = WorkOrderDialogResult.PickElements;
+        DialogResult = true;
+    }
+
+    private void PickPlace_Click(object sender, RoutedEventArgs e)
+    {
+        CommitFocusedField();
+        Apply();
+        Outcome = WorkOrderDialogResult.PickPlace;
         DialogResult = true;
     }
 

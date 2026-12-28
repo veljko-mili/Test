@@ -52,13 +52,15 @@ public readonly record struct Similarity2D(double Scale, double Rotation, double
     }
 }
 
-/// <summary>A DWG/DXF floor plan placed in the model view.</summary>
+/// <summary>A floor plan (DWG, DXF or a page of a PDF) placed in the model view.</summary>
 public sealed class DrawingInfo
 {
     public long Id { get; set; }
     public string Name { get; set; } = "";
     /// <summary>File path, relative to the project folder.</summary>
     public string Path { get; set; } = "";
+    /// <summary>The page of a PDF, from 0.</summary>
+    public int Page { get; set; }
     /// <summary>The model level the plan belongs to.</summary>
     public string? Level { get; set; }
     /// <summary>Height of the plan in the model view (metres, model coordinates).</summary>

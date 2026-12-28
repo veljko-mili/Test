@@ -71,7 +71,7 @@
                         ToolTip="Select elements by their Revit / IFC parameters (like a Revit filter)"/>
                 <Border Style="{StaticResource ToolSeparator}"/>
                 <Button x:Name="DrawingsButton" Style="{StaticResource ToolButton}" Content="Drawings" l:Look.Icon="{StaticResource IconDrawings}" Click="Drawings_Click"
-                        ToolTip="DWG / DXF floor plans aligned with the model"/>
+                        ToolTip="DWG, DXF and PDF floor plans aligned with the model"/>
                 <ToggleButton x:Name="SectionButton" Style="{StaticResource ToolToggle}" Content="Section" l:Look.Icon="{StaticResource IconSection}"
                               Checked="SectionButton_Changed" Unchecked="SectionButton_Changed"
                               ToolTip="Click a surface in the model to place a section there (also a sloped one)"/>
@@ -84,6 +84,8 @@
                              ToolTip="Height of the cut above the level (like the cut plane of a Revit view range)"/>
                     <TextBlock Text="m" VerticalAlignment="Center" Margin="5,0,0,0" Style="{StaticResource Muted}"/>
                 </StackPanel>
+                <ToggleButton x:Name="SplitButton" Style="{StaticResource ToolToggle}" Content="Plan + 3D" l:Look.Icon="{StaticResource IconSplit}"
+                              Checked="Split_Changed" Unchecked="Split_Changed" ToolTip="The floor plan next to the 3D view, with the work orders on it"/>
                 <Border Style="{StaticResource ToolSeparator}"/>
                 <ToggleButton x:Name="WalkButton" Style="{StaticResource ToolToggle}" Content="Walk" l:Look.Icon="{StaticResource IconWalk}" Click="WalkButton_Click"
                               ToolTip="Walk through the building as a person (or press Alt with the mouse over the model)"/>
@@ -114,15 +116,15 @@
 
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="270" MinWidth="200"/>
-                <ColumnDefinition Width="4"/>
+                <ColumnDefinition x:Name="TreeColumn" Width="270" MinWidth="200"/>
+                <ColumnDefinition x:Name="TreeSplitter" Width="4"/>
                 <ColumnDefinition Width="*" MinWidth="200"/>
                 <ColumnDefinition Width="4"/>
                 <ColumnDefinition Width="312" MinWidth="280"/>
             </Grid.ColumnDefinitions>
 
             <!-- Element tree -->
-            <DockPanel Grid.Column="0" Background="White">
+            <DockPanel x:Name="TreePanel" Grid.Column="0" Background="White">
                 <TextBlock DockPanel.Dock="Top" Text="Elements" Style="{StaticResource CardTitle}" Margin="16,16,16,10"/>
                 <Border DockPanel.Dock="Top" BorderBrush="{StaticResource PrimaryBrush}" BorderThickness="1" Margin="16,0,16,10" Height="32">
                     <UniformGrid Rows="1">
@@ -185,8 +187,44 @@
             </DockPanel>
             <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="{StaticResource BorderBrush}"/>
 
+            <Grid Grid.Column="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="PlanColumn" Width="0"/>
+                <ColumnDefinition x:Name="PlanSplitter" Width="0"/>
+                <ColumnDefinition x:Name="ViewColumn" Width="*" MinWidth="200"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Floor plan next to the 3D view -->
+            <DockPanel Grid.Column="0" ClipToBounds="True">
+                <Border DockPanel.Dock="Top" Height="38" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1">
+                    <DockPanel Margin="12,0,0,0" LastChildFill="False">
+                        <TextBlock Text="Plan" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <ComboBox x:Name="SplitLevelBox" Width="142" Height="27" VerticalAlignment="Center" SelectionChanged="SplitLevel_Changed" ToolTip="Level of the plan"/>
+                        <CheckBox x:Name="PlanDrawingsBox" DockPanel.Dock="Right" Content="Drawings" IsChecked="True" Style="{StaticResource ViewBox}" Checked="PlanDrawings_Changed" Unchecked="PlanDrawings_Changed"
+                                  ToolTip="Show the DWG, DXF and PDF plans of this level over it (add them in the Drawings tab)"/>
+                        <CheckBox x:Name="PlanRoomsBox" DockPanel.Dock="Right" Content="Rooms" IsChecked="True" Style="{StaticResource ViewBox}" Checked="PlanRooms_Changed" Unchecked="PlanRooms_Changed"
+                                  ToolTip="Names and areas of the rooms"/>
+                    </DockPanel>
+                </Border>
+                <Grid>
+                    <v:FloorPlan x:Name="Plan"/>
+                    <TextBlock x:Name="PlanEmpty" Visibility="Collapsed" Text="Nothing of the model is on this level." Style="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                    <TextBlock x:Name="PlanBusy" Visibility="Collapsed" Text="Drawing the plan…" Style="{StaticResource Muted}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12" IsHitTestVisible="False"/>
+                    <TextBlock x:Name="PlanHint" Text="Drag: move · Wheel: zoom · Click: select" Style="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"
+                               HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="14,0,14,12" IsHitTestVisible="False"/>
+                </Grid>
+            </DockPanel>
+            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="{StaticResource BorderBrush}"/>
+
             <!-- 3D view -->
             <DockPanel Grid.Column="2">
+            <Border x:Name="SplitHeader" DockPanel.Dock="Top" Visibility="Collapsed" Height="38" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1">
+                <DockPanel Margin="12,0,0,0">
+                    <CheckBox x:Name="FollowBox" DockPanel.Dock="Right" Content="Follow the plan" IsChecked="True" Style="{StaticResource ViewBox}"
+                              ToolTip="A click on the plan brings the 3D view into that room"/>
+                    <TextBlock Text="3D" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </DockPanel>
+            </Border>
             <Grid>
                 <!-- The model, drawn by the graphics card; the WPF view on top of it has the camera and the mouse -->
                 <dx:Viewport3DX x:Name="DxView" BackgroundColor="#E9EDF2" IsHitTestVisible="False" Focusable="False"
@@ -228,12 +266,14 @@
                     </StackPanel>
                 </Border>
                 <Canvas x:Name="SectionOverlay" ClipToBounds="True"/>
+                <v:PinLayer x:Name="Pins3D"/>
                 <v:ViewCube x:Name="Cube" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,10,24"/>
                 <Canvas x:Name="SelectOverlay" IsHitTestVisible="False">
                     <Rectangle x:Name="SelectBox" Visibility="Collapsed" Stroke="#2F80FF" StrokeThickness="1" Fill="#1A2F80FF"/>
                 </Canvas>
             </Grid>
             </DockPanel>
+            </Grid>
             <GridSplitter Grid.Column="3" HorizontalAlignment="Stretch" Background="{StaticResource BorderBrush}"/>
 
             <!-- Right panel: properties of the selection, models, sections, drawings -->
@@ -271,8 +311,12 @@
                                 </ItemsControl>
                             </StackPanel>
 
-                            <TextBlock x:Name="NoSelectionText" Style="{StaticResource Muted}" TextWrapping="Wrap"
-                                       Text="Click an element in the model or in the tree. Ctrl+click or the tree check boxes select several elements."/>
+                            <StackPanel x:Name="NoSelectionPanel">
+                                <Button Content="+ New work order" Style="{StaticResource AccentButton}" FontSize="13" Height="38" Padding="4,0" Margin="0,0,0,14" Click="NewOrderHere_Click"
+                                        ToolTip="Opens the floor plan; then click where the work is"/>
+                                <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap"
+                                           Text="Click an element in the model or in the tree. Ctrl+click or the tree check boxes select several elements."/>
+                            </StackPanel>
                             <StackPanel x:Name="SelectionPanel" Visibility="Collapsed">
                                 <TextBlock x:Name="ElName" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="ElSub" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
@@ -493,10 +537,10 @@
                 <TabItem x:Name="DrawingsTab" Header="Drawings">
                     <Border x:Name="DrawingsPanel" TextElement.Foreground="{StaticResource TextBrush}" TextElement.FontWeight="Normal" TextElement.FontSize="13" Background="White">
                     <DockPanel Margin="16">
-                        <Button DockPanel.Dock="Top" Content="+ Add DWG / DXF plan…" Style="{StaticResource AccentButton}" FontSize="13" Height="38" Margin="0,0,0,12" Click="AddDrawing_Click"/>
+                        <Button DockPanel.Dock="Top" Content="+ Add plan (DWG, DXF, PDF)…" Style="{StaticResource AccentButton}" FontSize="13" Height="38" Margin="0,0,0,12" Click="AddDrawing_Click"/>
                         <TextBlock x:Name="NoDrawingsText" DockPanel.Dock="Top" TextWrapping="Wrap" Style="{StaticResource Muted}" Margin="0,0,0,8"
-                                   Text="Add a floor plan from AutoCAD, assign it to a level and align it with the model by clicking two matching points (e.g. two building corners)."/>
-                        <ListBox x:Name="DrawingList" DockPanel.Dock="Top" MaxHeight="150" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                   Text="Add a floor plan from AutoCAD or a PDF, assign it to a level and align it with the model by clicking two matching points (e.g. two building corners)."/>
+                        <ListBox x:Name="DrawingList" Visibility="Collapsed" DockPanel.Dock="Top" MaxHeight="150" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                  SelectionChanged="DrawingList_SelectionChanged">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
@@ -567,6 +611,92 @@
                     </Border>
                 </TabItem>
             </TabControl>
+
+            <!-- A new work order, made on the plan and in 3D; it covers the right panel while it is open -->
+            <Border x:Name="OrderForm" Grid.Column="4" Visibility="Collapsed" Background="White">
+                <DockPanel Margin="16,14,16,16">
+                    <DockPanel DockPanel.Dock="Top">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource CrossButton}" Click="FormCancel_Click" ToolTip="Close without saving"/>
+                        <TextBlock x:Name="FormTitle" FontSize="18" FontWeight="SemiBold" Text="New work order"/>
+                    </DockPanel>
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                        <Button x:Name="FormSave" Content="Create work order" Style="{StaticResource AccentButton}" FontSize="13" Height="38" Padding="4,0" Click="FormSave_Click"/>
+                        <Grid Margin="0,8,0,0" Height="32">
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="86"/></Grid.ColumnDefinitions>
+                            <Button Content="All fields…" Padding="4,0" Click="FormAllFields_Click" ToolTip="Repeating, cost, notes and the rest"/>
+                            <Button Grid.Column="1" Content="Cancel" Padding="4,0" Margin="0" Click="FormCancel_Click"/>
+                        </Grid>
+                    </StackPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,0,-12,0">
+                        <StackPanel Margin="0,0,12,0">
+                            <TextBlock Text="Place" Style="{StaticResource FieldLabel}"/>
+                            <Border Background="{StaticResource SelectedBrush}" Padding="12,9">
+                                <StackPanel>
+                                    <TextBlock x:Name="NoPlaceText" Text="Click the place on the plan or in 3D." TextWrapping="Wrap" Foreground="#8A4A0C"/>
+                                    <TextBlock x:Name="PlaceText" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <ItemsControl ItemsSource="{Binding Elements}" Focusable="False" MaxHeight="120">
+                                        <ItemsControl.Template>
+                                            <ControlTemplate TargetType="ItemsControl"><ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer></ControlTemplate>
+                                        </ItemsControl.Template>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Margin="0,2,0,0">
+                                                    <Button DockPanel.Dock="Right" Style="{StaticResource CrossButton}" ToolTip="Take this element off the order" Click="FormRemoveElement_Click" Tag="{Binding}"/>
+                                                    <TextBlock Text="{Binding Name}" Foreground="#8A4A0C" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+                            <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
+                                <Button x:Name="MovePinButton" Content="Move the pin" Style="{StaticResource LinkButton}" Padding="0" Margin="0,0,16,0" Click="MovePin_Click"/>
+                                <Button x:Name="MoreElementsButton" Content="+ More elements" Style="{StaticResource LinkButton}" Padding="0" Click="MoreElements_Click"/>
+                            </StackPanel>
+                            <TextBlock Text="Title *" Style="{StaticResource FieldLabel}"/>
+                            <TextBox x:Name="FormTitleBox" Text="{Binding Order.Title, UpdateSourceTrigger=PropertyChanged}"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="Type" Style="{StaticResource FieldLabel}"/>
+                                    <ComboBox ItemsSource="{Binding Types}" SelectedValuePath="Value" SelectedValue="{Binding Order.Type}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="Priority" Style="{StaticResource FieldLabel}"/>
+                                    <ComboBox ItemsSource="{Binding Priorities}" SelectedValuePath="Value" SelectedValue="{Binding Order.Priority}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Row="1">
+                                    <TextBlock Text="Due" Style="{StaticResource FieldLabel}"/>
+                                    <DatePicker SelectedDate="{Binding Order.DueDate}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Row="1" Grid.Column="2">
+                                    <TextBlock Text="Assigned to" Style="{StaticResource FieldLabel}"/>
+                                    <ComboBox ItemsSource="{Binding Assignees}" SelectedValuePath="Value" SelectedValue="{Binding Assignee}"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Text="Description" Style="{StaticResource FieldLabel}"/>
+                            <TextBox Text="{Binding Order.Description}" AcceptsReturn="True" TextWrapping="Wrap" Height="74" VerticalScrollBarVisibility="Auto"/>
+                            <TextBlock Text="Photos and documents" Style="{StaticResource FieldLabel}"/>
+                            <ItemsControl ItemsSource="{Binding Documents}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,0,0,5">
+                                            <Button DockPanel.Dock="Right" Style="{StaticResource CrossButton}" ToolTip="Detach (the document stays in the project)" Click="FormRemoveDocument_Click" Tag="{Binding}"/>
+                                            <Label DockPanel.Dock="Left" Style="{StaticResource FileTag}" Margin="0,0,8,0"/>
+                                            <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Grid Height="46" Background="Transparent" AllowDrop="True" DragOver="FormDocuments_DragOver" Drop="FormDocuments_Drop" MouseLeftButtonUp="FormAttach_Click" Cursor="Hand">
+                                <Rectangle Stroke="{StaticResource InputBorderBrush}" StrokeThickness="1.5" StrokeDashArray="4 3"/>
+                                <TextBlock Text="Drop files here or click" Style="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
         </Grid>
     </DockPanel>
 </UserControl>

@@ -73,6 +73,8 @@ public partial class ModelView
         return best;
     }
 
+    internal ModelHit? PickForTests(Point screen) => Pick(screen);
+
     /// <summary>The element (label) under a point of the 3D view.</summary>
     private int? PickLabel(Point screen) =>
         Pick(screen) is { } hit && _labelByModel.TryGetValue(hit.Part, out var label) ? label : null;

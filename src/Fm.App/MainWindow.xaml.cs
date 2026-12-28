@@ -24,7 +24,11 @@ public partial class MainWindow : Window
         VersionText.Text = "v" + typeof(MainWindow).Assembly.GetName().Version?.ToString(3);
         ModelView.Attach(_vm);
         ModelView.OpenOrderRequested += o => EditOrder(o);
-        ModelView.NewOrderRequested += o => EditOrder(o);
+        ModelView.NewOrderRequested += (order, draft) =>
+        {
+            // Cancel goes back to the short form with what was filled in there
+            if (!EditOrder(order, draft) && draft is not null) ModelView.StartOrderForm(order, draft);
+        };
         ModelView.OpenDocumentRequested += ShowDocument;
         DocumentsView.ModelSelection = () => ModelView.SelectedOrderElements();
         DocumentsView.ShowInModelRequested += ShowInModel;
@@ -365,16 +369,17 @@ public partial class MainWindow : Window
 
     private void OrderInModel_Click(object sender, RoutedEventArgs e)
     {
-        if (SelectedOrderRow?.Order is { Elements.Count: > 0 } o) ShowInModel(o.Elements.Select(x => x.Guid));
+        if (SelectedOrderRow is { CanShowInModel: true } r) ShowOrderInModel(r.Order);
         else Ui.Show(this, "The selected order is not linked to any model element.", "Model", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     /// <summary>Opens the order form. <paramref name="original"/> is the saved order (or a new one).</summary>
-    internal void EditOrder(WorkOrder original, WorkOrder? draft = null)
+    /// <returns>False when the form was cancelled.</returns>
+    internal bool EditOrder(WorkOrder original, WorkOrder? draft = null)
     {
-        if (_vm.Db is null) return;
+        if (_vm.Db is null) return false;
         var dlg = new WorkOrderDialog(original, draft, _vm) { Owner = this };
-        if (dlg.ShowDialog() != true) return;
+        if (dlg.ShowDialog() != true) return false;
         try
         {
             switch (dlg.Outcome)
@@ -386,10 +391,13 @@ public partial class MainWindow : Window
                     _vm.DeleteOrder(original);
                     break;
                 case WorkOrderDialogResult.ShowInModel:
-                    ShowInModel(dlg.Result.Elements.Select(x => x.Guid));
+                    ShowOrderInModel(dlg.Result);
                     break;
                 case WorkOrderDialogResult.PickElements:
                     PickElements(original, dlg.Result);
+                    break;
+                case WorkOrderDialogResult.PickPlace:
+                    PickPlace(original, dlg.Result);
                     break;
             }
         }
@@ -397,6 +405,24 @@ public partial class MainWindow : Window
         {
             Ui.Show(this, ex.Message, "Work order", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+        return true;
+    }
+
+    /// <summary>Switches to the floor plan and the model to choose where the work is.</summary>
+    private async void PickPlace(WorkOrder original, WorkOrder draft)
+    {
+        Tabs.SelectedItem = ModelTab;
+        await ModelView.EnsureLoadedAsync();
+        if (ModelView.StartOrderForm(original, draft, choosePlace: true)) return;
+        Ui.Show(this, "No model is loaded, so a place cannot be chosen.", "Work order", MessageBoxButton.OK, MessageBoxImage.Information);
+        EditOrder(original, draft);
+    }
+
+    private async void ShowOrderInModel(WorkOrder order)
+    {
+        Tabs.SelectedItem = ModelTab;
+        await ModelView.EnsureLoadedAsync();
+        ModelView.ShowOrder(order);
     }
 
     /// <summary>Switches to the model so the user can pick elements, then returns to the order form.</summary>

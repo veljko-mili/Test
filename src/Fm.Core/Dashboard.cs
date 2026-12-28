@@ -86,7 +86,7 @@ public static class Dashboard
         if (string.IsNullOrWhiteSpace(search)) return true;
         var q = search.Trim();
         return o.Number.ToString().Contains(q)
-            || new[] { o.Title, o.Description, o.Location, o.Equipment, o.CompanyName, o.PersonName, o.Note }
+            || new[] { o.Title, o.Description, o.Location, o.PlaceLevel, o.PlaceRoom, o.Equipment, o.CompanyName, o.PersonName, o.Note }
                 .Concat(o.Elements.SelectMany(e => new[] { e.Name, e.FmCode }))
                 .Any(s => s?.Contains(q, StringComparison.CurrentCultureIgnoreCase) == true);
     }

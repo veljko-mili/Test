@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
+using Fm.Core;
 using Fm.Ifc;
 using HelixToolkit.Wpf;
 
@@ -37,7 +38,10 @@ public partial class ModelView
         {
             _rightDown = e.GetPosition(Viewport);
             if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) PivotAtMouse(e.GetPosition(Viewport.Viewport)); // Shift + right drag rotates too
+            else PanDepthAtMouse(e.GetPosition(Viewport.Viewport));
         };
+        Viewport.PreviewMouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle) PanDepthAtMouse(e.GetPosition(Viewport.Viewport)); };
+        Viewport.PreviewMouseWheel += Viewport_Wheel;
         Viewport.PreviewMouseRightButtonUp += Viewport_RightUp;
     }
 
@@ -46,7 +50,7 @@ public partial class ModelView
     /// <summary>Shift + left button starts a selection box. Returns true when the press was used.</summary>
     private bool BoxMouseDown(MouseButtonEventArgs e)
     {
-        if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) || _model is null || IsAligning || SectionButton.IsChecked == true) return false;
+        if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) || _model is null || IsAligning || IsOrderFormOpen || SectionButton.IsChecked == true) return false;
         _boxStart = e.GetPosition(SelectOverlay);
         UpdateBox(_boxStart.Value);
         SelectBox.Visibility = Visibility.Visible;
@@ -186,15 +190,22 @@ public partial class ModelView
         if ((e.GetPosition(Viewport) - down).Length > 4 || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) return; // it was a pan / rotation
         if (_model is null) return;
         var hit = HitTest(e.GetPosition(Viewport.Viewport));
+        if (IsOrderFormOpen) return;
+        var place = Pick(e.GetPosition(Viewport.Viewport));
         if (hit is { } l && !_selection.Contains(l)) SelectOnly(l);
         // Opened after Helix has finished handling the button
-        Dispatcher.BeginInvoke(() => BuildContextMenu().IsOpen = true, System.Windows.Threading.DispatcherPriority.Input);
+        Dispatcher.BeginInvoke(() => BuildContextMenu(place).IsOpen = true, System.Windows.Threading.DispatcherPriority.Input);
     }
 
-    internal ContextMenu BuildContextMenu()
+    internal ContextMenu BuildContextMenu(ModelHit? place = null)
     {
         var menu = new ContextMenu { PlacementTarget = Viewport, Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint };
         bool any = _selection.Count > 0;
+        if (place is not null && !IsPicking)
+        {
+            menu.Items.Add(Item("New work order here…", null, true, () => NewOrderAt(place)));
+            menu.Items.Add(new Separator());
+        }
         menu.Items.Add(Item("Hide", "H", any, HideSelected));
         menu.Items.Add(Item("Isolate", "I", any, IsolateSelected));
         menu.Items.Add(Item(_hidden.Count > 0 ? $"Show all ({_hidden.Count} hidden)" : "Show all", null, _hidden.Count > 0, ShowAllElements));
@@ -216,6 +227,15 @@ public partial class ModelView
             mi.Click += (_, _) => action();
             return mi;
         }
+    }
+
+    private async void NewOrderAt(ModelHit hit)
+    {
+        var el = _labelByModel.TryGetValue(hit.Part, out var label) ? _model?.Find(label) : null;
+        StartOrderForm(new WorkOrder());
+        var n = hit.Normal;
+        if (Viewport.Camera is ProjectionCamera cam && Vector3D.DotProduct(n, cam.LookDirection) > 0) n = -n;
+        await PutPinAsync(hit.Point, LevelOf(el, hit.Point.Z), el, look: false, inFront: hit.Point + n * 0.15);
     }
 
     internal void HideSelected()

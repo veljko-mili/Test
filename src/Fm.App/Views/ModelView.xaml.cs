@@ -65,8 +65,8 @@ public partial class ModelView : UserControl
 
     /// <summary>The user clicked an existing order of the element.</summary>
     public event Action<WorkOrder>? OpenOrderRequested;
-    /// <summary>A new order, filled in from the selected element(s).</summary>
-    public event Action<WorkOrder>? NewOrderRequested;
+    /// <summary>The full order form is wanted: the saved (or new) order and what is already filled in.</summary>
+    public event Action<WorkOrder, WorkOrder?>? NewOrderRequested;
     /// <summary>Asks the main window to show a document on the Documentation tab.</summary>
     public event Action<DocumentInfo>? OpenDocumentRequested;
 
@@ -91,6 +91,7 @@ public partial class ModelView : UserControl
         InitMouse();
         InitEdges();
         InitViewCube();
+        InitPlan();
     }
 
     public void Attach(MainViewModel vm)
@@ -507,6 +508,12 @@ public partial class ModelView : UserControl
                 _pendingGuids = null;
                 SelectByGuids(pending);
             }
+            if (IsSplit) { FillSplitLevels(); ShowPlan(fit: true); }
+            if (_pendingOrder is { } order)
+            {
+                _pendingOrder = null;
+                ShowOrder(order);
+            }
         }
         catch (OperationCanceledException) { if (!ReferenceEquals(_files, loaded)) DisposeLoaded(); }
         catch (Exception ex)
@@ -664,7 +671,7 @@ public partial class ModelView : UserControl
     /// <summary>On a narrow window the texts under the icons go away.</summary>
     private void Toolbar_SizeChanged(object sender, SizeChangedEventArgs e) => FitToolbar();
 
-    private void FitToolbar() => Look.SetCompact(Toolbar, Toolbar.ActualWidth < (PlanBar.Visibility == Visibility.Visible ? 1330 : 1070));
+    private void FitToolbar() => Look.SetCompact(Toolbar, Toolbar.ActualWidth < (PlanBar.Visibility == Visibility.Visible ? 1220 : 1130));
 
     private void RightTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -779,7 +786,10 @@ public partial class ModelView : UserControl
         var up = e.GetPosition(Viewport);
         if ((up - down).Length > 4) return; // it was a rotation, not a click
         if (SectionClick(e.GetPosition(Viewport.Viewport))) return;
-        var hit = HitTest(e.GetPosition(Viewport.Viewport));
+        if (_form is not null) { _ = FormClickedIn3DAsync(e.GetPosition(Viewport.Viewport)); return; }
+        var pick = Pick(e.GetPosition(Viewport.Viewport));
+        int? hit = pick is not null && _labelByModel.TryGetValue(pick.Part, out var under) ? under : null;
+        _lastPick = pick is not null && hit is { } picked ? (picked, pick.Point) : null;
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) || IsPicking)
         {
             if (hit is { } l) Toggle(l);
@@ -788,6 +798,9 @@ public partial class ModelView : UserControl
         else ClearSelection();
         if (hit is not null && !IsAligning) RightTabs.SelectedItem = PropertiesTab;
     }
+
+    /// <summary>The element that was clicked last, and where on it (the pin of a new order goes there).</summary>
+    private (int Label, Point3D Point)? _lastPick;
 
     /// <summary>The element under a point of the 3D view (see ModelView.Picking.cs).</summary>
     private int? HitTest(Point p) => PickLabel(p);
@@ -837,6 +850,11 @@ public partial class ModelView : UserControl
         ShowSelection();
         UpdatePickBanner();
         UpdateRotationPoint();
+        if (IsSplit)
+        {
+            if (_form is null && _focused is { } f && _model?.Find(f) is { } el) SetSplitLevel(LevelOf(el, BoundsOf(new[] { f }).Z));
+            SyncPlanChosen();
+        }
     }
 
     /// <summary>Bounds of elements (all shown parts).</summary>
@@ -971,6 +989,7 @@ public partial class ModelView : UserControl
     {
         Recolor();
         ShowSelection();
+        RefreshPins();
     }
 
     // ---------- Properties panel ----------
@@ -1000,7 +1019,7 @@ public partial class ModelView : UserControl
         var el = _selection.Count > 1 ? null : Focused;
         if (el is null || _model is null)
         {
-            NoSelectionText.Visibility = _selection.Count > 1 ? Visibility.Collapsed : Visibility.Visible;
+            NoSelectionPanel.Visibility = _selection.Count > 1 ? Visibility.Collapsed : Visibility.Visible;
             SelectionPanel.Visibility = Visibility.Collapsed;
             PropertyGroups.ItemsSource = null;
             _shownGroups = Array.Empty<PropertyGroup>();
@@ -1009,7 +1028,7 @@ public partial class ModelView : UserControl
             return;
         }
 
-        NoSelectionText.Visibility = Visibility.Collapsed;
+        NoSelectionPanel.Visibility = Visibility.Collapsed;
         SelectionPanel.Visibility = Visibility.Visible;
         SingleButtons.Visibility = IsPicking ? Visibility.Collapsed : Visibility.Visible;
         NoRevitNote.Visibility = SummaryOf(el.Label) is { HasRevitParameters: false } ? Visibility.Visible : Visibility.Collapsed;
@@ -1073,7 +1092,7 @@ public partial class ModelView : UserControl
     private void NewOrder_Click(object sender, RoutedEventArgs e)
     {
         if (Focused is not { } el) return;
-        NewOrderRequested?.Invoke(new WorkOrder
+        StartOrderForm(new WorkOrder
         {
             Type = WorkOrderType.Fault,
             Location = el.Storey,
@@ -1087,7 +1106,7 @@ public partial class ModelView : UserControl
         var elements = SelectedOrderElements();
         if (elements.Count == 0 || _model is null) return;
         var levels = _selection.Select(l => _model.Find(l)?.Storey).Where(s => s is not null).Distinct().ToList();
-        NewOrderRequested?.Invoke(new WorkOrder
+        StartOrderForm(new WorkOrder
         {
             Type = WorkOrderType.Preventive,
             Location = levels.Count == 1 ? levels[0] : null,
@@ -1306,6 +1325,7 @@ public partial class ModelView : UserControl
     /// </summary>
     public void StartPicking(WorkOrder draft, Action<List<OrderElement>?> done)
     {
+        if (IsOrderFormOpen) CloseOrderForm();
         _pickDone = done;
         _pickDraft = draft;
         // Start from the elements the order already has

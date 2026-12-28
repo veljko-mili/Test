@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ACadSharp" Version="3.8.67" />
+    <PackageReference Include="Docnet.Core" Version="2.6.0" />
   </ItemGroup>
 </Project>

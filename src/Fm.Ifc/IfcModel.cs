@@ -16,6 +16,8 @@ public sealed class ElementInfo
     public required string Category { get; init; }
     public string? Storey { get; set; }
     public string? Tag { get; init; }
+    /// <summary>The name of a room (IFC keeps the number in Name and the name in LongName); null for other elements.</summary>
+    public string? RoomName { get; init; }
 
     public string DisplayName => string.IsNullOrWhiteSpace(Name) ? IfcType : Name;
     public string LongName => $"{DisplayName} ({Category})";
@@ -141,6 +143,7 @@ public sealed class IfcModel : IDisposable
         IfcType = p.ExpressType.ExpressNameUpper,
         Category = Categories.Of(p.ExpressType.ExpressNameUpper, flowTypes is null ? TypeOf(p) : flowTypes.GetValueOrDefault(p.EntityLabel)),
         Tag = (p as IIfcElement)?.Tag?.ToString(),
+        RoomName = p is IIfcSpace s ? new[] { s.LongName?.ToString(), s.Name?.ToString() }.FirstOrDefault(n => !string.IsNullOrWhiteSpace(n)) : null,
     };
 
     /// <summary>

@@ -39,6 +39,7 @@
     <Geometry x:Key="IconSelect">M3 4H17L12 10V16L8 14V10Z</Geometry>
     <Geometry x:Key="IconDrawings">M3 17V3L17 17Z M7 13V11L9 13Z</Geometry>
     <Geometry x:Key="IconSection">M3 10H17 M5 7V3H15V7 M5 13V17H15V13 M10 7V8.6 M10 11.4V13</Geometry>
+    <Geometry x:Key="IconSplit">M2 3H18V17H2Z M10 3V17 M2 9H7 M14 7.5L16.3 8.8V11.4L14 12.7L11.8 11.4V8.8Z</Geometry>
     <Geometry x:Key="IconPlan">M3 3H17V17H3Z M3 9H10 M10 3V12 M10 15V17</Geometry>
     <Geometry x:Key="IconWalk">M9.4 3.5A1.6 1.6 0 1 1 12.6 3.5A1.6 1.6 0 1 1 9.4 3.5Z M10 7L8 12L5 17 M9 12L12 14L13 18 M10 7L6 9V12 M10 7L13 10H15</Geometry>
     <Geometry x:Key="IconGhost">M4 17V9A6 6 0 0 1 16 9V17L13 15L10 17L7 15Z M8 9V10 M12 9V10</Geometry>
@@ -174,6 +175,9 @@
         <Setter Property="MinWidth" Value="0"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
+        <Style.Triggers>
+            <Trigger Property="l:Look.IsActive" Value="True"><Setter Property="Foreground" Value="{StaticResource OrangeBrush}"/></Trigger>
+        </Style.Triggers>
     </Style>
     <!-- ✕ -->
     <Style x:Key="CrossButton" TargetType="Button" BasedOn="{StaticResource LinkButton}">

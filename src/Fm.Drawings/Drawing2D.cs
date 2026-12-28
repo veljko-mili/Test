@@ -15,7 +15,10 @@ public sealed class Polyline2
     public int PointCount => Points.Length / 2;
 }
 
-/// <summary>The 2D line work of a DWG/DXF floor plan (text and hatches are not included).</summary>
+/// <summary>A plan that is a picture (a PDF page): pixels as blue, green, red, alpha, from the top row down.</summary>
+public sealed record PlanImage(int Width, int Height, byte[] Bgra);
+
+/// <summary>The 2D line work of a DWG/DXF floor plan (text and hatches are not included), or the picture of a PDF page.</summary>
 public sealed class Drawing2D
 {
     public required IReadOnlyList<DrawingLayer> Layers { get; init; }
@@ -23,6 +26,8 @@ public sealed class Drawing2D
     /// <summary>Metres per drawing unit, from the drawing header (0 if the drawing has no units).</summary>
     public double MetersPerUnit { get; init; }
     public string UnitsName { get; init; } = "";
+    /// <summary>The picture of a PDF page; it fills the bounds (null for a CAD drawing).</summary>
+    public PlanImage? Image { get; init; }
 
     public double MinX { get; private set; }
     public double MinY { get; private set; }
@@ -30,7 +35,17 @@ public sealed class Drawing2D
     public double MaxY { get; private set; }
     public double Width => MaxX - MinX;
     public double Height => MaxY - MinY;
-    public bool IsEmpty => Lines.Count == 0;
+    public bool IsEmpty => Lines.Count == 0 && Image is null;
+
+    /// <summary>A PDF page: the paper size in millimetres, and its picture.</summary>
+    public static Drawing2D FromImage(PlanImage image, double width, double height) => new()
+    {
+        Layers = Array.Empty<DrawingLayer>(),
+        Lines = Array.Empty<Polyline2>(),
+        Image = image,
+        MaxX = width,
+        MaxY = height,
+    };
 
     /// <summary>Computes the bounds, ignoring far-away stray points (e.g. a forgotten object 10 km away).</summary>
     public void ComputeBounds()

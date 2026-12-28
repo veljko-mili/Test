@@ -68,6 +68,16 @@ public sealed class OrderElement
     public OrderElement Clone() => (OrderElement)MemberwiseClone();
 }
 
+/// <summary>
+/// Where the work is: a point in the model (metres, the coordinates of the IFC files), with its level and room.
+/// An order can have a place without any element (e.g. a stain on a ceiling).
+/// </summary>
+public sealed record OrderPlace(double X, double Y, double Z, string? Level, string? Room)
+{
+    /// <summary>"Entrance · Ground floor"</summary>
+    public string Text => string.Join(" · ", new[] { Room, Level }.Where(t => !string.IsNullOrWhiteSpace(t))) is { Length: > 0 } t ? t : "A place in the model";
+}
+
 /// <summary>A work order: a fault report, a preventive task or other work.</summary>
 public class WorkOrder
 {
@@ -102,6 +112,20 @@ public class WorkOrder
     public string? PersonName { get; set; }
 
     public List<OrderElement> Elements { get; set; } = new();
+
+    // How the place is stored (see Place)
+    public double? PlaceX { get; set; }
+    public double? PlaceY { get; set; }
+    public double? PlaceZ { get; set; }
+    public string? PlaceLevel { get; set; }
+    public string? PlaceRoom { get; set; }
+
+    /// <summary>The place of the work on the floor plan and in 3D; null when none was chosen.</summary>
+    public OrderPlace? Place
+    {
+        get => PlaceX is { } x && PlaceY is { } y && PlaceZ is { } z ? new OrderPlace(x, y, z, PlaceLevel, PlaceRoom) : null;
+        set => (PlaceX, PlaceY, PlaceZ, PlaceLevel, PlaceRoom) = (value?.X, value?.Y, value?.Z, value?.Level, value?.Room);
+    }
 
     /// <summary>Attached documents to save with the order; null = leave the attachments as they are.</summary>
     public List<long>? DocumentIds { get; set; }

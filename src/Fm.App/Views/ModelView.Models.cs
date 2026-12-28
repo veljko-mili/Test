@@ -183,7 +183,7 @@ public partial class ModelView
             var area = Viewport.TransformToAncestor(top).TransformBounds(ThumbnailArea());
             var full = new System.Windows.Media.Imaging.RenderTargetBitmap((int)top.ActualWidth, (int)top.ActualHeight, 96, 96, PixelFormats.Pbgra32);
             // Only the model: without the grid lines and everything that lies over the view
-            var over = new FrameworkElement[] { Cube, HintText, SectionOverlay, StatsPanel, WalkBanner, SelectOverlay };
+            var over = new FrameworkElement[] { Cube, HintText, SectionOverlay, StatsPanel, WalkBanner, SelectOverlay, Pins3D };
             var opacity = over.Select(x => x.Opacity).ToList();
             bool grids = _root.Children.Remove(_grids);
             if (grids) SyncDisplayLayers();

@@ -15,13 +15,15 @@ public sealed partial class SectionPlane : ObservableObject
     [ObservableProperty] private string _name = "";
     [ObservableProperty] private bool _isOn = true;
 
+    /// <summary>Where it was clicked on the model; the arrows are there, also after the section is moved.</summary>
     public Point3D Origin { get; set; }
+    /// <summary>The number in its first name; free again when the section is deleted.</summary>
+    public int Number { get; init; }
     /// <summary>Unit normal; the part of the model on this side is cut away.</summary>
     public Vector3D Normal { get; set; }
 
     internal ModelVisual3D Visual { get; } = new();
     internal Point3D[] Outline = Array.Empty<Point3D>();
-    internal Point3D Center;
 
     internal event Action<SectionPlane>? OnOffChanged;
     partial void OnIsOnChanged(bool value) => OnOffChanged?.Invoke(this);
@@ -40,7 +42,6 @@ public partial class ModelView
 
     private readonly ObservableCollection<SectionPlane> _sections = new();
     private SectionPlane? _activeSection;
-    private int _sectionNumber;
     private bool _syncingSectionList;
 
     // Dragging an arrow
@@ -76,7 +77,9 @@ public partial class ModelView
     internal SectionPlane AddSection(Point3D origin, Vector3D normal)
     {
         normal.Normalize();
-        var sec = new SectionPlane { Name = $"Section {++_sectionNumber}", Origin = origin, Normal = normal };
+        int number = 1;
+        while (_sections.Any(s => s.Number == number)) number++;
+        var sec = new SectionPlane { Name = $"Section {number}", Number = number, Origin = origin, Normal = normal };
         sec.OnOffChanged += s =>
         {
             if (!s.IsOn && ReferenceEquals(_activeSection, s)) SelectSection(null);
@@ -109,7 +112,6 @@ public partial class ModelView
         _sectionVisual.Children.Clear();
         DxSyncSections();
         _activeSection = null;
-        _sectionNumber = 0;
         if (SectionButton is not null) SectionButton.IsChecked = false;
         UpdateSectionListHint();
         RequestClip();
@@ -165,7 +167,7 @@ public partial class ModelView
             StatusText.Text = "Click a surface in the model to place a section there (Esc to cancel).";
             Viewport.Cursor = Cursors.Cross;
         }
-        else Viewport.Cursor = null;
+        else Viewport.Cursor = _formClick == FormClick.None ? null : Cursors.Cross;
     }
 
     private void AddSection_Click(object sender, RoutedEventArgs e) => SectionButton.IsChecked = true;
@@ -204,6 +206,7 @@ public partial class ModelView
             StatusText.Text = "";
             return true;
         }
+        if (_formClick != FormClick.None) { SetFormClick(FormClick.None); return true; }
         return false;
     }
 
@@ -219,7 +222,6 @@ public partial class ModelView
         var outline = PlaneOutline(sec.Origin, sec.Normal, _modelBox);
         sec.Outline = outline;
         if (outline.Length < 3) { DxSyncSections(); PlaceArrows(); return; }
-        sec.Center = new Point3D(outline.Average(p => p.X), outline.Average(p => p.Y), outline.Average(p => p.Z));
 
         var color = active ? SectionBlue : SectionGrey;
         if (IsDirectX) { DxSyncSections(); PlaceArrows(); return; } // drawn by the graphics card
@@ -281,7 +283,7 @@ public partial class ModelView
     };
 
     /// <summary>
-    /// Puts the selected section's arrows at its centre, pointing both ways along its normal as seen on screen.
+    /// Puts the selected section's arrows where the section was clicked, pointing both ways along its normal as seen on screen.
     /// They are 2D shapes over the view, so the model never hides them and zooming does not change their size.
     /// </summary>
     private void PlaceArrows()
@@ -292,9 +294,9 @@ public partial class ModelView
         Vector d = default;
         if (show)
         {
-            c = Viewport3DHelper.Point3DtoPoint2D(Viewport.Viewport, sec!.Center);
+            c = Viewport3DHelper.Point3DtoPoint2D(Viewport.Viewport, sec!.Origin);
             var size = Math.Max(_modelBox.SizeX, Math.Max(_modelBox.SizeY, _modelBox.SizeZ)) * 0.05 + 0.01;
-            var tip = Viewport3DHelper.Point3DtoPoint2D(Viewport.Viewport, sec.Center + sec.Normal * size);
+            var tip = Viewport3DHelper.Point3DtoPoint2D(Viewport.Viewport, sec.Origin + sec.Normal * size);
             d = tip - c;
             show = !double.IsNaN(c.X) && !double.IsNaN(tip.X) && d.Length > 1e-3;
             if (show)
@@ -371,13 +373,13 @@ public partial class ModelView
 
     private static bool SectionMouseDown(MouseButtonEventArgs e) => false; // the arrows handle their own press
 
-    /// <summary>Position along the section's normal (through its centre) nearest to the mouse ray.</summary>
+    /// <summary>Position along the section's normal (through its arrows) nearest to the mouse ray.</summary>
     private double? AlongNormal(SectionPlane sec, Point p)
     {
         if (Viewport.Viewport.GetRay(p) is not { } ray) return null;
         var a = sec.Normal;
         var d = ray.Direction; d.Normalize();
-        var w = sec.Center - ray.Origin;
+        var w = sec.Origin - ray.Origin;
         double ad = Vector3D.DotProduct(a, d), aw = Vector3D.DotProduct(a, w), dw = Vector3D.DotProduct(d, w);
         double denom = 1 - ad * ad;
         if (denom < 1e-6) return null; // looking along the normal
@@ -407,7 +409,7 @@ public partial class ModelView
         }
 
         if (Mouse.LeftButton == MouseButtonState.Pressed || Mouse.RightButton == MouseButtonState.Pressed) return false;
-        if (SectionButton.IsChecked == true) Viewport.Cursor = Cursors.Cross;
+        if (SectionButton.IsChecked == true || _formClick != FormClick.None) Viewport.Cursor = Cursors.Cross;
         else Viewport.Cursor = SectionEdgeAt(p) is not null ? Cursors.Hand : null;
         return false;
     }
@@ -488,6 +490,8 @@ public partial class ModelView
 
     /// <summary>For tests: length of the selected section's arrow on screen, in pixels.</summary>
     internal double ArrowPixelLength() => _arrowDrawnLength;
+    /// <summary>For tests: where the arrows meet, in the 3D view.</summary>
+    internal Point ArrowsAt => _activeSection is { } s ? Viewport3DHelper.Point3DtoPoint2D(Viewport.Viewport, s.Origin) : default;
     internal bool ArrowsVisible => _arrowOut.Visibility == Visibility.Visible;
 
     /// <summary>For tests: places a section across the model along an axis (0 = X, 1 = Y, 2 = Z).</summary>
@@ -498,6 +502,8 @@ public partial class ModelView
         var o = new Point3D(b.X + fraction * b.SizeX, b.Y + fraction * b.SizeY, b.Z + fraction * b.SizeZ);
         return AddSection(o, flip ? -n : n);
     }
+
+    internal void DeleteSectionForTests(SectionPlane s) => RemoveSection(s);
 
     /// <summary>For tests: places a section where a click at this point of the view would.</summary>
     internal SectionPlane? PlaceSectionAt(Point viewportPoint)

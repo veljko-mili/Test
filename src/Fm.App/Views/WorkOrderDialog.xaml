@@ -60,10 +60,15 @@
                 <StackPanel>
                     <DockPanel>
                         <Button DockPanel.Dock="Right" Content="Show in model" Margin="0" Click="ShowInModel_Click"
-                                IsEnabled="{Binding HasElements}"/>
+                                IsEnabled="{Binding CanShowInModel}"/>
                         <Button DockPanel.Dock="Right" Content="Link elements…" Click="PickElements_Click"
                                 ToolTip="Go to the model and select elements (Ctrl+click, tree check boxes or a parameter filter)"/>
                         <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="{Binding ElementsTitle}"/>
+                    </DockPanel>
+                    <DockPanel Margin="0,4,0,0">
+                        <Button DockPanel.Dock="Right" Content="Place on the plan…" Style="{StaticResource LinkButton}" Padding="0" Click="PickPlace_Click"
+                                ToolTip="Go to the floor plan and the model and click where the work is"/>
+                        <TextBlock Text="{Binding PlaceTitle}" Style="{StaticResource Muted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                     </DockPanel>
                     <ItemsControl ItemsSource="{Binding Elements}" Margin="0,6,0,0" MaxHeight="150">
                         <ItemsControl.Template>

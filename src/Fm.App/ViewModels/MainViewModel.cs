@@ -64,6 +64,7 @@ public sealed class WorkOrderRow
     public bool IsInProgress => Status == WorkOrderStatus.InProgress;
     public bool IsWaiting => Status == WorkOrderStatus.Waiting;
     public bool HasElements => Order.Elements.Count > 0;
+    public bool CanShowInModel => HasElements || Order.Place is not null;
 }
 
 /// <summary>What the orders tab shows. The last four are opened from the Overview.</summary>

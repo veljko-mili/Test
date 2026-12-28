@@ -15,6 +15,29 @@ public sealed class ProjectDatabaseTests : IDisposable
     }
 
     [Fact]
+    public void The_place_of_an_order_is_kept_also_without_an_element()
+    {
+        using (var db = ProjectDatabase.Open(_path))
+        {
+            db.SaveWorkOrder(new WorkOrder { Title = "Stain on the ceiling", Place = new OrderPlace(1.5, -2.25, 3, "Ground floor", "Entrance") }, Today);
+            db.SaveWorkOrder(new WorkOrder { Title = "No place" }, Today);
+            var d = db.SaveDrawing(new DrawingInfo { Path = "Drawings/plan.pdf", Page = 2 });
+            Assert.Equal(2, db.GetDrawings().Single(x => x.Id == d.Id).Page);
+        }
+        using (var db = ProjectDatabase.Open(_path))
+        {
+            var o = db.GetWorkOrders().Single(x => x.Number == 1);
+            Assert.Equal(new OrderPlace(1.5, -2.25, 3, "Ground floor", "Entrance"), o.Place);
+            Assert.Equal("Entrance · Ground floor", o.Place!.Text);
+            Assert.Null(db.GetWorkOrders().Single(x => x.Number == 2).Place);
+            Assert.True(Dashboard.Matches(o, "entrance"));
+            o.Place = null;
+            db.SaveWorkOrder(o, Today);
+            Assert.Null(db.GetWorkOrder(o.Id)!.Place);
+        }
+    }
+
+    [Fact]
     public void New_orders_get_sequential_numbers_and_round_trip()
     {
         using (var db = ProjectDatabase.Open(_path))

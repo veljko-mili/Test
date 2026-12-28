@@ -33,7 +33,7 @@ public sealed class LayerRow
     public string CountText => Count.ToString();
 }
 
-/// <summary>DWG/DXF floor plans shown in the model view, aligned with the model like in Dalux.</summary>
+/// <summary>DWG, DXF and PDF floor plans shown in the model view, aligned with the model like in Dalux.</summary>
 public partial class ModelView
 {
     private const double SnapPixels = 14;
@@ -50,7 +50,15 @@ public partial class ModelView
         /// <summary>Line width the meshes were built with, in drawing units.</summary>
         public double Thickness { get; set; }
         public int Version { get; set; }
+        /// <summary>The picture of a PDF page, in several sizes (each half of the one before); empty for a CAD drawing.</summary>
+        public IReadOnlyList<System.Windows.Media.Imaging.BitmapSource> Pictures { get; init; } = Array.Empty<System.Windows.Media.Imaging.BitmapSource>();
+        public bool IsPicture => Data.Image is not null;
+        /// <summary>The lines for the floor plan next to 3D, with the layers that were off when they were made.</summary>
+        public IReadOnlyList<(Color, Geometry)>? PlanLines { get; set; }
+        public string? PlanLinesHidden { get; set; }
     }
+
+    private sealed record PlanFile(Drawing2D Data, SnapIndex Snap, IReadOnlyList<System.Windows.Media.Imaging.BitmapSource> Pictures, double Seconds);
 
     private enum AlignStep { None, DrawingA, ModelA, DrawingB, ModelB }
 
@@ -83,14 +91,36 @@ public partial class ModelView
             ? HitTestFilterBehavior.ContinueSkipSelfAndChildren
             : HitTestFilterBehavior.Continue;
 
-    /// <summary>Reads a DWG/DXF and prepares it for snapping, on a background thread.</summary>
-    private static (Drawing2D Data, SnapIndex Snap, double Seconds) ReadPlan(string path)
+    /// <summary>Reads a plan and prepares it for snapping, on a background thread.</summary>
+    private static PlanFile ReadPlan(string path, int page)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        var data = DrawingReader.Read(path);
+        var data = PdfPlan.IsPdf(path) ? PdfPlan.Read(path, page) : DrawingReader.Read(path);
         var cell = Math.Max(data.Width, data.Height) / 200;
         var snap = new SnapIndex(data.Vertices(), cell > 0 ? cell : 1);
-        return (data, snap, sw.Elapsed.TotalSeconds);
+        return new PlanFile(data, snap, Pictures(data.Image), sw.Elapsed.TotalSeconds);
+    }
+
+    private static List<System.Windows.Media.Imaging.BitmapSource> Pictures(PlanImage? image)
+    {
+        var result = new List<System.Windows.Media.Imaging.BitmapSource>();
+        if (image is null) return result;
+        System.Windows.Media.Imaging.BitmapSource b = ToBitmap(image);
+        result.Add(b);
+        while (Math.Max(b.PixelWidth, b.PixelHeight) > 700)
+        {
+            b = new System.Windows.Media.Imaging.WriteableBitmap(new System.Windows.Media.Imaging.TransformedBitmap(b, new ScaleTransform(0.5, 0.5)));
+            b.Freeze();
+            result.Add(b);
+        }
+        return result;
+    }
+
+    internal static System.Windows.Media.Imaging.BitmapSource ToBitmap(PlanImage image)
+    {
+        var b = System.Windows.Media.Imaging.BitmapSource.Create(image.Width, image.Height, 96, 96, PixelFormats.Bgra32, null, image.Bgra, image.Width * 4);
+        b.Freeze();
+        return b;
     }
 
     private void InitDrawings()
@@ -107,7 +137,9 @@ public partial class ModelView
         _drawingGroup.Children.Clear();
         _drawings.Clear();
         DxSyncDrawings();
+        SyncPlanDrawings();
         DrawingList.ItemsSource = null;
+        DrawingList.Visibility = Visibility.Collapsed;
         UpdateDrawingDetails();
     }
 
@@ -123,8 +155,8 @@ public partial class ModelView
             try
             {
                 _busyDrawings++;
-                var (data, snap, _) = await Task.Run(() => ReadPlan(path));
-                await AddLoadedAsync(info, data, snap);
+                var file = await Task.Run(() => ReadPlan(path, info.Page));
+                await AddLoadedAsync(info, file);
             }
             catch (Exception ex)
             {
@@ -135,9 +167,9 @@ public partial class ModelView
         RefreshDrawingList();
     }
 
-    private async Task<LoadedDrawing> AddLoadedAsync(DrawingInfo info, Drawing2D data, SnapIndex snap)
+    private async Task<LoadedDrawing> AddLoadedAsync(DrawingInfo info, PlanFile file)
     {
-        var d = new LoadedDrawing { Info = info, Data = data, Snap = snap };
+        var d = new LoadedDrawing { Info = info, Data = file.Data, Snap = file.Snap, Pictures = file.Pictures };
         _drawings[info.Id] = d;
         PlacePlan(d);
         await RebuildAsync(d);
@@ -151,6 +183,7 @@ public partial class ModelView
         DrawingList.ItemsSource = rows;
         DrawingList.SelectedItem = rows.FirstOrDefault(r => r.Info.Id == keep) ?? rows.FirstOrDefault();
         NoDrawingsText.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        DrawingList.Visibility = rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         UpdateDrawingDetails();
     }
 
@@ -171,13 +204,31 @@ public partial class ModelView
             Ui.Show(Owner, "Load the IFC model first, so the plan can be placed on it.", "Drawings", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        var dlg = new OpenFileDialog { Filter = "CAD drawings (*.dwg;*.dxf)|*.dwg;*.dxf", Title = "Choose a floor plan" };
+        var dlg = new OpenFileDialog { Filter = "Floor plans (*.dwg;*.dxf;*.pdf)|*.dwg;*.dxf;*.pdf", Title = "Choose a floor plan" };
         if (dlg.ShowDialog(Owner) != true) return;
-        await AddDrawingAsync(dlg.FileName, PlanLevel ?? (_focused is { } f ? _model.Find(f)?.Storey : null));
+        int page = 0;
+        if (PdfPlan.IsPdf(dlg.FileName))
+        {
+            try
+            {
+                if (PdfPlan.PageCount(dlg.FileName) > 1)
+                {
+                    var pages = new PdfPageDialog(dlg.FileName) { Owner = Owner };
+                    if (pages.ShowDialog() != true) return;
+                    page = pages.Page;
+                }
+            }
+            catch (Exception ex)
+            {
+                Ui.Show(Owner, "The plan could not be read:\n" + ex.Message, "Drawings", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+        }
+        await AddDrawingAsync(dlg.FileName, PlanLevel ?? SplitLevel ?? (_focused is { } f ? _model.Find(f)?.Storey : null), page);
     }
 
-    /// <summary>Copies a DWG/DXF into the project, reads it and places it roughly on the model.</summary>
-    internal async Task<DrawingInfo?> AddDrawingAsync(string file, string? level)
+    /// <summary>Copies a plan (DWG, DXF or a page of a PDF) into the project, reads it and places it roughly on the model.</summary>
+    internal async Task<DrawingInfo?> AddDrawingAsync(string file, string? level, int page = 0)
     {
         if (_vm?.Db is null) return null;
         // The program stays usable while the plan is read: everything heavy runs in the background.
@@ -187,7 +238,8 @@ public partial class ModelView
         {
             StatusText.Text = $"Reading {Path.GetFileName(file)}…";
             var target = await Task.Run(() => _vm.CopyIntoProject(file, "Drawings"));
-            var (data, snap, readSeconds) = await Task.Run(() => ReadPlan(target));
+            var plan = await Task.Run(() => ReadPlan(target, page));
+            var data = plan.Data;
             if (data.IsEmpty)
             {
                 Ui.Show(Owner, "No lines were found in the model space of this drawing.", "Drawings", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -197,6 +249,8 @@ public partial class ModelView
             var info = new DrawingInfo
             {
                 Path = Path.GetRelativePath(_vm.Db.ProjectFolder, target),
+                Name = page > 0 ? $"{Path.GetFileNameWithoutExtension(target)} – page {page + 1}" : "",
+                Page = page,
                 Level = level,
                 Elevation = LevelElevation(level) + 0.02,
                 HiddenLayerSet = data.Layers.Where(l => !l.IsOn).Select(l => l.Name).ToHashSet(StringComparer.OrdinalIgnoreCase),
@@ -204,12 +258,14 @@ public partial class ModelView
             info.Transform = RoughPlacement(data, level);
             _vm.Db.SaveDrawing(info);
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            await AddLoadedAsync(info, data, snap);
+            await AddLoadedAsync(info, plan);
             RightTabs.SelectedItem = DrawingsTab;
             RefreshDrawingList(info.Id);
-            LastDrawingTimings = $"read {readSeconds:0.00} s, shown {sw.Elapsed.TotalSeconds:0.00} s, "
-                                 + $"{data.Lines.Count} lines, {data.PointCount} points (from {data.RawPointCount})";
-            StatusText.Text = $"Plan \"{info.Name}\" added ({data.Lines.Count} lines, {data.Layers.Count} layers; {LastDrawingTimings}). Align it with 2 points.";
+            LastDrawingTimings = $"read {plan.Seconds:0.00} s, shown {sw.Elapsed.TotalSeconds:0.00} s"
+                                 + (data.Image is null ? $", {data.Lines.Count} lines, {data.PointCount} points (from {data.RawPointCount})" : "");
+            StatusText.Text = data.Image is null
+                ? $"Plan \"{info.Name}\" added ({data.Lines.Count} lines, {data.Layers.Count} layers; {LastDrawingTimings}). Align it with 2 points."
+                : $"Plan \"{info.Name}\" added. A PDF has no size in metres: align it with 2 points.";
             return info;
         }
         catch (Exception ex)
@@ -234,7 +290,7 @@ public partial class ModelView
     {
         var d = SelectedDrawing;
         DrawingDetails.Visibility = d is null ? Visibility.Collapsed : Visibility.Visible;
-        LayersPanel.Visibility = d is null ? Visibility.Collapsed : Visibility.Visible;
+        LayersPanel.Visibility = d is null || d.IsPicture ? Visibility.Collapsed : Visibility.Visible;
         if (d is null) return;
 
         _updatingDrawingUi = true;
@@ -246,7 +302,10 @@ public partial class ModelView
             DrawingOpacity.Value = d.Info.Opacity;
             KeepScaleBox.IsEnabled = d.Data.MetersPerUnit > 0;
             var units = d.Data.MetersPerUnit > 0 ? $"Drawing units: {d.Data.UnitsName}. " : "The drawing has no units. ";
-            DrawingScaleText.Text = units + $"1 unit = {d.Info.Scale:0.######} m, rotation {d.Info.Rotation * 180 / Math.PI:0.##}°"
+            if (d.IsPicture)
+                DrawingScaleText.Text = $"PDF, 1 : {d.Info.Scale * 1000:0.#} on paper, rotation {d.Info.Rotation * 180 / Math.PI:0.##}°"
+                                        + (d.Info.Aligned ? "" : " (a guess – align it with 2 points)");
+            else DrawingScaleText.Text = units + $"1 unit = {d.Info.Scale:0.######} m, rotation {d.Info.Rotation * 180 / Math.PI:0.##}°"
                                     + (d.Info.Aligned ? "" : " (placed roughly – align it with 2 points)");
 
             var hidden = d.Info.HiddenLayerSet;
@@ -265,10 +324,16 @@ public partial class ModelView
     private void DrawingVisible_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { Tag: DrawingRow row } || !_drawings.TryGetValue(row.Info.Id, out var d)) return;
-        d.Info.Visible = !d.Info.Visible;
+        SetDrawingVisible(d.Info.Id, !d.Info.Visible);
+    }
+
+    internal void SetDrawingVisible(long id, bool visible)
+    {
+        if (!_drawings.TryGetValue(id, out var d)) return;
+        d.Info.Visible = visible;
         Save(d);
         UpdateDrawingVisibility();
-        RefreshDrawingList(d.Info.Id);
+        RefreshDrawingList(id);
     }
 
     private void DrawingLevel_Changed(object sender, SelectionChangedEventArgs e)
@@ -305,6 +370,7 @@ public partial class ModelView
         d.Info.Opacity = e.NewValue;
         ApplyMaterials(d);
         DxSyncDrawings();
+        SyncPlanDrawings();
         Save(d);
     }
 
@@ -348,10 +414,17 @@ public partial class ModelView
     {
         if (SelectedDrawing is not { } d) return;
         if (Ui.Show(Owner, $"Remove the plan \"{d.Info.Name}\" from the project?", "Drawings", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-        _vm?.Db?.DeleteDrawing(d.Info.Id);
+        RemoveDrawing(d.Info.Id);
+    }
+
+    internal void RemoveDrawing(long id)
+    {
+        if (!_drawings.TryGetValue(id, out var d)) return;
+        _vm?.Db?.DeleteDrawing(id);
         _drawingGroup.Children.Remove(d.Group);
         _drawings.Remove(d.Info.Id);
         DxSyncDrawings();
+        SyncPlanDrawings();
         RefreshDrawingList();
     }
 
@@ -409,7 +482,13 @@ public partial class ModelView
     {
         var target = LevelBounds(level);
         double scale = data.MetersPerUnit;
-        if (scale <= 0)
+        if (data.Image is not null)
+        {
+            // Millimetres of paper: the usual scale that makes the page a little larger than the building
+            var raw = 1.25 * Math.Max(target.Width / Math.Max(data.Width, 1e-9), target.Height / Math.Max(data.Height, 1e-9)) * 1000;
+            scale = new[] { 10.0, 20, 25, 50, 100, 200, 250, 500, 1000, 2000 }.MinBy(n => Math.Abs(Math.Log(n / raw))) / 1000;
+        }
+        else if (scale <= 0)
         {
             // No units: choose the common unit that makes the plan about as big as the model.
             var raw = Math.Max(target.Width, target.Height) / Math.Max(Math.Max(data.Width, data.Height), 1e-9);
@@ -431,6 +510,13 @@ public partial class ModelView
         _busyDrawings++;
         try
         {
+            if (d.IsPicture)
+            {
+                d.Thickness = 0; // no lines to keep thin
+                d.Group.Children = new Model3DCollection { PictureQuad(d) };
+                UpdateDrawingVisibility();
+                return;
+            }
             var meshes = await Task.Run(() => PlanMesh.Build(data, hidden, width));
             if (version != d.Version || !_drawings.ContainsKey(d.Info.Id)) return;
             d.Thickness = width;
@@ -448,8 +534,30 @@ public partial class ModelView
         finally { _busyDrawings--; }
     }
 
+    /// <summary>A PDF page as a rectangle with its picture (what WPF draws; DirectX has its own, see DxPlanPicture).</summary>
+    private static GeometryModel3D PictureQuad(LoadedDrawing d)
+    {
+        double w = d.Data.Width, h = d.Data.Height;
+        var mesh = new MeshGeometry3D
+        {
+            Positions = { new Point3D(0, 0, 0), new Point3D(w, 0, 0), new Point3D(w, h, 0), new Point3D(0, h, 0) },
+            TextureCoordinates = { new Point(0, 1), new Point(1, 1), new Point(1, 0), new Point(0, 0) },
+            TriangleIndices = { 0, 1, 2, 0, 2, 3 },
+        };
+        var mat = PictureMaterial(d);
+        return new GeometryModel3D(mesh, mat) { BackMaterial = mat };
+    }
+
+    private static Material PictureMaterial(LoadedDrawing d) =>
+        new DiffuseMaterial(new ImageBrush(d.Pictures[Math.Min(1, d.Pictures.Count - 1)]) { Opacity = d.Info.Opacity });
+
     private static void ApplyMaterials(LoadedDrawing d)
     {
+        if (d.IsPicture)
+        {
+            if (d.Group.Children.FirstOrDefault() is GeometryModel3D page) page.Material = page.BackMaterial = PictureMaterial(d);
+            return;
+        }
         for (int i = 0; i < d.Group.Children.Count && i < d.Colors.Count; i++)
             if (d.Group.Children[i] is GeometryModel3D gm)
             {
@@ -545,6 +653,7 @@ public partial class ModelView
             else if (!show && shown) _drawingGroup.Children.Remove(d.Group);
         }
         DxSyncDrawings();
+        SyncPlanDrawings();
     }
 
     // ---------- Two-point alignment ----------
@@ -735,6 +844,7 @@ public partial class ModelView
     private void PlanView_Changed(object sender, RoutedEventArgs e)
     {
         bool plan = PlanViewButton.IsChecked == true;
+        if (plan) SplitButton.IsChecked = false; // one plan at a time
         PlanBar.Visibility = plan ? Visibility.Visible : Visibility.Collapsed;
         WalkLevelBox.Visibility = plan ? Visibility.Collapsed : Visibility.Visible; // room for the plan's own level
         FitToolbar();

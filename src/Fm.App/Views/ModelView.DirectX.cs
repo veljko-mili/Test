@@ -457,7 +457,7 @@ public partial class ModelView
     }
 
     /// <summary>
-    /// The plans (DWG/DXF) that are shown: their lines as real lines, about 1.3 pixels wide at any zoom,
+    /// The plans that are shown: a PDF page as a picture, and of a DWG/DXF its lines as real lines, about 1.3 pixels wide at any zoom,
     /// placed by the same transform as the WPF strips. Built once per plan (and again when its layers change).
     /// </summary>
     private void DxSyncDrawings()
@@ -472,7 +472,7 @@ public partial class ModelView
             var key = string.Join("|", hidden.OrderBy(x => x, StringComparer.Ordinal)) + "#" + d.Info.Opacity.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
             if (!_dxDrawingCache.TryGetValue(d.Info.Id, out var cached) || cached.Key != key)
             {
-                cached = (key, DxPlanLines(d, hidden));
+                cached = (key, d.IsPicture ? DxPlanPicture(d) : DxPlanLines(d, hidden));
                 _dxDrawingCache[d.Info.Id] = cached;
             }
             cached.Group.Transform = d.Group.Transform;
@@ -481,6 +481,35 @@ public partial class ModelView
         foreach (var id in _dxDrawingCache.Keys.Where(id => !_drawings.ContainsKey(id)).ToList()) _dxDrawingCache.Remove(id);
         _dxDrawings.Children.Clear();
         foreach (var g in shown) _dxDrawings.Children.Add(g);
+    }
+
+    /// <summary>A PDF page: a rectangle with the page as its texture, in its own colours whatever the lights.</summary>
+    private static Dx.GroupModel3D DxPlanPicture(LoadedDrawing d)
+    {
+        var im = d.Data.Image!;
+        float w = (float)d.Data.Width, h = (float)d.Data.Height;
+        var group = new Dx.GroupModel3D();
+        group.Children.Add(new Dx.MeshGeometryModel3D
+        {
+            Geometry = new DxGeometry.MeshGeometry3D
+            {
+                Positions = new HelixToolkit.Vector3Collection { new Vector3(0, 0, 0), new Vector3(w, 0, 0), new Vector3(w, h, 0), new Vector3(0, h, 0) },
+                Normals = new HelixToolkit.Vector3Collection(Enumerable.Repeat(new Vector3(0, 0, 1), 4)),
+                TextureCoordinates = new HelixToolkit.Vector2Collection { new(0, 1), new(1, 1), new(1, 0), new(0, 0) },
+                TriangleIndices = new HelixToolkit.IntCollection { 0, 1, 2, 0, 2, 3 },
+            },
+            Material = new Dx.DiffuseMaterial
+            {
+                DiffuseColor = new Color4(1f, 1f, 1f, (float)Math.Clamp(d.Info.Opacity, 0, 1)),
+                DiffuseMap = new DxGeometry.TextureModel(im.Bgra, SharpDX.DXGI.Format.B8G8R8A8_UNorm, im.Width, im.Height),
+                EnableUnLit = true,
+            },
+            CullMode = SharpDX.Direct3D11.CullMode.None,
+            IsTransparent = true,
+            DepthBias = -400,
+            IsHitTestVisible = false,
+        });
+        return group;
     }
 
     private static Dx.GroupModel3D DxPlanLines(LoadedDrawing d, IReadOnlySet<string> hidden)

@@ -11,7 +11,7 @@ namespace Fm.Core;
 public sealed class ProjectDatabase : IDisposable
 {
     public const string FileExtension = ".fmdb";
-    private const int SchemaVersion = 6;
+    private const int SchemaVersion = 7;
 
     /// <summary>Name of the company that old free-text assignees are moved into.</summary>
     public const string MigratedCompanyName = "Internal team";
@@ -83,6 +83,7 @@ public sealed class ProjectDatabase : IDisposable
         if (version < 4) MigrateToV4(tx);
         if (version < 5) MigrateToV5(tx);
         if (version < 6) MigrateToV6(tx);
+        if (version < 7) MigrateToV7(tx);
         _conn.Execute($"PRAGMA user_version = {SchemaVersion}", transaction: tx);
         tx.Commit();
     }
@@ -222,6 +223,17 @@ public sealed class ProjectDatabase : IDisposable
             UPDATE model_versions SET Number = (SELECT COUNT(*) FROM model_versions v WHERE v.ModelId = model_versions.ModelId
                 AND (v.ReplacedAt < model_versions.ReplacedAt OR (v.ReplacedAt = model_versions.ReplacedAt AND v.Id <= model_versions.Id)));
             UPDATE models SET Version = 1 + (SELECT COUNT(*) FROM model_versions v WHERE v.ModelId = models.Id);
+            """, transaction: tx);
+
+    /// <summary>v7: the place of an order in the model, and the page of a PDF plan.</summary>
+    private void MigrateToV7(SqliteTransaction tx) =>
+        _conn.Execute("""
+            ALTER TABLE work_orders ADD COLUMN PlaceX REAL;
+            ALTER TABLE work_orders ADD COLUMN PlaceY REAL;
+            ALTER TABLE work_orders ADD COLUMN PlaceZ REAL;
+            ALTER TABLE work_orders ADD COLUMN PlaceLevel TEXT;
+            ALTER TABLE work_orders ADD COLUMN PlaceRoom TEXT;
+            ALTER TABLE drawings ADD COLUMN Page INTEGER NOT NULL DEFAULT 0;
             """, transaction: tx);
 
     private static string ModelName(string path) => Path.GetFileNameWithoutExtension(path.Replace('\\', '/'));
@@ -459,7 +471,8 @@ public sealed class ProjectDatabase : IDisposable
                     Location=@Location, Equipment=@Equipment, Description=@Description,
                     Note=@Note, DueDate=@DueDate, Cost=@Cost, Currency=@Currency, CompletedAt=@CompletedAt,
                     RepeatUnit=@RepeatUnit, RepeatEvery=@RepeatEvery, NextOrderId=@NextOrderId,
-                    CompanyId=@CompanyId, PersonId=@PersonId
+                    CompanyId=@CompanyId, PersonId=@PersonId,
+                    PlaceX=@PlaceX, PlaceY=@PlaceY, PlaceZ=@PlaceZ, PlaceLevel=@PlaceLevel, PlaceRoom=@PlaceRoom
                 WHERE Id=@Id
                 """, order, tx);
             WriteElements(order, tx);
@@ -482,9 +495,11 @@ public sealed class ProjectDatabase : IDisposable
         order.CreatedAt = order.CreatedAt == default ? day : order.CreatedAt.Date;
         order.Id = _conn.ExecuteScalar<long>("""
             INSERT INTO work_orders (Number, Title, Type, Priority, Status, Location, Equipment, Description,
-                Note, DueDate, Cost, Currency, CreatedAt, CompletedAt, RepeatUnit, RepeatEvery, NextOrderId, CompanyId, PersonId)
+                Note, DueDate, Cost, Currency, CreatedAt, CompletedAt, RepeatUnit, RepeatEvery, NextOrderId, CompanyId, PersonId,
+                PlaceX, PlaceY, PlaceZ, PlaceLevel, PlaceRoom)
             VALUES (@Number, @Title, @Type, @Priority, @Status, @Location, @Equipment, @Description,
-                @Note, @DueDate, @Cost, @Currency, @CreatedAt, @CompletedAt, @RepeatUnit, @RepeatEvery, @NextOrderId, @CompanyId, @PersonId);
+                @Note, @DueDate, @Cost, @Currency, @CreatedAt, @CompletedAt, @RepeatUnit, @RepeatEvery, @NextOrderId, @CompanyId, @PersonId,
+                @PlaceX, @PlaceY, @PlaceZ, @PlaceLevel, @PlaceRoom);
             SELECT last_insert_rowid();
             """, order, tx);
         WriteElements(order, tx);
@@ -723,14 +738,14 @@ public sealed class ProjectDatabase : IDisposable
         d.Opacity = Math.Clamp(d.Opacity, 0.05, 1);
         if (d.Id == 0)
             d.Id = _conn.ExecuteScalar<long>("""
-                INSERT INTO drawings (Name, Path, Level, Elevation, Scale, Rotation, Tx, Ty, Opacity, Visible, Aligned, HiddenLayers)
-                VALUES (@Name, @Path, @Level, @Elevation, @Scale, @Rotation, @Tx, @Ty, @Opacity, @Visible, @Aligned, @HiddenLayers);
+                INSERT INTO drawings (Name, Path, Level, Elevation, Scale, Rotation, Tx, Ty, Opacity, Visible, Aligned, HiddenLayers, Page)
+                VALUES (@Name, @Path, @Level, @Elevation, @Scale, @Rotation, @Tx, @Ty, @Opacity, @Visible, @Aligned, @HiddenLayers, @Page);
                 SELECT last_insert_rowid();
                 """, d);
         else
             _conn.Execute("""
                 UPDATE drawings SET Name=@Name, Path=@Path, Level=@Level, Elevation=@Elevation, Scale=@Scale, Rotation=@Rotation,
-                    Tx=@Tx, Ty=@Ty, Opacity=@Opacity, Visible=@Visible, Aligned=@Aligned, HiddenLayers=@HiddenLayers
+                    Tx=@Tx, Ty=@Ty, Opacity=@Opacity, Visible=@Visible, Aligned=@Aligned, HiddenLayers=@HiddenLayers, Page=@Page
                 WHERE Id=@Id
                 """, d);
         return d;
