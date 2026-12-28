@@ -18,7 +18,8 @@ A Windows desktop program for facility-management maintenance tracking, with the
   - elements with open orders are coloured by priority;
   - "Show in model" from an order;
   - Space zooms to the selection (or the whole model); the view rotates around the selection, or around the point under the mouse;
-  - **Plan + 3D**: the floor plan of a level (made from the model, with the rooms) next to the 3D view; work orders are pins on both, and a new order is made by clicking its place;
+  - **Plan + 3D**: the floor plan of a level (made from the model, with the rooms) next to the 3D view; work orders are pins on both, and a new order is made by clicking its place; a click on the plan lets you walk from there, and rooms can be renamed;
+  - selection sets: groups of elements with a name, kept in the project;
   - the wheel zooms to what is under the mouse, without a limit;
   - plan view cut like a Revit view range, and sections placed by clicking a surface (several at once, also sloped);
   - the mouse as in Revit: box selection with Shift, a right-click menu with Hide, Isolate, Show all and Select similar;

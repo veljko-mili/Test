@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.2.2
+
+### New – walking from the floor plan
+- **A click on the floor plan (Plan + 3D) puts you there and you can walk at once** (W A S D). A click on a door, a wall or another element puts you in front of it, looking at it. Esc or Alt stops walking. Without "Follow the plan" a click only selects.
+- A right click on the plan has **"New work order here…"** and **"Rename room…"**.
+
+### New – rooms
+- Rooms show their **number**, and their name if it is in the IFC. Files that only have the word "Rooms" as the name now show the number, for example "L.S.01".
+- **Rename rooms**, above the plan: click a room and write its name. The names are kept in the project; Revit and the IFC are not changed. They are also in the element list and in the work orders of the room, and they stay after an update of the model. An empty name goes back to the one in the model.
+
+### New – selection sets
+- **Add to selection set…** in Properties puts the selected elements into a group with a name. The sets are in the element list ("Sets") and in Properties when nothing is selected: a click selects all elements of a set, to look at them or to make a work order for them. Right click a set to rename or delete it.
+
+### New – work orders with several elements
+- "Show in model" lists the elements of the order: **Show all** selects them together, the **arrows** or a click in the list go to them one by one. It works the same way for selection sets.
+
+### Fixed
+- **The floor plan stays on the level you chose.** It changed to another level when you clicked an element that belongs to one. It changes by itself only when you walk to another floor, or show a work order that is on another floor.
+- With several models, elements and work orders of the same floor are shown on the plan also when the models name their levels differently, and a work order gets the level that you see on the plan.
+- Space can be typed in the order form while walking.
+
+### Note
+- The project file format is new (version 8). Your projects are upgraded when you open them; **older versions of the program cannot open them after that**, so everyone who works on the same project should update.
+
 ## v0.2.1
 
 ### New – floor plan next to the 3D view
