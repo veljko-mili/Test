@@ -71,6 +71,47 @@ public class IfcModelTests
     }
 
     [Fact]
+    public void Rooms_have_their_number_and_name()
+    {
+        static string G(int n) => n.ToString().PadLeft(22, '0');
+        var data = $"""
+            #1=IFCBUILDINGSTOREY('{G(1)}',$,'Suteren',$,$,$,$,$,.ELEMENT.,0.);
+            #2=IFCSPACE('{G(2)}',$,'101',$,$,$,$,'Living room',.ELEMENT.,.INTERNAL.,$);
+            #3=IFCSPACE('{G(3)}',$,'Rooms',$,$,$,$,'Rooms',.ELEMENT.,.INTERNAL.,$);
+            #4=IFCSPACE('{G(4)}',$,'Rooms',$,$,$,$,$,.ELEMENT.,.INTERNAL.,$);
+            #5=IFCSPACE('{G(5)}',$,'102',$,$,$,$,'Room',.ELEMENT.,.INTERNAL.,$);
+            #6=IFCSPACE('{G(6)}',$,'Rooms',$,$,$,$,$,.ELEMENT.,.INTERNAL.,$);
+            #10=IFCPROPERTYSINGLEVALUE('Number',$,IFCTEXT('L.S.01'),$);
+            #11=IFCPROPERTYSET('{G(11)}',$,'Identity Data',$,(#10));
+            #12=IFCRELDEFINESBYPROPERTIES('{G(12)}',$,$,$,(#3),#11);
+            #13=IFCPROPERTYSINGLEVALUE('Number',$,IFCTEXT('L.S.02'),$);
+            #14=IFCPROPERTYSINGLEVALUE('Name',$,IFCTEXT('Sanitarije'),$);
+            #15=IFCPROPERTYSET('{G(15)}',$,'Identity Data',$,(#13,#14));
+            #16=IFCRELDEFINESBYPROPERTIES('{G(16)}',$,$,$,(#4),#15);
+            #17=IFCPROPERTYSINGLEVALUE('Number',$,IFCTEXT('102'),$);
+            #18=IFCPROPERTYSET('{G(18)}',$,'Identity Data',$,(#17));
+            #19=IFCRELDEFINESBYPROPERTIES('{G(19)}',$,$,$,(#5),#18);
+            #20=IFCRELAGGREGATES('{G(20)}',$,$,$,#1,(#2,#3,#4,#5,#6));
+            """;
+        var file = Path.Combine(Path.GetTempPath(), $"rooms-{Guid.NewGuid():N}.ifc");
+        File.WriteAllText(file, "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','2026-01-01T00:00:00',(''),(''),'','','');\n"
+            + "FILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n" + data + "\nENDSEC;\nEND-ISO-10303-21;\n");
+        try
+        {
+            using var model = IfcModel.Open(file);
+            ElementInfo Room(int n) => model.ByGlobalId[G(n)];
+            Assert.Equal(("101", "Living room", "Living room 101"), (Room(2).RoomNumber, Room(2).RoomName, Room(2).DisplayName));
+            Assert.Equal(("L.S.01", null, "L.S.01"), (Room(3).RoomNumber, Room(3).RoomName, Room(3).DisplayName));
+            Assert.Equal(("L.S.02", "Sanitarije", "Sanitarije L.S.02"), (Room(4).RoomNumber, Room(4).RoomName, Room(4).DisplayName));
+            Assert.Equal(("102", null, "102"), (Room(5).RoomNumber, Room(5).RoomName, Room(5).DisplayName));
+            Assert.Equal("Rooms", Room(6).DisplayName); // nothing better in the file
+            Room(3).GivenName = "Hodnik";
+            Assert.Equal("Hodnik L.S.01", Room(3).DisplayName);
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
     public void Pipes_and_ducts_of_an_ifc2x3_file_are_told_apart_by_their_type()
     {
         static string Guid22(int n) => n.ToString().PadLeft(22, '0');

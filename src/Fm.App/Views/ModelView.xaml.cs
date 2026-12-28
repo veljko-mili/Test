@@ -444,6 +444,7 @@ public partial class ModelView : UserControl
                 list.Add((gm, mat));
             }
 
+            ApplyRoomNames();
             BuildTree(model);
             FillPlanLevels(model);
             Recolor();
@@ -571,6 +572,7 @@ public partial class ModelView : UserControl
         _selection.Clear();
         _focused = null;
         _treeRoots = new();
+        CloseSteps();
         _nodeByLabel.Clear();
         _index = null;
         _indexTask = null;
@@ -595,7 +597,8 @@ public partial class ModelView : UserControl
     private void BuildTree(ModelSet model)
     {
         // By level with several models, each model is a branch of its own (with its levels below it)
-        _treeRoots = TreeByCategory ? TreeNodeVm.BuildByCategory(model.Tree)
+        _treeRoots = _treeMode == TreeMode.Sets ? TreeNodeVm.BuildSets(_vm?.SelectionSets ?? Array.Empty<SelectionSet>(), model.ByGlobalId)
+            : TreeByCategory ? TreeNodeVm.BuildByCategory(model.Tree)
             : model.Models.Count == 1 ? TreeNodeVm.Build(model.Tree)
             : _files.Select(f => TreeNodeVm.Group(f.Info.Name, f.Model.Tree)).ToList();
         _nodeByLabel.Clear();
@@ -606,17 +609,24 @@ public partial class ModelView : UserControl
     }
 
     /// <summary>The tree starts with categories instead of levels.</summary>
-    internal bool TreeByCategory { get; private set; }
+    internal bool TreeByCategory => _treeMode == TreeMode.Category;
+    internal enum TreeMode { Level, Category, Sets }
+    private TreeMode _treeMode;
 
-    private void LevelMode_Click(object sender, RoutedEventArgs e) => SetTreeMode(byCategory: false);
-    private void CategoryMode_Click(object sender, RoutedEventArgs e) => SetTreeMode(byCategory: true);
+    private void LevelMode_Click(object sender, RoutedEventArgs e) => SetTreeMode(TreeMode.Level);
+    private void CategoryMode_Click(object sender, RoutedEventArgs e) => SetTreeMode(TreeMode.Category);
+    private void SetsMode_Click(object sender, RoutedEventArgs e) => SetTreeMode(TreeMode.Sets);
 
-    internal void SetTreeMode(bool byCategory)
+    internal void SetTreeMode(bool byCategory) => SetTreeMode(byCategory ? TreeMode.Category : TreeMode.Level);
+
+    internal void SetTreeMode(TreeMode mode)
     {
-        if (TreeByCategory == byCategory) return;
-        TreeByCategory = byCategory;
-        Look.SetIsActive(LevelModeButton, !byCategory);
-        Look.SetIsActive(CategoryModeButton, byCategory);
+        if (_treeMode == mode) return;
+        _treeMode = mode;
+        Look.SetIsActive(LevelModeButton, mode == TreeMode.Level);
+        Look.SetIsActive(CategoryModeButton, mode == TreeMode.Category);
+        Look.SetIsActive(SetsModeButton, mode == TreeMode.Sets);
+        ShowSetsHint();
         if (_model is null) return;
         BuildTree(_model);
         SyncTree();
@@ -694,7 +704,9 @@ public partial class ModelView : UserControl
 
     private void Tree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
-        if (_syncingTree || e.NewValue is not TreeNodeVm { IsElement: true } node) return;
+        if (_syncingTree) return;
+        if (e.NewValue is TreeNodeVm { Set: { } set }) { ShowSet(set); return; }
+        if (e.NewValue is not TreeNodeVm { IsElement: true } node) return;
         var label = node.Element!.Label;
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) || IsPicking) Toggle(label);
         else SelectOnly(label);
@@ -850,9 +862,9 @@ public partial class ModelView : UserControl
         ShowSelection();
         UpdatePickBanner();
         UpdateRotationPoint();
+        SyncSteps();
         if (IsSplit)
         {
-            if (_form is null && _focused is { } f && _model?.Find(f) is { } el) SetSplitLevel(LevelOf(el, BoundsOf(new[] { f }).Z));
             SyncPlanChosen();
         }
     }
@@ -988,6 +1000,8 @@ public partial class ModelView : UserControl
     private void OnDataChanged()
     {
         Recolor();
+        ApplyRoomNames();
+        SetsChanged();
         ShowSelection();
         RefreshPins();
     }
@@ -1245,7 +1259,7 @@ public partial class ModelView : UserControl
     {
         if (_vm is null || _model is null) return;
         var model = _model;
-        bool stale = _vm.AllOrders.SelectMany(o => o.Elements)
+        bool stale = _vm.AllOrders.SelectMany(o => o.Elements).Concat(_vm.SelectionSets.SelectMany(s => s.Elements))
             .Any(e => !string.IsNullOrEmpty(e.FmCode) && !model.ByGlobalId.ContainsKey(e.Guid));
         if (!stale) return;
         var index = await EnsureIndexAsync();

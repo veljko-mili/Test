@@ -206,6 +206,8 @@ public partial class ModelView
             StatusText.Text = "";
             return true;
         }
+        if (EndRoomEditor(save: false)) return true;
+        if (IsRenamingRooms) { SetRenaming(false); return true; }
         if (_formClick != FormClick.None) { SetFormClick(FormClick.None); return true; }
         return false;
     }

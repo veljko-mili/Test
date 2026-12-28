@@ -45,6 +45,8 @@ public partial class ModelView
     {
         Plan.PlaceClicked += PlanClicked;
         Plan.PinClicked += PinClicked;
+        Plan.PlaceRightClicked += PlanRightClicked;
+        Plan.ViewChanged += PlaceRoomEditor;
         Pins3D.PinClicked += PinClicked;
         Viewport.CameraChanged += (_, _) => SyncPlanCamera();
         Viewport.SizeChanged += (_, _) => SyncPlanCamera();
@@ -55,6 +57,7 @@ public partial class ModelView
         _plans.Clear();
         _levelZ.Clear();
         _draftPin = null;
+        SetRenaming(false);
         CloseOrderForm();
         Plan.Choose(Array.Empty<int>(), null);
         Plan.Show(null, fit: false);
@@ -83,8 +86,15 @@ public partial class ModelView
         return levels.Where(l => FloorOf(l) <= z + 0.3).OrderByDescending(FloorOf).FirstOrDefault() ?? levels.OrderBy(FloorOf).FirstOrDefault();
     }
 
-    private string? LevelOf(ElementInfo? el, double z) =>
-        el?.Storey is { } s && PlanLevels().Contains(s) ? s : LevelAt(z);
+    /// <summary>The level of an element or a height; the one on the plan when it is the same floor (in another model).</summary>
+    private string? LevelOf(ElementInfo? el, double z)
+    {
+        var level = el?.Storey is { } s && PlanLevels().Contains(s) ? s : LevelAt(z);
+        return SplitLevel is { } shown && SameFloor(level, shown) ? shown : level;
+    }
+
+    /// <summary>The levels of several models have their own names; at about the same height they are one floor.</summary>
+    private bool SameFloor(string? a, string? b) => a is not null && b is not null && (a == b || Math.Abs(FloorOf(a) - FloorOf(b)) < 0.6);
 
     /// <summary>Places are saved in the coordinates of the IFC files; the 3D view is shifted near zero.</summary>
     private OrderPlace ToPlace(Point3D p, string? level, string? room) => new(p.X + _offset.X, p.Y + _offset.Y, p.Z + _offset.Z, level, room);
@@ -121,7 +131,8 @@ public partial class ModelView
             SyncPlanChosen();
             RefreshPins();
             SyncPlanCamera();
-            if (_draftPin is { } pin && pin.Level == level) Plan.Reveal(new Point(pin.At.X, pin.At.Y));
+            SyncOrderRooms(data);
+            if (_draftPin is { } pin && SameFloor(pin.Level, level)) Plan.Reveal(new Point(pin.At.X, pin.At.Y));
         }
         catch (Exception ex) { StatusText.Text = "The floor plan could not be made: " + ex.Message; }
         finally { if (SplitLevel == level || !IsSplit) PlanBusy.Visibility = Visibility.Collapsed; }
@@ -150,6 +161,7 @@ public partial class ModelView
         }
         else
         {
+            SetRenaming(false);
             if (IsOrderFormOpen) CloseOrderForm();
             TreeColumn.Width = _treeWidth;
             TreeColumn.MinWidth = 200;
@@ -174,7 +186,8 @@ public partial class ModelView
             var levels = PlanLevels();
             var keep = SplitLevelBox.SelectedItem as string;
             SplitLevelBox.ItemsSource = levels;
-            var wanted = Focused is { } el ? LevelOf(el, BoundsOf(new[] { el.Label }).Z) : keep;
+            // The level you chose stays; the first time it is the one of the selected element
+            var wanted = keep ?? (Focused is { } el ? LevelOf(el, BoundsOf(new[] { el.Label }).Z) : null);
             SplitLevelBox.SelectedItem = wanted is not null && levels.Contains(wanted) ? wanted : levels.FirstOrDefault();
         }
         finally { _fillingSplitLevels = false; }
@@ -241,10 +254,27 @@ public partial class ModelView
 
     // ---------- The camera and the pins ----------
 
+    /// <summary>The level you were walking on when the plan was looked at last.</summary>
+    private string? _planWalkLevel;
+
+    /// <summary>The level on the same floor from the model that the shown level is from, so the list keeps its names.</summary>
+    private string LevelLike(string level, string? shown)
+    {
+        if (shown is null || _model is null || _model.Models.Count < 2) return level;
+        var own = _model.Models.Where(m => m.Tree.Any(t => t.Name == shown)).SelectMany(m => m.Tree.Select(t => t.Name)).ToHashSet();
+        return own.Contains(level) ? level : PlanLevels().Where(l => own.Contains(l) && SameFloor(l, level)).OrderBy(l => Math.Abs(FloorOf(l) - FloorOf(level))).FirstOrDefault() ?? level;
+    }
+
     private void SyncPlanCamera()
     {
         if (!IsSplit) return;
-        if (_walking && _walkLevel is { } walking && walking != SplitLevel) SetSplitLevel(walking); // the plan comes along
+        // The plan comes along when you walk to another floor, but it does not go back when you choose a level yourself
+        if (_walking && _walkLevel is { } walking)
+        {
+            if (_planWalkLevel is { } before && !SameFloor(before, walking) && !SameFloor(walking, SplitLevel)) SetSplitLevel(LevelLike(walking, SplitLevel));
+            _planWalkLevel = walking;
+        }
+        else _planWalkLevel = null;
         if (Viewport.Camera is PerspectiveCamera p)
             Plan.ShowCamera((new Point(p.Position.X, p.Position.Y), new Vector(p.LookDirection.X, p.LookDirection.Y), p.FieldOfView * Math.PI / 360));
         else Plan.ShowCamera(null);
@@ -291,10 +321,10 @@ public partial class ModelView
     {
         if (!IsInitialized) return;
         var level = SplitLevel;
-        var pins = level is null ? new List<PlanPin>() : OrderPins().Where(p => p.Level == level).ToList();
-        if (_draftPin is { } draft && draft.Level == level) pins.Add(draft);
+        var pins = level is null ? new List<PlanPin>() : OrderPins().Where(p => SameFloor(p.Level, level)).ToList();
+        if (_draftPin is { } draft && level is not null) pins.Add(draft); // also of another floor: it is in the 3D view then
         ShownPins = pins;
-        Plan.ShowPins(pins);
+        Plan.ShowPins(pins.Where(p => SameFloor(p.Level, level)).ToList());
         PlacePins();
     }
 
@@ -332,16 +362,17 @@ public partial class ModelView
     private void SyncPlanChosen()
     {
         if (!IsSplit) return;
-        int? room = _form?.Order.Place is { } p && p.Level == SplitLevel && Plan.Data is { } d
-            ? d.Rooms.FirstOrDefault(r => r.Name == p.Room && r == d.RoomAt(new Point(FromPlace(p).X, FromPlace(p).Y)))?.Element.Label : null;
+        int? room = _form?.Order.Place is { } p && p.Room is not null && SameFloor(p.Level, SplitLevel) && Plan.Data is { } d
+            ? d.Rooms.Where(r => r.Label == p.Room).OrderBy(r => r.Shape.Contains(FromPlace(p).X, FromPlace(p).Y) ? 0 : r.Shape.Distance(FromPlace(p).X, FromPlace(p).Y)).FirstOrDefault()?.Element.Label : null;
         Plan.Choose(_selection, room);
     }
 
     // ---------- Clicks ----------
 
-    private void PlanClicked(Point at)
+    internal void PlanClicked(Point at)
     {
         if (Plan.Data is not { } data || _model is null) return;
+        if (IsRenamingRooms) { RenameRoomAt(at); return; }
         var hit = data.ElementAt(at, 8 / Plan.Scale)?.Element;
         if (_form is not null) FormClickedOnPlan(data, at, hit);
         else
@@ -351,7 +382,15 @@ public partial class ModelView
             else SelectOnly(hit.Label);
             RightTabs.SelectedItem = PropertiesTab;
             if (IsPicking) return;
-            FollowPlan(PointOn(data, at, hit), hit);
+            // You stand there at once and can walk on; in front of an element you look at it
+            if (FollowBox.IsChecked != true) return;
+            if (hit is not null) LookAtPlace(PointOn(data, at, hit), hit.Label, walk: true);
+            else if (Viewport.Camera is ProjectionCamera cam)
+            {
+                var look = new Vector3D(cam.LookDirection.X, cam.LookDirection.Y, 0);
+                if (look.LengthSquared < 1e-9) look = new Vector3D(cam.UpDirection.X, cam.UpDirection.Y, 0); // from above
+                StartWalkAt(new Point3D(at.X, at.Y, data.Floor + 0.1), look.LengthSquared < 1e-9 ? new Vector3D(0, 1, 0) : look);
+            }
         }
     }
 
@@ -371,7 +410,7 @@ public partial class ModelView
     /// <summary>
     /// Moves the 3D view into the room, a few metres from a place and at eye height, on the side with the most free space.
     /// </summary>
-    internal void LookAtPlace(Point3D at, int? element, double ms = 500)
+    internal void LookAtPlace(Point3D at, int? element, double ms = 500, bool walk = false)
     {
         if (_model is null || Viewport.Camera is not PerspectiveCamera cam) return;
         const double far = 6.5, start = 0.35;
@@ -405,7 +444,14 @@ public partial class ModelView
         // Not down at the floor: a pin there is in the lower half of the view, and you see the room
         var look = new Point3D(at.X, at.Y, Math.Max(at.Z, floor + 1.0)) - eye;
         if (look.Length < 0.05) look = -best.Dir;
-        if (_walking) { StartWalkAt(eye, look); return; }
+        if (_walking || walk)
+        {
+            // From the floor there; and straight at the place, not only in its direction
+            StartWalkAt(new Point3D(eye.X, eye.Y, floor + 0.1), look);
+            _pitch = Math.Clamp(Math.Atan2(look.Z, Math.Sqrt(look.X * look.X + look.Y * look.Y)) * 180 / Math.PI, -50, 50);
+            ApplyWalkCamera();
+            return;
+        }
         StopCubeTurn();
         Viewport.SetView(eye, look, new Vector3D(0, 0, 1), ms);
     }
@@ -418,17 +464,26 @@ public partial class ModelView
             _pendingOrder = order; // the model is still loading
             return;
         }
+        if (IsOrderFormOpen) CloseOrderForm();
+        var labels = LabelsOf(order.Elements);
         if (order.Place is not { } place)
         {
-            SelectByGuids(order.Elements.Select(e => e.Guid).ToList());
+            if (labels.Count > 1) ShowSteps($"{order.Number}  {order.Title}", order.Elements, zoom: true);
+            else SelectByGuids(order.Elements.Select(e => e.Guid).ToList());
+            // The plan goes to the floor of the order, otherwise it would not be there
+            if (IsSplit && labels.Count > 0 && _model.Find(labels[0]) is { } first && MiddleOf(first) is { Level: { } its } middle)
+            {
+                if (!SameFloor(its, SplitLevel)) SetSplitLevel(its);
+                Plan.Reveal(new Point(middle.At.X, middle.At.Y));
+            }
             return;
         }
-        if (IsOrderFormOpen) CloseOrderForm();
-        var labels = order.Elements.Select(e => _model.ByGlobalId.TryGetValue(e.Guid, out var el) ? el.Label : (int?)null).OfType<int>().ToList();
-        SetSelection(labels);
+        if (labels.Count > 1) ShowSteps($"{order.Number}  {order.Title}", order.Elements, zoom: false);
+        else SetSelection(labels);
         SplitButton.IsChecked = true;
         var at = FromPlace(place);
-        SetSplitLevel(place.Level is { } l && PlanLevels().Contains(l) ? l : LevelAt(at.Z));
+        var level = place.Level is { } l && PlanLevels().Contains(l) ? l : LevelAt(at.Z);
+        if (!SameFloor(level, SplitLevel)) SetSplitLevel(level);
         Plan.Reveal(new Point(at.X, at.Y));
         LookAtPlace(at, labels.Count > 0 ? labels[0] : null);
     }

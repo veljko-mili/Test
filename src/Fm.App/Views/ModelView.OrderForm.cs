@@ -38,6 +38,8 @@ public partial class ModelView
         }
         if (IsPicking) FinishPicking(accept: false);
         CloseOrderForm();
+        SetRenaming(false);
+        bool planWasOpen = IsSplit;
         SplitButton.IsChecked = true;
         RightTabs.SelectedItem = PropertiesTab;
 
@@ -56,9 +58,10 @@ public partial class ModelView
         {
             var (at, level) = MiddleOf(el);
             if (_lastPick is { } pick && pick.Label == el.Label) at = pick.Point;
+            if (!planWasOpen && !SameFloor(level, SplitLevel)) SetSplitLevel(level); // a level you chose stays
             _ = PutPinAsync(at, level, null, look: false);
         }
-        else if (o.Place is { } place) SetSplitLevel(place.Level);
+        else if (o.Place is { } place && !SameFloor(place.Level, SplitLevel)) SetSplitLevel(place.Level);
         SetFormClick(choosePlace || o.Place is null && o.Elements.Count == 0 ? FormClick.Place : FormClick.None);
         FormChanged();
         Dispatcher.BeginInvoke(() => { if (_form is not null && !string.IsNullOrEmpty(PlaceText.Text)) FormTitleBox.Focus(); }, System.Windows.Threading.DispatcherPriority.Input);
@@ -134,7 +137,6 @@ public partial class ModelView
         string? room = null;
         if (level is not null)
         {
-            SetSplitLevel(level);
             form.Order.Place = ToPlace(at, level, null);
             SetDraftPin();
             FormChanged();
@@ -143,7 +145,7 @@ public partial class ModelView
                 var data = await PlanOf(level);
                 if (!ReferenceEquals(form, _form) || !ReferenceEquals(model, _model)) return;
                 var p = inFront ?? at;
-                room = data.RoomAt(new Point(p.X, p.Y))?.Name;
+                room = data.RoomAt(new Point(p.X, p.Y))?.Label;
             }
             catch (Exception) { /* the order is made without a room */ }
         }
@@ -152,7 +154,7 @@ public partial class ModelView
         SetFormClick(FormClick.None);
         SetDraftPin();
         FormChanged();
-        Plan.Reveal(new Point(at.X, at.Y));
+        if (SameFloor(level, SplitLevel)) Plan.Reveal(new Point(at.X, at.Y));
         if (look) FollowPlan(at, el);
         FormTitleBox.Focus();
     }

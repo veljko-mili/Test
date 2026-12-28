@@ -11,7 +11,15 @@ internal enum PlanKind { Wall, Opening, Other }
 /// <summary>An element on the floor plan: cut at the height of the plan, or lying below it.</summary>
 internal sealed record PlanElement(ElementInfo Element, PlanKind Kind, PlanShape Shape);
 
-internal sealed record PlanRoom(ElementInfo Element, string Name, PlanShape Shape, double Area, Point LabelAt);
+internal sealed record PlanRoom(ElementInfo Element, PlanShape Shape, double Area, Point LabelAt)
+{
+    /// <summary>Its name, or else its number.</summary>
+    public string Title => Element.RoomTitle;
+    /// <summary>"Kitchen 101", as it is written in a work order.</summary>
+    public string Label => Element.RoomLabel;
+    /// <summary>"101 · 26 m²"; only the area when the title is the number.</summary>
+    public string Below => (Element.RoomNumber is { } n && n != Title ? n + " · " : "") + $"{Area:0.#} m²";
+}
 
 /// <summary>
 /// The floor plan of a level, made from the 3D model: what is cut at the height of the plan (walls dark, doors and
@@ -59,7 +67,7 @@ internal sealed class PlanData
                     if (el.IfcType == "IFCSPACE")
                     {
                         var (x, y) = shape.LabelPoint();
-                        rooms.Add(new PlanRoom(el, el.RoomName ?? el.DisplayName, shape, shape.Area, new Point(x, y)));
+                        rooms.Add(new PlanRoom(el, shape, shape.Area, new Point(x, y)));
                     }
                     else elements.Add(new PlanElement(el, KindOf(el.IfcType), shape));
                 }

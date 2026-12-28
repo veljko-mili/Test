@@ -38,6 +38,39 @@ public sealed class ProjectDatabaseTests : IDisposable
     }
 
     [Fact]
+    public void Rooms_get_names_and_go_back_to_the_model()
+    {
+        using var db = ProjectDatabase.Open(_path);
+        db.SetRoomName(new RoomName { Guid = "R1", Number = "L.S.01", Level = "Suteren", Name = " Sanitarije " });
+        Assert.Equal("Sanitarije", Assert.Single(db.GetRoomNames()).Name);
+        db.SetRoomName(new RoomName { Guid = "R1", Number = "L.S.01", Level = "Suteren", Name = "WC" });
+        Assert.Equal("WC", Assert.Single(db.GetRoomNames()).Name);
+        // The room has another GlobalId after a new export: the name is taken away by its number
+        db.SetRoomName(new RoomName { Guid = "R1-new", Number = "L.S.01", Level = "Suteren", Name = "" });
+        Assert.Empty(db.GetRoomNames());
+    }
+
+    [Fact]
+    public void Selection_sets_keep_their_elements()
+    {
+        using var db = ProjectDatabase.Open(_path);
+        var s = db.SaveSelectionSet(new SelectionSet { Name = "Floor boxes" });
+        Assert.Equal(2, db.AddToSelectionSet(s.Id, new OrderElement[] { new() { Guid = "A", FmCode = "1244" }, new() { Guid = "B" } }));
+        Assert.Equal(1, db.AddToSelectionSet(s.Id, new OrderElement[] { new() { Guid = "A" }, new() { Guid = "C" } }));
+        Assert.Throws<ArgumentException>(() => db.SaveSelectionSet(new SelectionSet { Name = "floor BOXES" }));
+        db.RemoveFromSelectionSet(s.Id, new[] { "B" });
+        Assert.Equal(new[] { "A", "C" }, db.GetSelectionSets().Single().Elements.Select(e => e.Guid));
+        // A new GlobalId after an export: found again by the FM code
+        db.RelinkByFmCode(new HashSet<string> { "A2", "C" }, new Dictionary<string, string> { ["1244"] = "A2" });
+        Assert.Contains(db.GetSelectionSets().Single().Elements, e => e.Guid == "A2");
+        s.Name = "Boxes";
+        db.SaveSelectionSet(s);
+        Assert.Equal("Boxes", db.GetSelectionSets().Single().Name);
+        db.DeleteSelectionSet(s.Id);
+        Assert.Empty(db.GetSelectionSets());
+    }
+
+    [Fact]
     public void New_orders_get_sequential_numbers_and_round_trip()
     {
         using (var db = ProjectDatabase.Open(_path))

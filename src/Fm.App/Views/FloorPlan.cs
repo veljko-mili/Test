@@ -133,6 +133,10 @@ public sealed class FloorPlan : FrameworkElement
     /// <summary>A click at a place (metres).</summary>
     public event Action<Point>? PlaceClicked;
     public event Action<PlanPin>? PinClicked;
+    /// <summary>A click with the right button at a place (metres).</summary>
+    public event Action<Point>? PlaceRightClicked;
+    /// <summary>The plan was moved, zoomed or changed.</summary>
+    public event Action? ViewChanged;
 
     public FloorPlan()
     {
@@ -232,7 +236,11 @@ public sealed class FloorPlan : FrameworkElement
         using (var dc = _plan.RenderOpen())
             if (_data is not null && ActualWidth > 1) DrawPlan(dc, _data);
         RedrawTop();
+        ViewChanged?.Invoke();
     }
+
+    /// <summary>What is shown has another text (a room was renamed).</summary>
+    public void Refresh() => Redraw();
 
     private Pen Line(Brush b, double pixels, double unit)
     {
@@ -288,9 +296,9 @@ public sealed class FloorPlan : FrameworkElement
             {
                 double w = (r.Shape.MaxX - r.Shape.MinX) * _scale, h = (r.Shape.MaxY - r.Shape.MinY) * _scale;
                 if (w < 36 || h < 20) continue;
-                var name = new FormattedText(r.Name, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Bold, 12.5, RoomText, dpi)
+                var name = new FormattedText(r.Title, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Bold, 12.5, RoomText, dpi)
                     { MaxTextWidth = Math.Max(30, w - 8), MaxLineCount = 2, Trimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center };
-                var area = new FormattedText($"{r.Area:0.#} m²", CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Face, 11, AreaText, dpi)
+                var area = new FormattedText(r.Below, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Face, 11, AreaText, dpi)
                     { MaxTextWidth = Math.Max(30, w - 8), MaxLineCount = 1, TextAlignment = TextAlignment.Center };
                 bool withArea = h > name.Height + area.Height + 6;
                 var at = ToScreen(r.LabelAt);
@@ -376,7 +384,9 @@ public sealed class FloorPlan : FrameworkElement
         ReleaseMouseCapture();
         Cursor = null;
         e.Handled = true;
-        if (!_moved && e.ChangedButton == MouseButton.Left) Click(e.GetPosition(this));
+        if (_moved || _data is null) return;
+        if (e.ChangedButton == MouseButton.Left) Click(e.GetPosition(this));
+        else if (e.ChangedButton == MouseButton.Right) PlaceRightClicked?.Invoke(ToWorld(e.GetPosition(this)));
     }
 
     /// <summary>What a click at a point of the plan does (also for tests).</summary>

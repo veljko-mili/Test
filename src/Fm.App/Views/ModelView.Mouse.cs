@@ -287,6 +287,7 @@ public partial class ModelView
         var whole = _treeRoots.Where(n => n.IsHidden).ToList();
         bool all = whole.Count > 0 && whole.Sum(n => n.Elements().Count(e => _hidden.Contains(e.Label))) == _hidden.Count;
         HiddenRun.Text = !all ? $"{Look.Count(_hidden.Count, "element")} hidden"
+            : _treeMode == TreeMode.Sets ? $"{Look.Count(_hidden.Count, "element")} hidden"
             : TreeByCategory ? $"{Look.Count(whole.Count, "category", "categories")} hidden"
             : $"{Look.Count(whole.Count, _files.Count > 1 ? "model" : "level")} hidden";
     }

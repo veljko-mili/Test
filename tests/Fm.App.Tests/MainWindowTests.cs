@@ -442,7 +442,7 @@ public class MainWindowTests
         Pump(300);
         var plan = mv.Plan;
         var data = plan.Data!;
-        Console.WriteLine($"Plan of {data.Level}: {data.Elements.Count} cut, {data.Lower.Count} lower, rooms {string.Join(", ", data.Rooms.Select(r => $"{r.Name} {r.Area:0.0}"))}; bounds {data.Bounds}");
+        Console.WriteLine($"Plan of {data.Level}: {data.Elements.Count} cut, {data.Lower.Count} lower, rooms {string.Join(", ", data.Rooms.Select(r => $"{r.Label} {r.Area:0.0}"))}; bounds {data.Bounds}");
         Assert.Equal("Erdgeschoss", data.Level);
         Assert.Contains(data.Elements, e => e.Kind == PlanKind.Wall);
         Assert.Contains(data.Elements, e => e.Element.IfcType == "IFCDOOR");
@@ -460,14 +460,14 @@ public class MainWindowTests
         plan.Click(plan.ToScreen(new Point(room.LabelAt.X + 0.4, room.LabelAt.Y + 0.3)));
         PumpUntil(() => !mv.IsChoosingPlace, TimeSpan.FromSeconds(10));
         var form = mv.OrderFormEditor!;
-        Assert.Equal(room.Name, form.Order.Place!.Room);
+        Assert.Equal(room.Label, form.Order.Place!.Room);
         Assert.Equal("Erdgeschoss", form.Order.Place.Level);
         Assert.Empty(form.Elements);
-        Assert.Equal($"Erdgeschoss, {room.Name}", form.Order.Location);
+        Assert.Equal($"Erdgeschoss, {room.Label}", form.Order.Location);
         form.Order.Title = "Stain on the ceiling";
         Assert.True(mv.SaveOrderForm());
         var stain = vm.AllOrders.Single(o => o.Title == "Stain on the ceiling");
-        Assert.Equal(room.Name, stain.Place!.Room);
+        Assert.Equal(room.Label, stain.Place!.Room);
         Assert.Empty(stain.Elements);
         Assert.Contains(mv.ShownPins, p => p.Order.Id == stain.Id);
 
@@ -505,6 +505,99 @@ public class MainWindowTests
         mv.PlacePinsNow();
         Assert.Contains(mv.Pins3D.Pins, p => p.Pin.Order.Id == stain.Id);
         Screenshot((FrameworkElement)w.Content, "42-show-order");
+
+        // The room gets a name; the order in it too
+        mv.RenameRoomsButton.IsChecked = true;
+        Assert.True(mv.IsRenamingRooms);
+        plan.Click(plan.ToScreen(room.LabelAt));
+        Assert.True(mv.IsRoomEditorOpen);
+        mv.RoomNameBox.Text = "Conference room";
+        Pump(200);
+        Screenshot((FrameworkElement)w.Content, "47-rename-room");
+        mv.EndRoomEditor(save: true);
+        Assert.Equal("Conference room", room.Title);
+        stain = vm.AllOrders.Single(o => o.Id == stain.Id);
+        Assert.Equal(room.Label, stain.Place!.Room);
+        Assert.Equal($"Erdgeschoss, {room.Label}", stain.Location);
+        Assert.Equal("Conference room", Assert.Single(vm.Db!.GetRoomNames()).Name);
+        mv.RenameRoom(room, "");
+        Assert.Empty(vm.Db.GetRoomNames());
+        stain = vm.AllOrders.Single(o => o.Id == stain.Id);
+        Assert.Equal(room.Label, stain.Place!.Room);
+        mv.RenameRoomsButton.IsChecked = false;
+        Assert.Equal(2, mv.PlanMenu(data, room.LabelAt).Items.OfType<System.Windows.Controls.MenuItem>().Count());
+
+        // A click on the plan: you stand there and walk; in front of a door you look at it
+        mv.PlanClicked(new Point(room.LabelAt.X + 0.4, room.LabelAt.Y + 0.3));
+        Assert.True(mv.IsWalking);
+        Assert.True(Math.Abs(mv.WalkEye.X - room.LabelAt.X - 0.4) + Math.Abs(mv.WalkEye.Y - room.LabelAt.Y - 0.3) < 0.05, $"Walking at {mv.WalkEye}");
+        Pump(300);
+        mv.PlanClicked(new Point(box.X + box.SizeX / 2 + 0.3, box.Y + box.SizeY / 2));
+        Assert.True(mv.IsWalking);
+        Assert.Contains(door.Element.Label, mv.Selection);
+        Pump(400);
+        Screenshot((FrameworkElement)w.Content, "48-plan-walk");
+        mv.StopWalk();
+
+        // The level of the plan stays, whatever is selected
+        var upstairs = model.Elements.Values.First(e => e.Storey == "Dachgeschoss" && mv.PartCountOf(e.Label) > 0);
+        mv.SetSelection(new[] { upstairs.Label });
+        Pump(100);
+        Assert.Equal("Erdgeschoss", mv.SplitLevelBox.SelectedItem);
+        mv.FollowBox.IsChecked = false;
+        mv.PlanClicked(new Point(room.LabelAt.X + 0.4, room.LabelAt.Y + 0.3));
+        Assert.False(mv.IsWalking);
+        mv.FollowBox.IsChecked = true;
+
+        // A selection set, and its elements one by one
+        var windows = model.Elements.Values.Where(e => e.Category == "Windows").ToList();
+        mv.SetSelection(windows.Take(4).Select(e => e.Label));
+        mv.AddToSet(new SelectionSet { Name = "Windows to clean" }, mv.SelectedOrderElements());
+        var set = Assert.Single(vm.SelectionSets);
+        Assert.Equal(4, set.Elements.Count);
+        mv.SetSelection(windows.Skip(3).Take(2).Select(e => e.Label));
+        mv.AddToSet(set, mv.SelectedOrderElements());
+        set = Assert.Single(vm.SelectionSets);
+        Assert.Equal(5, set.Elements.Count);
+        mv.ShowSet(set);
+        Assert.Equal(5, mv.StepCount);
+        Assert.Equal(-1, mv.CurrentStep);
+        Assert.Equal(5, mv.Selection.Count);
+        Pump(500);
+        Screenshot((FrameworkElement)w.Content, "49-selection-set");
+        mv.GoToStep(0);
+        mv.GoToStep(mv.CurrentStep + 1);
+        Assert.Equal(1, mv.CurrentStep);
+        Assert.Equal(windows[1].Label, Assert.Single(mv.Selection));
+        mv.SetSelection(new[] { upstairs.Label }); // something else: the list goes
+        Assert.Equal(0, mv.StepCount);
+
+        // A work order with several elements: all of them, then each
+        var several = new WorkOrder { Title = "Clean the windows", Elements = set.Elements.ToList() };
+        vm.SaveOrder(several);
+        mv.ShowOrder(several);
+        Assert.Equal(5, mv.Selection.Count);
+        mv.GoToStep(2);
+        Pump(700);
+        Assert.Equal(Visibility.Visible, mv.StepsPanel.Visibility);
+        Screenshot((FrameworkElement)w.Content, "50-order-elements");
+        vm.DeleteOrder(several);
+
+        // The sets in the element tree
+        mv.SplitButton.IsChecked = false;
+        mv.SetTreeMode(ModelView.TreeMode.Sets);
+        Assert.Equal("Windows to clean", ((System.Collections.IEnumerable)mv.Tree.ItemsSource).Cast<TreeNodeVm>().Single().Name);
+        ((System.Collections.IEnumerable)mv.Tree.ItemsSource).Cast<TreeNodeVm>().Single().IsExpanded = true;
+        mv.ClearSelection_ForTests();
+        Pump(300);
+        Screenshot((FrameworkElement)w.Content, "51-sets-tree");
+        vm.DeleteSet(vm.SelectionSets[0]);
+        Assert.Empty(((System.Collections.IEnumerable)mv.Tree.ItemsSource).Cast<TreeNodeVm>());
+        Assert.Equal(Visibility.Visible, mv.SetsHint.Visibility);
+        mv.SetTreeMode(byCategory: false);
+        mv.SplitButton.IsChecked = true;
+        PumpUntil(() => mv.IsPlanShown, TimeSpan.FromSeconds(30));
+        Pump(300);
 
         // A page of a PDF over the plan, aligned with two points
         var pdf = Path.Combine(folder, "Ground floor.pdf");

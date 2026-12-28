@@ -16,10 +16,21 @@ public sealed class ElementInfo
     public required string Category { get; init; }
     public string? Storey { get; set; }
     public string? Tag { get; init; }
-    /// <summary>The name of a room (IFC keeps the number in Name and the name in LongName); null for other elements.</summary>
-    public string? RoomName { get; init; }
 
-    public string DisplayName => string.IsNullOrWhiteSpace(Name) ? IfcType : Name;
+    // Rooms (see RoomTexts)
+    public bool IsRoom => IfcType == "IFCSPACE";
+    /// <summary>The number of a room, e.g. "L.S.01"; null when the file has none.</summary>
+    public string? RoomNumber { get; init; }
+    /// <summary>The name of a room in the file; null when the file has none (or only a general word such as "Rooms").</summary>
+    public string? RoomName { get; init; }
+    /// <summary>The name given to a room in the project; it goes before the one in the file.</summary>
+    public string? GivenName { get; set; }
+    /// <summary>The name of a room, or else its number.</summary>
+    public string RoomTitle => GivenName ?? RoomName ?? RoomNumber ?? (string.IsNullOrWhiteSpace(Name) ? "Room" : Name);
+    /// <summary>"Kitchen 101"</summary>
+    public string RoomLabel => RoomNumber is { } n && n != RoomTitle ? $"{RoomTitle} {n}" : RoomTitle;
+
+    public string DisplayName => IsRoom ? RoomLabel : string.IsNullOrWhiteSpace(Name) ? IfcType : Name;
     public string LongName => $"{DisplayName} ({Category})";
 }
 
@@ -119,7 +130,7 @@ public sealed class IfcModel : IDisposable
     public ElementInfo? Find(int label)
     {
         if (Elements.TryGetValue(label, out var e)) return e;
-        return Entity(label) is IIfcProduct p ? Info(p, LabelOffset, null) : null;
+        return Entity(label) is IIfcProduct p ? Info(p, LabelOffset, null, null) : null;
     }
 
     /// <summary>The entity of an (offset) element label, or null when the label is not of this file.</summary>
@@ -135,7 +146,7 @@ public sealed class IfcModel : IDisposable
         "IFCOPENINGELEMENT", "IFCANNOTATION", "IFCGRID", "IFCVIRTUALELEMENT",
     };
 
-    private static ElementInfo Info(IIfcProduct p, int offset, Dictionary<int, string>? flowTypes) => new()
+    private static ElementInfo Info(IIfcProduct p, int offset, Dictionary<int, string>? flowTypes, Dictionary<int, (string? Number, string? Name)>? rooms) => new()
     {
         Label = offset + p.EntityLabel,
         GlobalId = p.GlobalId.ToString() ?? "",
@@ -143,7 +154,8 @@ public sealed class IfcModel : IDisposable
         IfcType = p.ExpressType.ExpressNameUpper,
         Category = Categories.Of(p.ExpressType.ExpressNameUpper, flowTypes is null ? TypeOf(p) : flowTypes.GetValueOrDefault(p.EntityLabel)),
         Tag = (p as IIfcElement)?.Tag?.ToString(),
-        RoomName = p is IIfcSpace s ? new[] { s.LongName?.ToString(), s.Name?.ToString() }.FirstOrDefault(n => !string.IsNullOrWhiteSpace(n)) : null,
+        RoomNumber = rooms?.GetValueOrDefault(p.EntityLabel).Number,
+        RoomName = rooms?.GetValueOrDefault(p.EntityLabel).Name,
     };
 
     /// <summary>
@@ -163,12 +175,64 @@ public sealed class IfcModel : IDisposable
         return map;
     }
 
+    /// <summary>
+    /// Numbers and names of the rooms. Revit writes the number in Name and the name in LongName. Other exporters write a
+    /// general word there ("Rooms") and keep the number, and perhaps the name, in the properties.
+    /// </summary>
+    private static Dictionary<int, (string? Number, string? Name)> RoomTexts(IfcStore store)
+    {
+        static string? Text(object? v) => v?.ToString()?.Trim() is { Length: > 0 } t && !IsGeneralRoomWord(t) ? t : null;
+        var result = new Dictionary<int, (string? Number, string? Name)>();
+        var unclear = new HashSet<int>();
+        foreach (var s in store.Instances.OfType<IIfcSpace>())
+        {
+            string? name = Text(s.Name), longName = Text(s.LongName);
+            result[s.EntityLabel] = longName is null ? (null, name) : name == longName ? (null, name) : (name, longName);
+            if (longName is null || name is null) unclear.Add(s.EntityLabel);
+        }
+        if (unclear.Count == 0) return result;
+
+        // Read once for all rooms (asking each room for its properties is slow in a large file)
+        var found = new Dictionary<int, (string? Number, string? Name)>();
+        foreach (var r in store.Instances.OfType<IIfcRelDefinesByProperties>())
+        {
+            if (r.RelatingPropertyDefinition is not IIfcPropertySet set) continue;
+            var rooms = r.RelatedObjects.Where(o => unclear.Contains(o.EntityLabel)).ToList();
+            if (rooms.Count == 0) continue;
+            string? number = null, name = null;
+            foreach (var p in set.HasProperties.OfType<IIfcPropertySingleValue>())
+                switch (p.Name.ToString().ToUpperInvariant())
+                {
+                    case "NUMBER" or "ROOM NUMBER": number ??= Text(p.NominalValue?.Value); break;
+                    case "NAME" or "ROOM NAME": name ??= Text(p.NominalValue?.Value); break;
+                }
+            if (number is null && name is null) continue;
+            foreach (var o in rooms)
+            {
+                var (n, m) = found.GetValueOrDefault(o.EntityLabel);
+                found[o.EntityLabel] = (n ?? number, m ?? name);
+            }
+        }
+        foreach (var (label, (number, name)) in found)
+        {
+            var (n, m) = result[label];
+            if (m == number) m = null; // only the number was written, in Name
+            result[label] = (n ?? number, m ?? name);
+        }
+        return result;
+    }
+
+    /// <summary>What programs write when a room has no name of its own.</summary>
+    private static bool IsGeneralRoomWord(string t) => t.ToUpperInvariant() is "ROOM" or "ROOMS" or "SPACE" or "SPACES" or "RAUM" or "RÄUME"
+        or "PROSTORIJA" or "PROSTORIJE" or "SOBA" or "SOBE" or "<UNNAMED>" or "UNNAMED";
+
     private static string? TypeOf(IIfcProduct p) => Categories.IsGenericFlow(p.ExpressType.ExpressNameUpper)
         ? p.IsTypedBy.Select(r => r.RelatingType).FirstOrDefault()?.ExpressType.ExpressNameUpper : null;
 
     private static (List<StoreyNode>, Dictionary<int, ElementInfo>) BuildTree(IfcStore store, int offset)
     {
         var flowTypes = FlowTypes(store);
+        var rooms = RoomTexts(store);
         var elements = new Dictionary<int, ElementInfo>();
         var placed = new HashSet<int>();
         var storeys = new List<(string Name, double Elevation, List<ElementInfo> Items)>();
@@ -176,7 +240,7 @@ public sealed class IfcModel : IDisposable
         foreach (var s in store.Instances.OfType<IIfcBuildingStorey>())
         {
             var items = new List<ElementInfo>();
-            CollectContained(s, items, placed, elements, offset, flowTypes);
+            CollectContained(s, items, placed, elements, offset, flowTypes, rooms);
             var name = s.Name?.ToString();
             if (string.IsNullOrWhiteSpace(name)) name = s.LongName?.ToString();
             if (string.IsNullOrWhiteSpace(name)) name = $"Level #{s.EntityLabel}";
@@ -190,7 +254,7 @@ public sealed class IfcModel : IDisposable
         {
             if (placed.Contains(p.EntityLabel) || p is IIfcSpatialStructureElement and not IIfcSpace and not IIfcSite) continue;
             if (p.Representation is null || SkipTypes.Contains(p.ExpressType.ExpressNameUpper)) continue;
-            var info = Info(p, offset, flowTypes);
+            var info = Info(p, offset, flowTypes, rooms);
             elements[info.Label] = info;
             rest.Add(info);
         }
@@ -205,12 +269,12 @@ public sealed class IfcModel : IDisposable
     }
 
     private static void CollectContained(IIfcSpatialElement spatial, List<ElementInfo> items, HashSet<int> placed, Dictionary<int, ElementInfo> elements, int offset,
-        Dictionary<int, string> flowTypes)
+        Dictionary<int, string> flowTypes, Dictionary<int, (string? Number, string? Name)> rooms)
     {
         void Add(IIfcProduct p)
         {
             if (SkipTypes.Contains(p.ExpressType.ExpressNameUpper) || !placed.Add(p.EntityLabel)) return;
-            var info = Info(p, offset, flowTypes);
+            var info = Info(p, offset, flowTypes, rooms);
             elements[info.Label] = info;
             items.Add(info);
             // Parts of assemblies (e.g. curtain walls, stairs)
@@ -223,7 +287,7 @@ public sealed class IfcModel : IDisposable
         foreach (var child in spatial.IsDecomposedBy.SelectMany(r => r.RelatedObjects).OfType<IIfcSpatialElement>())
         {
             if (child is IIfcSpace space) Add(space);
-            CollectContained(child, items, placed, elements, offset, flowTypes);
+            CollectContained(child, items, placed, elements, offset, flowTypes, rooms);
         }
     }
 

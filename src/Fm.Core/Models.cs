@@ -68,6 +68,25 @@ public sealed class OrderElement
     public OrderElement Clone() => (OrderElement)MemberwiseClone();
 }
 
+/// <summary>A group of model elements with a name, kept in the project (as a selection set in Navisworks).</summary>
+public sealed class SelectionSet
+{
+    public long Id { get; set; }
+    public string Name { get; set; } = "";
+    public List<OrderElement> Elements { get; set; } = new();
+}
+
+/// <summary>A name you gave to a room; the model itself is not changed.</summary>
+public sealed class RoomName
+{
+    /// <summary>IFC GlobalId of the room.</summary>
+    public string Guid { get; set; } = "";
+    /// <summary>The room's number and level, to find it again when its GlobalId changes with a new export.</summary>
+    public string? Number { get; set; }
+    public string? Level { get; set; }
+    public string Name { get; set; } = "";
+}
+
 /// <summary>
 /// Where the work is: a point in the model (metres, the coordinates of the IFC files), with its level and room.
 /// An order can have a place without any element (e.g. a stain on a ceiling).

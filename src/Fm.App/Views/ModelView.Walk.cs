@@ -304,7 +304,7 @@ public partial class ModelView
         WalkStep(forward, right, dt, run, up);
     }
 
-    private static bool IsTyping() =>
+    private bool IsTyping() => OrderForm.IsKeyboardFocusWithin ||
         Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase or PasswordBox or ComboBox { IsEditable: true };
 
     /// <summary>One step: move (stopped by walls), then stay on the floor (stairs up and down, falling).</summary>
@@ -491,6 +491,7 @@ public partial class ModelView
                 if (IsTyping()) return false;
                 SetGhost(!_ghost);
                 return true;
+            case Key.PageUp or Key.PageDown or Key.Space when IsTyping(): return false;
             case Key.PageUp: WalkLevelStep(+1); return true;
             case Key.PageDown: WalkLevelStep(-1); return true;
             case Key.Space: return true; // no "fit" while walking

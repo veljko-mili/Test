@@ -445,6 +445,8 @@ public partial class MainViewModel : ObservableObject
     public void Refresh()
     {
         _orders = Db?.GetWorkOrders() ?? new List<WorkOrder>();
+        SelectionSets = Db?.GetSelectionSets() ?? new List<SelectionSet>();
+        RoomNames = Db?.GetRoomNames() ?? new List<RoomName>();
         Companies = Db?.GetCompanies() ?? new List<Company>();
         AllPeople = Db?.GetPeople() ?? new List<Person>();
         var today = Today;
@@ -577,6 +579,31 @@ public partial class MainViewModel : ObservableObject
         Refresh();
         return hadNext is null && o.NextOrderId is { } id ? _orders.FirstOrDefault(x => x.Id == id) : null;
     }
+
+    // ---------- Rooms and selection sets ----------
+    public IReadOnlyList<SelectionSet> SelectionSets { get; private set; } = Array.Empty<SelectionSet>();
+    public IReadOnlyList<RoomName> RoomNames { get; private set; } = Array.Empty<RoomName>();
+
+    /// <summary>Names a room; the orders in it get the new name too.</summary>
+    public void RenameRoom(RoomName room, IEnumerable<(long OrderId, string? Room, string? Location)> orders)
+    {
+        Db!.SetRoomName(room);
+        foreach (var (id, name, location) in orders) Db.SetOrderRoom(id, name, location);
+        Refresh();
+    }
+
+    /// <summary>Adds elements to a set (a new one when it has no Id). Returns how many were not in it yet.</summary>
+    public int AddToSet(SelectionSet set, IEnumerable<OrderElement> elements)
+    {
+        if (set.Id == 0) Db!.SaveSelectionSet(set);
+        var n = Db!.AddToSelectionSet(set.Id, elements);
+        Refresh();
+        return n;
+    }
+
+    public void RemoveFromSet(SelectionSet set, IEnumerable<string> guids) { Db!.RemoveFromSelectionSet(set.Id, guids); Refresh(); }
+    public void RenameSet(SelectionSet set, string name) { Db!.SaveSelectionSet(new SelectionSet { Id = set.Id, Name = name }); Refresh(); }
+    public void DeleteSet(SelectionSet set) { Db!.DeleteSelectionSet(set.Id); Refresh(); }
 
     /// <summary>Reloads everything after a change made directly in the database.</summary>
     public void NotifyChanged() => Refresh();

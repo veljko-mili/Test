@@ -11,7 +11,7 @@ namespace Fm.Core;
 public sealed class ProjectDatabase : IDisposable
 {
     public const string FileExtension = ".fmdb";
-    private const int SchemaVersion = 7;
+    private const int SchemaVersion = 8;
 
     /// <summary>Name of the company that old free-text assignees are moved into.</summary>
     public const string MigratedCompanyName = "Internal team";
@@ -84,6 +84,7 @@ public sealed class ProjectDatabase : IDisposable
         if (version < 5) MigrateToV5(tx);
         if (version < 6) MigrateToV6(tx);
         if (version < 7) MigrateToV7(tx);
+        if (version < 8) MigrateToV8(tx);
         _conn.Execute($"PRAGMA user_version = {SchemaVersion}", transaction: tx);
         tx.Commit();
     }
@@ -234,6 +235,28 @@ public sealed class ProjectDatabase : IDisposable
             ALTER TABLE work_orders ADD COLUMN PlaceLevel TEXT;
             ALTER TABLE work_orders ADD COLUMN PlaceRoom TEXT;
             ALTER TABLE drawings ADD COLUMN Page INTEGER NOT NULL DEFAULT 0;
+            """, transaction: tx);
+
+    /// <summary>v8: names given to rooms, and selection sets.</summary>
+    private void MigrateToV8(SqliteTransaction tx) =>
+        _conn.Execute("""
+            CREATE TABLE room_names (
+                Guid   TEXT PRIMARY KEY,
+                Number TEXT,
+                Level  TEXT,
+                Name   TEXT NOT NULL
+            );
+            CREATE TABLE selection_sets (
+                Id   INTEGER PRIMARY KEY AUTOINCREMENT,
+                Name TEXT NOT NULL UNIQUE COLLATE NOCASE
+            );
+            CREATE TABLE selection_set_elements (
+                SetId  INTEGER NOT NULL REFERENCES selection_sets(Id) ON DELETE CASCADE,
+                Guid   TEXT NOT NULL,
+                Name   TEXT,
+                FmCode TEXT,
+                PRIMARY KEY (SetId, Guid)
+            );
             """, transaction: tx);
 
     private static string ModelName(string path) => Path.GetFileNameWithoutExtension(path.Replace('\\', '/'));
@@ -574,6 +597,14 @@ public sealed class ProjectDatabase : IDisposable
             n += _conn.Execute("UPDATE OR IGNORE document_elements SET Guid = @newGuid WHERE DocumentId = @docId AND Guid = @guid",
                 new { newGuid, docId, guid }, tx);
         }
+        var staleSets = _conn.Query<(long SetId, string Guid, string FmCode)>(
+            "SELECT SetId, Guid, FmCode FROM selection_set_elements WHERE IFNULL(FmCode, '') <> ''", transaction: tx).ToList();
+        foreach (var (setId, guid, code) in staleSets)
+        {
+            if (modelGuids.Contains(guid) || !guidByFmCode.TryGetValue(code, out var newGuid) || newGuid == guid) continue;
+            n += _conn.Execute("UPDATE OR IGNORE selection_set_elements SET Guid = @newGuid WHERE SetId = @setId AND Guid = @guid",
+                new { newGuid, setId, guid }, tx);
+        }
         tx.Commit();
         return n;
     }
@@ -725,6 +756,65 @@ public sealed class ProjectDatabase : IDisposable
         foreach (var v in old) DeleteModelVersion(v.Id);
         return old;
     }
+
+    // ---------- Rooms ----------
+    public List<RoomName> GetRoomNames() => _conn.Query<RoomName>("SELECT * FROM room_names").ToList();
+
+    /// <summary>Gives a room a name; an empty name goes back to the one from the model.</summary>
+    public void SetRoomName(RoomName room)
+    {
+        if (string.IsNullOrEmpty(room.Guid)) throw new ArgumentException("The room has no GlobalId.");
+        room.Name = room.Name.Trim();
+        if (room.Name.Length == 0) _conn.Execute("DELETE FROM room_names WHERE Guid = @Guid OR (Number IS NOT NULL AND Number = @Number AND Level IS @Level)", room);
+        else
+            _conn.Execute("""
+                INSERT INTO room_names (Guid, Number, Level, Name) VALUES (@Guid, @Number, @Level, @Name)
+                ON CONFLICT(Guid) DO UPDATE SET Number = excluded.Number, Level = excluded.Level, Name = excluded.Name
+                """, room);
+    }
+
+    /// <summary>The room of an order's place got another name (only the texts change).</summary>
+    public void SetOrderRoom(long orderId, string? room, string? location) =>
+        _conn.Execute("UPDATE work_orders SET PlaceRoom = @room, Location = @location WHERE Id = @orderId", new { orderId, room, location });
+
+    // ---------- Selection sets ----------
+    public List<SelectionSet> GetSelectionSets()
+    {
+        var sets = _conn.Query<SelectionSet>("SELECT * FROM selection_sets ORDER BY Name COLLATE NOCASE").ToList();
+        var byId = sets.ToDictionary(s => s.Id);
+        foreach (var e in _conn.Query<(long SetId, string Guid, string? Name, string? FmCode)>("SELECT SetId, Guid, Name, FmCode FROM selection_set_elements ORDER BY rowid"))
+            if (byId.TryGetValue(e.SetId, out var s)) s.Elements.Add(new OrderElement { Guid = e.Guid, Name = e.Name, FmCode = e.FmCode });
+        return sets;
+    }
+
+    /// <summary>Adds or renames a set (its elements are changed with the two methods below).</summary>
+    public SelectionSet SaveSelectionSet(SelectionSet s)
+    {
+        s.Name = s.Name.Trim();
+        if (s.Name.Length == 0) throw new ArgumentException("The selection set needs a name.");
+        if (_conn.ExecuteScalar<long?>("SELECT Id FROM selection_sets WHERE Name = @Name COLLATE NOCASE AND Id <> @Id", s) is not null)
+            throw new ArgumentException($"A selection set \"{s.Name}\" already exists.");
+        if (s.Id == 0) s.Id = _conn.ExecuteScalar<long>("INSERT INTO selection_sets (Name) VALUES (@Name); SELECT last_insert_rowid();", s);
+        else _conn.Execute("UPDATE selection_sets SET Name = @Name WHERE Id = @Id", s);
+        return s;
+    }
+
+    public void DeleteSelectionSet(long id) => _conn.Execute("DELETE FROM selection_sets WHERE Id = @id", new { id });
+
+    /// <summary>Returns how many elements were not in the set yet.</summary>
+    public int AddToSelectionSet(long setId, IEnumerable<OrderElement> elements)
+    {
+        using var tx = _conn.BeginTransaction();
+        int added = 0;
+        foreach (var e in elements.Where(e => !string.IsNullOrEmpty(e.Guid)))
+            added += _conn.Execute("INSERT OR IGNORE INTO selection_set_elements (SetId, Guid, Name, FmCode) VALUES (@setId, @Guid, @Name, @FmCode)",
+                new { setId, e.Guid, e.Name, e.FmCode }, tx);
+        tx.Commit();
+        return added;
+    }
+
+    public void RemoveFromSelectionSet(long setId, IEnumerable<string> guids) =>
+        _conn.Execute("DELETE FROM selection_set_elements WHERE SetId = @setId AND Guid IN @guids", new { setId, guids = guids.ToList() });
 
     // ---------- Drawings ----------
     public List<DrawingInfo> GetDrawings() =>

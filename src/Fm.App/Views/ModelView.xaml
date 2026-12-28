@@ -130,6 +130,7 @@
                     <UniformGrid Rows="1">
                         <Button x:Name="LevelModeButton" Content="Level" Style="{StaticResource SegmentButton}" l:Look.IsActive="True" Click="LevelMode_Click" ToolTip="Level → category → element"/>
                         <Button x:Name="CategoryModeButton" Content="Category" Style="{StaticResource SegmentButton}" Click="CategoryMode_Click" ToolTip="Category → level → element"/>
+                        <Button x:Name="SetsModeButton" Content="Sets" Style="{StaticResource SegmentButton}" Click="SetsMode_Click" ToolTip="Selection sets: groups of elements you made"/>
                     </UniformGrid>
                 </Border>
                 <TextBox x:Name="TreeSearch" DockPanel.Dock="Top" Margin="16,0,16,10" Height="32" l:Look.Hint="Search elements…"
@@ -140,6 +141,8 @@
                         <TextBlock x:Name="HiddenRun" Foreground="#8A4A0C" VerticalAlignment="Center"/>
                     </DockPanel>
                 </Border>
+                <TextBlock x:Name="SetsHint" DockPanel.Dock="Top" Visibility="Collapsed" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="16,2,16,0"
+                           Text="No selection sets yet. Select elements and click &quot;Add to selection set…&quot; on the right."/>
                 <TreeView x:Name="Tree" SelectedItemChanged="Tree_SelectedItemChanged"
                           VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
                     <TreeView.ItemContainerStyle>
@@ -151,7 +154,7 @@
                     </TreeView.ItemContainerStyle>
                     <TreeView.Resources>
                         <HierarchicalDataTemplate DataType="{x:Type vm:TreeNodeVm}" ItemsSource="{Binding Children}">
-                            <DockPanel Background="Transparent">
+                            <DockPanel Background="Transparent" MouseRightButtonUp="Node_RightUp">
                                 <CheckBox DockPanel.Dock="Left" IsChecked="{Binding IsChecked, Mode=OneWay}" IsThreeState="False" Focusable="False"
                                           VerticalAlignment="Center" Margin="0,0,8,0" Click="NodeCheck_Click" Tag="{Binding}" ToolTip="Select"/>
                                 <Button x:Name="EyeButton" DockPanel.Dock="Right" Width="30" MinWidth="0" Margin="4,0,4,0" Click="NodeEye_Click" Tag="{Binding}" Focusable="False" Cursor="Hand" ToolTip="Hide">
@@ -200,14 +203,33 @@
                     <DockPanel Margin="12,0,0,0" LastChildFill="False">
                         <TextBlock Text="Plan" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0"/>
                         <ComboBox x:Name="SplitLevelBox" Width="142" VerticalAlignment="Center" SelectionChanged="SplitLevel_Changed" ToolTip="Level of the plan"/>
+                        <ToggleButton x:Name="RenameRoomsButton" Content="Rename rooms" Margin="10,0,0,0" Height="28" VerticalAlignment="Center" Cursor="Hand" Focusable="False"
+                                      Checked="RenameRooms_Changed" Unchecked="RenameRooms_Changed" ToolTip="Click a room on the plan and write its name (also: right click on the room)">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border x:Name="Bd" Background="White" BorderBrush="{StaticResource PrimaryBrush}" BorderThickness="1" Padding="10,0">
+                                        <TextBlock x:Name="Text" Text="{TemplateBinding Content}" Foreground="{StaticResource PrimaryBrush}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{StaticResource HoverBrush}"/></Trigger>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource PrimaryBrush}"/>
+                                            <Setter TargetName="Text" Property="Foreground" Value="White"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
                         <CheckBox x:Name="PlanDrawingsBox" DockPanel.Dock="Right" Content="Drawings" IsChecked="True" Style="{StaticResource ViewBox}" Checked="PlanDrawings_Changed" Unchecked="PlanDrawings_Changed"
                                   ToolTip="Show the DWG, DXF and PDF plans of this level over it (add them in the Drawings tab)"/>
                         <CheckBox x:Name="PlanRoomsBox" DockPanel.Dock="Right" Content="Rooms" IsChecked="True" Style="{StaticResource ViewBox}" Checked="PlanRooms_Changed" Unchecked="PlanRooms_Changed"
                                   ToolTip="Names and areas of the rooms"/>
                     </DockPanel>
                 </Border>
-                <Grid>
+                <Grid ClipToBounds="True">
                     <v:FloorPlan x:Name="Plan"/>
+                    <TextBox x:Name="RoomNameBox" Visibility="Collapsed" Width="150" Height="32" HorizontalAlignment="Left" VerticalAlignment="Top" TextAlignment="Center"
+                             BorderBrush="{StaticResource AccentBrush}" KeyDown="RoomName_KeyDown" LostKeyboardFocus="RoomName_LostFocus"/>
                     <TextBlock x:Name="PlanEmpty" Visibility="Collapsed" Text="Nothing of the model is on this level." Style="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
                     <TextBlock x:Name="PlanBusy" Visibility="Collapsed" Text="Drawing the plan…" Style="{StaticResource Muted}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12" IsHitTestVisible="False"/>
                     <TextBlock x:Name="PlanHint" Text="Drag: move · Wheel: zoom · Click: select" Style="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"
@@ -281,6 +303,48 @@
                 <TabItem x:Name="PropertiesTab" Header="Properties">
                     <ScrollViewer x:Name="PropertiesScroll" TextElement.Foreground="{StaticResource TextBrush}" TextElement.FontWeight="Normal" TextElement.FontSize="13" VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="16,14,16,16">
+                            <!-- The elements of a work order or a selection set, one by one -->
+                            <Border x:Name="StepsPanel" Visibility="Collapsed" Style="{StaticResource Card}" BorderBrush="{StaticResource PrimaryBrush}" Padding="12,10" Margin="0,0,0,16">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource CrossButton}" Click="StepsClose_Click" ToolTip="Close the list"/>
+                                        <TextBlock x:Name="StepsTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <TextBlock x:Name="StepsMissing" Visibility="Collapsed" Style="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"/>
+                                    <Grid Height="30" Margin="0,8,0,6">
+                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="34"/><ColumnDefinition Width="62"/><ColumnDefinition Width="34"/></Grid.ColumnDefinitions>
+                                        <Button x:Name="StepsAll" Content="Show all" Style="{StaticResource ChipButton}" Height="30" Padding="4,0" Click="StepAll_Click" ToolTip="Select all of them and show them together"/>
+                                        <Button Grid.Column="1" Content="‹" FontSize="16" MinWidth="0" Padding="0,0,0,3" Margin="0" Click="StepBack_Click" ToolTip="The one before"/>
+                                        <TextBlock x:Name="StepsPosition" Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <Button Grid.Column="3" Content="›" FontSize="16" MinWidth="0" Padding="0,0,0,3" Margin="0" Click="StepNext_Click" ToolTip="The next one"/>
+                                    </Grid>
+                                    <ItemsControl x:Name="StepsList" Focusable="False" MaxHeight="190" VirtualizingPanel.IsVirtualizing="True">
+                                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                        <ItemsControl.Template>
+                                            <ControlTemplate TargetType="ItemsControl"><ScrollViewer VerticalScrollBarVisibility="Auto" CanContentScroll="True"><ItemsPresenter/></ScrollViewer></ControlTemplate>
+                                        </ItemsControl.Template>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border x:Name="Row" Background="Transparent" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="6,5" Cursor="Hand" MouseLeftButtonUp="Step_Click" Tag="{Binding}" ToolTip="{Binding Name}">
+                                                    <DockPanel>
+                                                        <TextBlock DockPanel.Dock="Left" Text="{Binding NumberText}" Style="{StaticResource Muted}" MinWidth="24"/>
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Detail}" Style="{StaticResource Muted}" MaxWidth="96" TextTrimming="CharacterEllipsis" Margin="8,0,0,0"/>
+                                                        <TextBlock x:Name="RowName" Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                                    </DockPanel>
+                                                </Border>
+                                                <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                                        <Setter TargetName="Row" Property="Background" Value="{StaticResource SelectedBrush}"/>
+                                                        <Setter TargetName="RowName" Property="FontWeight" Value="SemiBold"/>
+                                                    </DataTrigger>
+                                                </DataTemplate.Triggers>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <Button x:Name="StepsRemove" Content="Take out of the set" Style="{StaticResource LinkButton}" Padding="0" Margin="0,8,0,0" HorizontalAlignment="Left" Click="StepsRemove_Click"/>
+                                </StackPanel>
+                            </Border>
+
                             <!-- Several elements selected -->
                             <StackPanel x:Name="MultiPanel" Visibility="Collapsed">
                                 <TextBlock x:Name="MultiText" FontSize="18" FontWeight="SemiBold"/>
@@ -292,6 +356,7 @@
                                     <Button Content="Link to order…" Padding="4,0" Click="LinkSelection_Click"/>
                                     <Button Grid.Column="1" Content="Zoom" Padding="4,0" Margin="0" Click="ZoomSelection_Click"/>
                                 </Grid>
+                                <Button Content="Add to selection set…" Height="32" Padding="4,0" Margin="0,8,0,0" Click="AddToSet_Click" ToolTip="A group of elements with a name, kept in the project"/>
                                 </StackPanel>
                                 <DockPanel Margin="0,14,0,2">
                                     <Button DockPanel.Dock="Right" Content="Clear" Style="{StaticResource LinkButton}" Padding="0" Click="ClearSelection_Click"/>
@@ -316,6 +381,24 @@
                                         ToolTip="Opens the floor plan; then click where the work is"/>
                                 <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap"
                                            Text="Click an element in the model or in the tree. Ctrl+click or the tree check boxes select several elements."/>
+                                <StackPanel x:Name="SetsPanel" Visibility="Collapsed">
+                                    <TextBlock Text="Selection sets" Style="{StaticResource SectionTitle}" Margin="0,18,0,4"/>
+                                    <ItemsControl x:Name="SetsList" Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border x:Name="Row" Style="{StaticResource ParamRow}" Background="Transparent" Cursor="Hand" MouseLeftButtonUp="Set_Click" MouseRightButtonUp="Set_RightUp" Tag="{Binding}" ToolTip="Show its elements · right click for more">
+                                                    <DockPanel>
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Elements.Count}" Style="{StaticResource Muted}"/>
+                                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                                    </DockPanel>
+                                                </Border>
+                                                <DataTemplate.Triggers>
+                                                    <Trigger SourceName="Row" Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{StaticResource HoverBrush}"/></Trigger>
+                                                </DataTemplate.Triggers>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
                             </StackPanel>
                             <StackPanel x:Name="SelectionPanel" Visibility="Collapsed">
                                 <TextBlock x:Name="ElName" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
@@ -327,6 +410,7 @@
                                         <Button Content="Link to order…" Padding="4,0" Click="LinkOne_Click"/>
                                         <Button Grid.Column="1" Content="Zoom" Padding="4,0" Margin="0" Click="Zoom_Click"/>
                                     </Grid>
+                                    <Button Content="Add to selection set…" Height="32" Padding="4,0" Margin="0,8,0,0" Click="AddToSet_Click" ToolTip="A group of elements with a name, kept in the project"/>
                                 </StackPanel>
 
                                 <TextBlock Text="Work orders" Style="{StaticResource SectionTitle}"/>

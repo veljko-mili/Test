@@ -8,12 +8,17 @@ public sealed partial class TreeNodeVm : ObservableObject
 {
     public TreeNodeVm(string name, ElementInfo? element = null, TreeNodeVm? parent = null)
     {
-        Name = name;
+        _name = name;
         Element = element;
         Parent = parent;
     }
 
-    public string Name { get; }
+    private readonly string _name;
+    /// <summary>An element is named as it is now (a room can get another name).</summary>
+    public string Name => Element?.DisplayName ?? _name;
+    public void NameChanged() => OnPropertyChanged(nameof(Name));
+    /// <summary>The selection set this node stands for (in the list of sets).</summary>
+    public Fm.Core.SelectionSet? Set { get; init; }
     public ElementInfo? Element { get; }
     public TreeNodeVm? Parent { get; }
     public List<TreeNodeVm> Children { get; } = new();
@@ -86,6 +91,16 @@ public sealed partial class TreeNodeVm : ObservableObject
         }
         return roots;
     }
+
+    /// <summary>The selection sets with their elements that are in the loaded models.</summary>
+    public static List<TreeNodeVm> BuildSets(IEnumerable<Fm.Core.SelectionSet> sets, IReadOnlyDictionary<string, ElementInfo> byGuid) => sets.Select(s =>
+    {
+        var node = new TreeNodeVm(s.Name) { Set = s };
+        node.Children.AddRange(s.Elements.Select(e => byGuid.GetValueOrDefault(e.Guid)).OfType<ElementInfo>()
+            .OrderBy(e => e.DisplayName, NaturalComparer.Instance).Select(e => new TreeNodeVm(e.DisplayName, e, node) { Count = 1 }));
+        node.Count = node.Children.Count;
+        return node;
+    }).ToList();
 
     /// <summary>A model as a branch of the tree (when several models are shown), with its levels below it.</summary>
     public static TreeNodeVm Group(string name, IEnumerable<StoreyNode> levels)
