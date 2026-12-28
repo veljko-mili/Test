@@ -199,7 +199,7 @@
                 <Border DockPanel.Dock="Top" Height="38" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1">
                     <DockPanel Margin="12,0,0,0" LastChildFill="False">
                         <TextBlock Text="Plan" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                        <ComboBox x:Name="SplitLevelBox" Width="142" Height="27" VerticalAlignment="Center" SelectionChanged="SplitLevel_Changed" ToolTip="Level of the plan"/>
+                        <ComboBox x:Name="SplitLevelBox" Width="142" VerticalAlignment="Center" SelectionChanged="SplitLevel_Changed" ToolTip="Level of the plan"/>
                         <CheckBox x:Name="PlanDrawingsBox" DockPanel.Dock="Right" Content="Drawings" IsChecked="True" Style="{StaticResource ViewBox}" Checked="PlanDrawings_Changed" Unchecked="PlanDrawings_Changed"
                                   ToolTip="Show the DWG, DXF and PDF plans of this level over it (add them in the Drawings tab)"/>
                         <CheckBox x:Name="PlanRoomsBox" DockPanel.Dock="Right" Content="Rooms" IsChecked="True" Style="{StaticResource ViewBox}" Checked="PlanRooms_Changed" Unchecked="PlanRooms_Changed"

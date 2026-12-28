@@ -17,6 +17,7 @@ public partial class ModelView
     private readonly Dictionary<string, Task<PlanData>> _plans = new();
     private readonly Dictionary<string, double> _levelZ = new();
     private GridLength _treeWidth = new(270);
+    private string? _viewHint;
     private PlanPin? _draftPin;
     private bool _fillingSplitLevels, _pinsQueued;
 
@@ -139,6 +140,7 @@ public partial class ModelView
         {
             PlanViewButton.IsChecked = false;
             _treeWidth = TreeColumn.Width;
+            _viewHint ??= HintText.Text;
             TreeColumn.MinWidth = 0;
             TreeColumn.Width = TreeSplitter.Width = new GridLength(0);
             PlanColumn.Width = new GridLength(1, GridUnitType.Star);
@@ -158,6 +160,7 @@ public partial class ModelView
         ViewColumn.Width = new GridLength(1, GridUnitType.Star);
         TreePanel.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         SplitHeader.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        HintText.Text = on ? "Left drag: rotate · Right drag: pan · Wheel: zoom · Right click: menu" : _viewHint ??= HintText.Text;
         FitToolbar();
         if (on) ShowPlan(fit: true);
         else RefreshPins();
@@ -371,7 +374,7 @@ public partial class ModelView
     internal void LookAtPlace(Point3D at, int? element, double ms = 500)
     {
         if (_model is null || Viewport.Camera is not PerspectiveCamera cam) return;
-        const double far = 4.5, start = 0.35;
+        const double far = 6.5, start = 0.35;
         var floor = LevelAt(at.Z) is { } level ? FloorOf(level) : at.Z;
         if (at.Z - floor > 6) floor = at.Z - 1.6; // e.g. on a high roof
         var from = new Point3D(at.X, at.Y, Math.Clamp(at.Z, floor + 0.4, floor + 2.2));
@@ -388,7 +391,8 @@ public partial class ModelView
         }
         var eye = from + best.Dir * Math.Clamp(best.Free, 0.6, far - 0.5);
         eye.Z = floor + 1.6;
-        var look = at - eye;
+        // Not down at the floor: a pin there is in the lower half of the view, and you see the room
+        var look = new Point3D(at.X, at.Y, Math.Max(at.Z, floor + 1.0)) - eye;
         if (look.Length < 0.05) look = -best.Dir;
         if (_walking) { StartWalkAt(eye, look); return; }
         StopCubeTurn();

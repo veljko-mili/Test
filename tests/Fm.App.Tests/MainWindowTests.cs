@@ -531,6 +531,13 @@ public class MainWindowTests
         Screenshot((FrameworkElement)pages.Content, "44-pdf-pages");
         pages.Close();
 
+        mv.PlanLevelBox.SelectedItem = "Erdgeschoss";
+        mv.PlanViewButton.IsChecked = true;
+        Pump(800);
+        Assert.False(mv.IsSplit); // one plan at a time
+        Screenshot((FrameworkElement)w.Content, "45-pdf-plan-view");
+        mv.PlanViewButton.IsChecked = false;
+
         // Everything as it was
         mv.RemoveDrawing(info.Id);
         vm.DeleteOrder(stain);
@@ -539,7 +546,8 @@ public class MainWindowTests
         foreach (var d in vm.Db!.GetDrawings()) mv.SetDrawingVisible(d.Id, true);
         mv.SplitButton.IsChecked = false;
         mv.ClearSelection_ForTests();
-        Assert.Equal(0, plan.ActualWidth);
+        Pump(300);
+        Assert.Equal(0, mv.PlanColumn.ActualWidth);
         mv.FitSmart();
         Pump(500);
     }

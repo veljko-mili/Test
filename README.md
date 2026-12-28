@@ -3,7 +3,7 @@
 A Windows desktop program for facility-management maintenance tracking, with the BIM model exported from Revit.
 
 ## What it does
-- **Project**: one `.fmdb` file (a SQLite database) holds the orders, companies, people and drawings. The IFC models are copied into a `Models` folder next to it, DWG/DXF plans into `Drawings`, and documents into `Documents`. Several people can work on the same project file on a shared drive.
+- **Project**: one `.fmdb` file (a SQLite database) holds the orders, companies, people and drawings. The IFC models are copied into a `Models` folder next to it, DWG, DXF and PDF plans into `Drawings`, and documents into `Documents`. Several people can work on the same project file on a shared drive.
 - **Overview**: open, urgent and overdue orders, recurring work due in the next 7 days, the cost for the current month (in the project's currency, and a second one if you turn it on), and documents that have expired or expire in the next 30 days.
 - **Work orders**: one place for everything (repairs, inspections, preventive work). Each order has a type, priority, status, location, due date, company and person, cost and notes. You can search, filter by status with one click, change the status in the side panel, and export to Excel (CSV).
 - **Recurring orders**: weekly, monthly, every 3 or 6 months, yearly, or every N days, weeks or months. When an order is marked Done, the next one is created automatically.
@@ -18,6 +18,8 @@ A Windows desktop program for facility-management maintenance tracking, with the
   - elements with open orders are coloured by priority;
   - "Show in model" from an order;
   - Space zooms to the selection (or the whole model); the view rotates around the selection, or around the point under the mouse;
+  - **Plan + 3D**: the floor plan of a level (made from the model, with the rooms) next to the 3D view; work orders are pins on both, and a new order is made by clicking its place;
+  - the wheel zooms to what is under the mouse, without a limit;
   - plan view cut like a Revit view range, and sections placed by clicking a surface (several at once, also sloped);
   - the mouse as in Revit: box selection with Shift, a right-click menu with Hide, Isolate, Show all and Select similar;
   - thin black edges on the elements (thinner with distance, none far away), and the element under the mouse lights up; the grid on/off;
@@ -29,10 +31,10 @@ A Windows desktop program for facility-management maintenance tracking, with the
   - tree checkboxes;
   - selecting by parameters (conditions with AND/OR; filters can be saved);
   - "Link elements…" from the order form.
-- **Floor plans (DWG/DXF)**:
-  - load a plan onto a level and align it with the model by 2 points (as in Dalux);
+- **Floor plans (DWG, DXF, PDF)**:
+  - load a plan (or a page of a PDF) onto a level and align it with the model by 2 points (as in Dalux);
   - plan view from above;
-  - layers on/off and opacity.
+  - layers on/off (DWG and DXF) and opacity.
 
 An order (or a document) is linked to an element by its IFC GlobalId. If the GlobalId changes after a new export, the link is restored using the FM code parameter (default `Mark`).
 
@@ -48,7 +50,7 @@ File → Export → IFC. Recommended: IFC 2x3 Coordination View 2.0 or IFC4 Refe
 |---|---|
 | `src/Fm.Core` | Models, SQLite database, overview logic, filters (no UI) |
 | `src/Fm.Ifc` | Reading IFC files with xBIM: the tree, properties, parameter index and 3D geometry |
-| `src/Fm.Drawings` | Reading DWG/DXF files (ACadSharp) |
+| `src/Fm.Drawings` | Reading DWG/DXF files (ACadSharp) and PDF pages (Docnet), and cutting the model to a floor plan |
 | `src/Fm.App` | The WPF program (Helix Toolkit for 3D: DirectX 11 drawing, WPF for the camera and mouse) |
 | `tests/*` | xUnit tests |
 
@@ -62,6 +64,7 @@ File → Export → IFC. Recommended: IFC 2x3 Coordination View 2.0 or IFC4 Refe
 - [xBIM](https://github.com/xBimTeam) (CDDL)
 - [Helix Toolkit](https://github.com/helix-toolkit/helix-toolkit) (MIT), with [SharpDX](https://github.com/sharpdx/SharpDX) (MIT) for DirectX
 - [ACadSharp](https://github.com/DomCR/ACadSharp) (MIT)
+- [Docnet](https://github.com/GowenGit/docnet) (MIT) with [PDFium](https://pdfium.googlesource.com/pdfium/) (BSD-3-Clause / Apache-2.0)
 - [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet) (MIT)
 - Microsoft.Data.Sqlite (MIT)
 - Dapper (Apache-2.0)
