@@ -160,7 +160,7 @@ public partial class ModelView
         ViewColumn.Width = new GridLength(1, GridUnitType.Star);
         TreePanel.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         SplitHeader.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        HintText.Text = on ? "Left drag: rotate · Right drag: pan · Wheel: zoom · Right click: menu" : _viewHint ??= HintText.Text;
+        HintText.Text = on ? "Left drag: rotate · Right drag: pan · Wheel: zoom" : _viewHint ??= HintText.Text;
         FitToolbar();
         if (on) ShowPlan(fit: true);
         else RefreshPins();
@@ -380,13 +380,24 @@ public partial class ModelView
         var from = new Point3D(at.X, at.Y, Math.Clamp(at.Z, floor + 0.4, floor + 2.2));
         var side = new Vector3D(-cam.LookDirection.X, -cam.LookDirection.Y, 0); // where you are now, seen from the place
         if (side.LengthSquared > 1e-9) side.Normalize();
+        bool Own(GeometryModel3D gm) => element is { } l && _labelByModel.TryGetValue(gm, out var x) && x == l;
+        // A door, window or wall is looked at from the front: along its thin side
+        Vector3D? front = null;
+        if (element is { } own && BoundsOf(new[] { own }) is { IsEmpty: false } b && Math.Min(b.SizeX, b.SizeY) < 0.5 * Math.Max(b.SizeX, b.SizeY))
+            front = b.SizeX < b.SizeY ? new Vector3D(1, 0, 0) : new Vector3D(0, 1, 0);
         (double Score, double Free, Vector3D Dir) best = (double.MinValue, 0, default);
         for (int k = 0; k < 32; k++)
         {
             var a = 2 * Math.PI * k / 32;
             var dir = new Vector3D(Math.Cos(a), Math.Sin(a), 0);
-            var free = start + (Pick(from + dir * start, dir, far, gm => element is { } l && _labelByModel.TryGetValue(gm, out var x) && x == l)?.Distance ?? far) - 0.3;
-            var score = Math.Min(free, far - 0.5) + 0.8 * Vector3D.DotProduct(dir, side);
+            var free = start + (Pick(from + dir * start, dir, far, Own)?.Distance ?? far) - 0.3;
+            var reach = Math.Clamp(free, 0.6, far - 0.5);
+            var score = reach + 0.8 * Vector3D.DotProduct(dir, side) + (front is { } f ? 3 * Math.Abs(Vector3D.DotProduct(dir, f)) : 0);
+            // What is beside the place is seen too, not only the place itself past the edge of a wall
+            var seen = from + dir * reach;
+            var across = new Vector3D(-dir.Y, dir.X, 0) * 0.45;
+            foreach (var beside in new[] { from + across, from - across })
+                if (Pick(seen, beside - seen, (beside - seen).Length - 0.3, Own) is not null) score -= 2;
             if (score > best.Score) best = (score, free, dir);
         }
         var eye = from + best.Dir * Math.Clamp(best.Free, 0.6, far - 0.5);
