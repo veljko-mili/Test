@@ -62,6 +62,7 @@ public partial class MainWindow : Window
         if (System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase
             or System.Windows.Controls.PasswordBox
             or System.Windows.Controls.ComboBox { IsEditable: true }) return;
+        if (ModelView.OrderForm.IsKeyboardFocusWithin) return; // H, I and Space belong to the form there
         if (e.Key == System.Windows.Input.Key.Space) ModelView.FitSmart();
         else if (!ModelView.HandleKey(e.Key)) return;
         e.Handled = true;

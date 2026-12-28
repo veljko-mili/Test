@@ -1316,6 +1316,25 @@ public class MainWindowTests
                 MeasureOpening(w, "big model", TimeSpan.FromMinutes(15));
                 MeasureTurning(w, "big model");
                 Screenshot((FrameworkElement)w.Content, "22-big-model");
+                using (var stalls = new StallMeter())
+                {
+                    var time = System.Diagnostics.Stopwatch.StartNew();
+                    w.ModelView.SplitButton.IsChecked = true;
+                    PumpUntil(() => w.ModelView.IsPlanShown, TimeSpan.FromMinutes(1));
+                    var made = time.Elapsed.TotalSeconds;
+                    Pump(500);
+                    for (int i = 0; i < 6; i++) { w.ModelView.Plan.ZoomAt(new Point(200, 200), i < 3 ? 1 : -1); Pump(60); }
+                    var d = w.ModelView.Plan.Data!;
+                    Console.WriteLine($"Plan of the big model: {made:0.00} s, {d.Elements.Count} cut, {d.Lower.Count} lower, {d.Rooms.Count} rooms; longest stall {stalls.Longest.TotalMilliseconds:0} ms");
+                    var levels = w.ModelView.SplitLevelBox.Items;
+                    w.ModelView.SplitLevelBox.SelectedIndex = levels.Count / 2;
+                    PumpUntil(() => w.ModelView.IsPlanShown, TimeSpan.FromMinutes(1));
+                    w.ModelView.Plan.Fit();
+                    Pump(500);
+                    Screenshot((FrameworkElement)w.Content, "46-big-plan");
+                    w.ModelView.SplitButton.IsChecked = false;
+                    Pump(300);
+                }
             }
         }
 
