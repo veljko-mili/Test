@@ -216,7 +216,7 @@ public sealed class FloorPlan : FrameworkElement
     {
         if (ActualWidth < 20) return;
         var p = ToScreen(world);
-        if (p.X > 50 && p.Y > 60 && p.X < ActualWidth - 50 && p.Y < ActualHeight - 40) return;
+        if (p.X > 12 && p.Y > 40 && p.X < ActualWidth - 12 && p.Y < ActualHeight - 12) return;
         _center = world;
         Redraw();
     }

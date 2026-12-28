@@ -232,7 +232,7 @@
                              BorderBrush="{StaticResource AccentBrush}" KeyDown="RoomName_KeyDown" LostKeyboardFocus="RoomName_LostFocus"/>
                     <TextBlock x:Name="PlanEmpty" Visibility="Collapsed" Text="Nothing of the model is on this level." Style="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
                     <TextBlock x:Name="PlanBusy" Visibility="Collapsed" Text="Drawing the plan…" Style="{StaticResource Muted}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12" IsHitTestVisible="False"/>
-                    <TextBlock x:Name="PlanHint" Text="Drag: move · Wheel: zoom · Click: select" Style="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"
+                    <TextBlock x:Name="PlanHint" Text="Click: walk there · Drag: move · Wheel: zoom · Right click: menu" Style="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"
                                HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="14,0,14,12" IsHitTestVisible="False"/>
                 </Grid>
             </DockPanel>

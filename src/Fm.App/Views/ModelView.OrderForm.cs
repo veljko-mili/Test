@@ -83,7 +83,7 @@ public partial class ModelView
         SyncPlanChosen();
     }
 
-    private const string PlanHintText = "Drag: move · Wheel: zoom · Click: select";
+    private const string PlanHintText = "Click: walk there · Drag: move · Wheel: zoom · Right click: menu";
 
     private void SetFormClick(FormClick mode)
     {
