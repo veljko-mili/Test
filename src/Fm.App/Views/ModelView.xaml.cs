@@ -951,6 +951,7 @@ public partial class ModelView : UserControl
     /// </summary>
     internal void FitSmart()
     {
+        SetLens(inRoom: false);
         if (_selection.Count > 0) ZoomTo(_selection);
         else if (PlanLevel is not null) LookFromAbove();
         else
@@ -987,6 +988,7 @@ public partial class ModelView : UserControl
     {
         var box = BoundsOf(labels);
         if (box.IsEmpty) return;
+        SetLens(inRoom: false);
         const double pad = 0.5;
         box = new Rect3D(box.X - pad, box.Y - pad, box.Z - pad, box.SizeX + 2 * pad, box.SizeY + 2 * pad, box.SizeZ + 2 * pad);
         Viewport.ZoomExtents(box, 400);

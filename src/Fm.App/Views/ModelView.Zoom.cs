@@ -65,6 +65,7 @@ public partial class ModelView
                                          : -part * Math.Max(distance, 1) * (1 / (1 - ZoomPart) - 1));
         }
         cam.Position = position;
+        if (steps < 0 && !_root.Bounds.IsEmpty && !_root.Bounds.Contains(position)) SetLens(inRoom: false); // out of the building
         var forward = look;
         forward.Normalize();
         // The length of the look direction is the distance of what you look at (panning uses it)

@@ -46,6 +46,7 @@ public partial class ModelView
             ApplyWalkCamera();
             return;
         }
+        SetLens(inRoom: false);
         if (PlanViewButton.IsChecked == true && pitch > -89.9) PlanViewButton.IsChecked = false; // other views are in 3D
         var cam = (ProjectionCamera)Viewport.Camera;
         if (kind == ViewCube.RequestKind.DragStart) { _cubeDrag = CubeTarget(cam); return; }

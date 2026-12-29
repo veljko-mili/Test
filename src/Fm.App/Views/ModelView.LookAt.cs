@@ -38,6 +38,12 @@ public partial class ModelView
         ShowInRoom(at, label, data, walk: false);
     }
 
+    /// <summary>A wider view inside a room: the element and the room around it. Outside it is the normal one.</summary>
+    private void SetLens(bool inRoom)
+    {
+        if (!_walking && Viewport.Camera is PerspectiveCamera cam) cam.FieldOfView = inRoom ? 68 : 45;
+    }
+
     private void FollowPlan(Point3D at, ElementInfo? el, PlanData data)
     {
         if (FollowBox.IsChecked == true) ShowInRoom(at, el?.Label, data, walk: false);
@@ -66,6 +72,7 @@ public partial class ModelView
         else
         {
             StopCubeTurn();
+            SetLens(inRoom: true);
             Viewport.SetView(eye, look, new Vector3D(0, 0, 1), ms);
         }
         PlacePins();
@@ -81,7 +88,7 @@ public partial class ModelView
         // The side of the element that is turned to you: under a lamp, on top of a floor box, at eye height on a wall
         var aim = box.IsEmpty ? new Point3D(at.X, at.Y, Math.Max(at.Z, floor + 0.9)) : new Point3D(at.X, at.Y, Math.Clamp(eyeZ - 0.3, box.Z, box.Z + box.SizeZ));
         double up = Math.Abs(aim.Z - eyeZ);
-        double ideal = Math.Max(2.8, Math.Max(size * 1.7, up * 1.4)), nearest = Math.Max(0.8, up * 0.7);
+        double ideal = Math.Max(2.8, Math.Max(size * 1.35, up * 1.4)), nearest = Math.Max(0.8, up * 0.7);
 
         // Beside the middle, so not only a corner of the element looks past the edge of a wall
         var aims = new List<Point3D> { aim };
