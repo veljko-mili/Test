@@ -221,8 +221,9 @@ public partial class ModelView
     internal bool WalkToLevel(string level)
     {
         if (_model is null || Viewport.Camera is not ProjectionCamera cam) return false;
+        _framed = null; // you leave the element you were brought to
         var box = LevelBounds(level);
-        var z = LevelZ(level);
+        var z = FloorOf(level);
         // Where you look now: the point of the model in the middle of the view (or in front of you)
         var center = new Point(Viewport.Viewport.ActualWidth / 2, Viewport.Viewport.ActualHeight / 2);
         var target = _walking ? _eye : Pick(center)?.Point ?? cam.Position + cam.LookDirection;

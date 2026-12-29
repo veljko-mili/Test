@@ -407,6 +407,106 @@ public class MainWindowTests
         Pump(300);
     }
 
+    /// <summary>
+    /// Lamps on the ceilings, from a model of their own with another name for the level (as electrical models have it):
+    /// each is seen from inside its room, looking up, and the plan stays on the level of the architecture.
+    /// </summary>
+    private static void TestCeilingLamps(MainWindow w)
+    {
+        var mv = w.ModelView;
+        var vm = w.ViewModel;
+        mv.ClearSelection_ForTests();
+        mv.SplitButton.IsChecked = true;
+        PumpUntil(() => mv.IsPlanShown, TimeSpan.FromSeconds(30));
+        var data = mv.Plan.Data!;
+        Assert.Equal("Erdgeschoss", data.Level);
+        var levels = mv.PlanLevels();
+        var up = new System.Windows.Media.Media3D.Vector3D(0, 0, 1);
+        var lamps = data.Rooms.Select(r =>
+        {
+            var from = new System.Windows.Media.Media3D.Point3D(r.LabelAt.X, r.LabelAt.Y, data.Floor + 1);
+            var ceiling = mv.Pick(from, up)?.Point.Z ?? data.Floor + 2.5;
+            return (Room: r.Label, At: new System.Windows.Media.Media3D.Point3D(from.X, from.Y, ceiling - 0.12) + mv.ViewOffset);
+        }).ToList();
+
+        static string G(int n) => n.ToString().PadLeft(22, '0');
+        static string N(double v) => v.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture);
+        var sb = new System.Text.StringBuilder($"""
+            #1=IFCCARTESIANPOINT((0.,0.,0.));
+            #2=IFCAXIS2PLACEMENT3D(#1,$,$);
+            #3=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#2,$);
+            #4=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+            #5=IFCUNITASSIGNMENT((#4));
+            #6=IFCPROJECT('{G(6)}',$,'Lamps',$,$,$,$,(#3),#5);
+            #7=IFCLOCALPLACEMENT($,#2);
+            #8=IFCBUILDING('{G(8)}',$,'Building',$,$,#7,$,$,.ELEMENT.,$,$,$);
+            #9=IFCBUILDINGSTOREY('{G(9)}',$,'Prizemlje- DP',$,$,#7,$,$,.ELEMENT.,0.);
+            #10=IFCRELAGGREGATES('{G(10)}',$,$,$,#6,(#8));
+            #11=IFCRELAGGREGATES('{G(11)}',$,$,$,#8,(#9));
+            #12=IFCCARTESIANPOINT((0.,0.));
+            #13=IFCAXIS2PLACEMENT2D(#12,$);
+            #14=IFCRECTANGLEPROFILEDEF(.AREA.,$,#13,0.3,0.3);
+            #15=IFCDIRECTION((0.,0.,1.));
+
+            """);
+        for (int i = 0; i < lamps.Count; i++)
+        {
+            int k = 100 + i * 10;
+            var p = lamps[i].At;
+            sb.Append($"""
+                #{k}=IFCCARTESIANPOINT(({N(p.X)},{N(p.Y)},{N(p.Z)}));
+                #{k + 1}=IFCAXIS2PLACEMENT3D(#{k},$,$);
+                #{k + 2}=IFCLOCALPLACEMENT($,#{k + 1});
+                #{k + 3}=IFCEXTRUDEDAREASOLID(#14,#2,#15,0.1);
+                #{k + 4}=IFCSHAPEREPRESENTATION(#3,'Body','SweptSolid',(#{k + 3}));
+                #{k + 5}=IFCPRODUCTDEFINITIONSHAPE($,$,(#{k + 4}));
+                #{k + 6}=IFCFLOWTERMINAL('{G(k + 6)}',$,'Lamp {i}',$,$,#{k + 2},#{k + 5},'{i}');
+
+                """);
+        }
+        sb.Append($"#90=IFCRELCONTAINEDINSPATIALSTRUCTURE('{G(90)}',$,$,$,({string.Join(",", lamps.Select((_, i) => $"#{106 + i * 10}"))}),#9);\n");
+        var file = Path.Combine(Path.GetTempPath(), "Lamps-ELE.ifc");
+        File.WriteAllText(file, "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','2026-01-01T00:00:00',(''),(''),'','','');\n"
+            + "FILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n" + sb + "ENDSEC;\nEND-ISO-10303-21;\n");
+        var add = mv.AddModelsAsync(new[] { file }, ask: false);
+        PumpUntil(() => add.IsCompleted, TimeSpan.FromMinutes(2));
+        Assert.True(add.Result, mv.LastAddReport);
+        File.Delete(file);
+        Assert.Equal(levels, mv.PlanLevels()); // "Prizemlje- DP" is the ground floor
+        PumpUntil(() => mv.IsPlanShown, TimeSpan.FromSeconds(30));
+        Assert.Equal("Erdgeschoss", mv.SplitLevelBox.SelectedItem);
+
+        var model = mv.LoadedModel!;
+        var guids = lamps.Select((_, i) => G(106 + i * 10)).ToList();
+        var order = new WorkOrder { Title = "LED lamps", Elements = guids.Select(g => new OrderElement { Guid = g, Name = "LED lamp" }).ToList() };
+        vm.SaveOrder(order);
+        mv.ShowOrder(order);
+        PumpUntil(() => mv.StepsLocated.IsCompleted, TimeSpan.FromSeconds(30));
+        Assert.Equal(lamps.Count, mv.ShownDots.Count);
+        Assert.Equal(lamps.Count, mv.StepsList.Groups.Count());
+        for (int i = 0; i < lamps.Count; i++)
+        {
+            var label = model.ByGlobalId[guids[i]].Label;
+            var look = mv.LookAtElementAsync(label);
+            PumpUntil(() => look.IsCompleted, TimeSpan.FromSeconds(10));
+            var (eye, seen, room) = mv.LastLook!.Value;
+            Console.WriteLine($"Lamp in {lamps[i].Room}: from {eye.X:0.0},{eye.Y:0.0},{eye.Z:0.0} in {room}, seen {seen}, lamp at {mv.BoundsOfElement(label).Z:0.00}");
+            Assert.True(seen, $"The lamp in {lamps[i].Room} is not seen from {eye}");
+            Assert.Equal(lamps[i].Room, room);
+            Assert.True(eye.Z < mv.BoundsOfElement(label).Z, "You are not below the lamp");
+            Assert.Equal("Erdgeschoss", mv.SplitLevelBox.SelectedItem);
+        }
+        mv.GoToStep(1);
+        Pump(900);
+        Screenshot((FrameworkElement)w.Content, "55-lamps");
+        vm.DeleteOrder(vm.AllOrders.Single(o => o.Id == order.Id));
+        mv.ClearSelection_ForTests();
+        mv.SplitButton.IsChecked = false;
+        var remove = mv.RemoveModelAsync(vm.Models[1]);
+        PumpUntil(() => remove.IsCompleted, TimeSpan.FromMinutes(2));
+        Assert.Single(vm.Models);
+    }
+
     /// <summary>A PDF with two A4 pages; the second one has the outline of a building of 200 × 160 mm.</summary>
     private static void WritePdf(string path)
     {
@@ -1514,6 +1614,7 @@ public class MainWindowTests
                 Assert.Equal(firstElements, w.ModelView.LoadedModel!.Elements.Count);
                 Assert.Single(vm.Models);
             }
+            TestCeilingLamps(w);
         }
 
         // ---- v0.1.5: the 3D cache, and opening times ----

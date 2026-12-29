@@ -18,6 +18,9 @@ public partial class ModelView
     /// <summary>The element of the last <see cref="LookAtElementAsync"/>, for tests: was it seen from there?</summary>
     internal (Point3D Eye, bool Seen, string? Room)? LastLook { get; private set; }
 
+    /// <summary>For tests: the shift of the 3D view against the coordinates in the IFC files.</summary>
+    internal Vector3D ViewOffset => new(_offset.X, _offset.Y, _offset.Z);
+
     internal async Task LookAtElementAsync(int label)
     {
         if (_model?.Find(label) is not { } el || !_parts.ContainsKey(label)) return;

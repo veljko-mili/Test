@@ -64,6 +64,7 @@ public partial class ModelView
         var fromGeometry = LevelElevation(level);
         if (_model?.LevelElevation(level) is not { } elevation) return fromGeometry;
         var fromIfc = elevation - _offset.Z;
+        if (_files.Count > 1 && IfcLevelsFit) return fromIfc; // a model with only lamps on ceilings has no floors to find
         return Math.Abs(fromIfc - fromGeometry) < 1.5 ? fromIfc : fromGeometry;
     }
 
