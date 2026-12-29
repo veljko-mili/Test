@@ -92,12 +92,16 @@ public partial class ModelView : UserControl
         InitEdges();
         InitViewCube();
         InitPlan();
+        InitSteps();
     }
 
     public void Attach(MainViewModel vm)
     {
         _vm = vm;
         vm.DataChanged += OnDataChanged;
+        vm.DrawingsUndone += SyncDrawingsWithProject;
+        vm.Undo.Done += text => StatusText.Text = text;
+        UndoButtons.DataContext = vm.Undo;
     }
 
     private static Material Solid(Color c)
@@ -501,6 +505,7 @@ public partial class ModelView : UserControl
             RefreshModelPanel();
             ReloadDrawings();
             _ = RelinkStaleElementsAsync();
+            _ = FillElementPlacesAsync();
             _ = SummarizeModelsAsync(model);
             Dispatcher.BeginInvoke(SaveThumbnail, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
@@ -510,10 +515,10 @@ public partial class ModelView : UserControl
                 SelectByGuids(pending);
             }
             if (IsSplit) { FillSplitLevels(); ShowPlan(fit: true); }
-            if (_pendingOrder is { } order)
+            if (_pendingOrder is { } wanted)
             {
                 _pendingOrder = null;
-                ShowOrder(order);
+                ShowOrder(wanted.Order, wanted.Element);
             }
         }
         catch (OperationCanceledException) { if (!ReferenceEquals(_files, loaded)) DisposeLoaded(); }
@@ -561,6 +566,7 @@ public partial class ModelView : UserControl
     private void Clear()
     {
         StopWalk();
+        _vm?.Undo.ForgetView();
         _opaque.Children.Clear();
         _transparent.Children.Clear();
         _spaces.Children.Clear();
@@ -568,9 +574,14 @@ public partial class ModelView : UserControl
         ClearDisplay();
         _labelByModel.Clear();
         _parts.Clear();
-        ClearSection();
+        _restoringSections = true; // not a step for undo
+        try { ClearSection(); }
+        finally { _restoringSections = false; }
+        _sectionsBefore = new();
         _selection.Clear();
         _focused = null;
+        _selectionBefore = (Array.Empty<int>(), null);
+        _hiddenBefore = Array.Empty<int>();
         _treeRoots = new();
         CloseSteps();
         _nodeByLabel.Clear();
@@ -652,7 +663,8 @@ public partial class ModelView : UserControl
             if (_selection.RemoveWhere(_hidden.Contains) > 0)
             {
                 if (_focused is { } f && !_selection.Contains(f)) _focused = _selection.Count > 0 ? _selection.Last() : null;
-                SelectionChanged();
+                using (_vm?.Undo.Group($"Hide \"{node.Name}\"")) { SelectionChanged(); HiddenChanged(); }
+                return;
             }
         }
         HiddenChanged();
@@ -681,7 +693,7 @@ public partial class ModelView : UserControl
     /// <summary>On a narrow window the texts under the icons go away.</summary>
     private void Toolbar_SizeChanged(object sender, SizeChangedEventArgs e) => FitToolbar();
 
-    private void FitToolbar() => Look.SetCompact(Toolbar, Toolbar.ActualWidth < (PlanBar.Visibility == Visibility.Visible ? 1220 : 1130));
+    private void FitToolbar() => Look.SetCompact(Toolbar, Toolbar.ActualWidth < (PlanBar.Visibility == Visibility.Visible ? 1350 : 1260));
 
     private void RightTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -855,8 +867,29 @@ public partial class ModelView : UserControl
         SelectionChanged();
     }
 
+    private (int[] Labels, int? Focused) _selectionBefore = (Array.Empty<int>(), null);
+
+    /// <summary>A step for undo when other elements are selected than before.</summary>
+    private void RememberSelection()
+    {
+        var before = _selectionBefore;
+        var now = (Labels: _selection.ToArray(), Focused: _focused);
+        _selectionBefore = now;
+        if (_vm is null || _model is null || IsOrderFormOpen || before.Labels.ToHashSet().SetEquals(now.Labels)) return;
+        void Select((int[] Labels, int? Focused) s)
+        {
+            _selection.Clear();
+            _selection.UnionWith(s.Labels);
+            _focused = s.Focused;
+            SelectionChanged();
+        }
+        _vm.Undo.PushView(now.Labels.Length == 0 ? "Clear the selection" : $"Select {Look.Count(now.Labels.Length, "element")}", () => Select(before), () => Select(now));
+    }
+
     private void SelectionChanged()
     {
+        RememberSelection();
+        if (_framed is { } framed && !_selection.Contains(framed)) _framed = null;
         Recolor();
         SyncTree();
         ShowSelection();
@@ -1096,7 +1129,11 @@ public partial class ModelView : UserControl
         catch (Exception) { return null; }
     }
 
-    private OrderElement ToOrderElement(ElementInfo el) => new() { Guid = el.GlobalId, Name = el.LongName, FmCode = FmCodeOf(el) };
+    private OrderElement ToOrderElement(ElementInfo el) => new()
+    {
+        Guid = el.GlobalId, Name = el.LongName, FmCode = FmCodeOf(el),
+        Level = _rooms.TryGetValue(el.Label, out var r) ? r.Level : null, Room = r.Room,
+    };
 
     internal List<OrderElement> SelectedOrderElements() => _model is null
         ? new()

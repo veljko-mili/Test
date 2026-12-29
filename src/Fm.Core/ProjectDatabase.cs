@@ -11,7 +11,7 @@ namespace Fm.Core;
 public sealed class ProjectDatabase : IDisposable
 {
     public const string FileExtension = ".fmdb";
-    private const int SchemaVersion = 8;
+    private const int SchemaVersion = 9;
 
     /// <summary>Name of the company that old free-text assignees are moved into.</summary>
     public const string MigratedCompanyName = "Internal team";
@@ -19,6 +19,8 @@ public sealed class ProjectDatabase : IDisposable
     private readonly SqliteConnection _conn;
     private readonly DateTime _today;
     public string FilePath { get; }
+    /// <summary>What was changed since the project was opened, to undo it.</summary>
+    public ProjectChanges Changes { get; }
 
     static ProjectDatabase()
     {
@@ -43,6 +45,7 @@ public sealed class ProjectDatabase : IDisposable
             _conn.Open();
             _conn.Execute("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000;");
             Migrate();
+            Changes = new ProjectChanges(_conn, ProjectFolder);
         }
         catch
         {
@@ -85,6 +88,7 @@ public sealed class ProjectDatabase : IDisposable
         if (version < 6) MigrateToV6(tx);
         if (version < 7) MigrateToV7(tx);
         if (version < 8) MigrateToV8(tx);
+        if (version < 9) MigrateToV9(tx);
         _conn.Execute($"PRAGMA user_version = {SchemaVersion}", transaction: tx);
         tx.Commit();
     }
@@ -257,6 +261,14 @@ public sealed class ProjectDatabase : IDisposable
                 FmCode TEXT,
                 PRIMARY KEY (SetId, Guid)
             );
+            """, transaction: tx);
+
+    /// <summary>v9: each element of an order can be done on its own; its level and room, to find it in the list.</summary>
+    private void MigrateToV9(SqliteTransaction tx) =>
+        _conn.Execute("""
+            ALTER TABLE order_elements ADD COLUMN DoneAt TEXT;
+            ALTER TABLE order_elements ADD COLUMN Level TEXT;
+            ALTER TABLE order_elements ADD COLUMN Room TEXT;
             """, transaction: tx);
 
     private static string ModelName(string path) => Path.GetFileNameWithoutExtension(path.Replace('\\', '/'));
@@ -444,12 +456,8 @@ public sealed class ProjectDatabase : IDisposable
     {
         var orders = _conn.Query<WorkOrder>(OrderSelect + " ORDER BY w.Number").ToList();
         var byId = orders.ToDictionary(o => o.Id);
-        foreach (var e in _conn.Query<(long OrderId, string Guid, string? Name, string? FmCode)>(
-                     "SELECT OrderId, Guid, Name, FmCode FROM order_elements ORDER BY OrderId, rowid"))
-        {
-            if (byId.TryGetValue(e.OrderId, out var o))
-                o.Elements.Add(new OrderElement { Guid = e.Guid, Name = e.Name, FmCode = e.FmCode });
-        }
+        foreach (var e in _conn.Query<OrderElementRow>("SELECT OrderId, Guid, Name, FmCode, DoneAt, Level, Room FROM order_elements ORDER BY OrderId, rowid"))
+            if (byId.TryGetValue(e.OrderId, out var o)) o.Elements.Add(e.ToElement());
         return orders;
     }
 
@@ -457,7 +465,7 @@ public sealed class ProjectDatabase : IDisposable
     {
         var o = _conn.QuerySingleOrDefault<WorkOrder>(OrderSelect + " WHERE w.Id = @id", new { id });
         if (o is not null)
-            o.Elements = _conn.Query<OrderElement>("SELECT Guid, Name, FmCode FROM order_elements WHERE OrderId = @id ORDER BY rowid", new { id }).ToList();
+            o.Elements = _conn.Query<OrderElement>("SELECT Guid, Name, FmCode, DoneAt, Level, Room FROM order_elements WHERE OrderId = @id ORDER BY rowid", new { id }).ToList();
         return o;
     }
 
@@ -550,6 +558,7 @@ public sealed class ProjectDatabase : IDisposable
         next.Note = null;
         next.NextOrderId = null;
         next.DueDate = due;
+        foreach (var e in next.Elements) e.DoneAt = null;
         return next;
     }
 
@@ -557,8 +566,38 @@ public sealed class ProjectDatabase : IDisposable
     {
         _conn.Execute("DELETE FROM order_elements WHERE OrderId = @Id", order, tx);
         foreach (var e in order.Elements.Where(e => !string.IsNullOrEmpty(e.Guid)).DistinctBy(e => e.Guid))
-            _conn.Execute("INSERT INTO order_elements (OrderId, Guid, Name, FmCode) VALUES (@OrderId, @Guid, @Name, @FmCode)",
-                new { OrderId = order.Id, e.Guid, e.Name, e.FmCode }, tx);
+            _conn.Execute("INSERT INTO order_elements (OrderId, Guid, Name, FmCode, DoneAt, Level, Room) VALUES (@OrderId, @Guid, @Name, @FmCode, @DoneAt, @Level, @Room)",
+                new { OrderId = order.Id, e.Guid, e.Name, e.FmCode, e.DoneAt, e.Level, e.Room }, tx);
+    }
+
+    private sealed class OrderElementRow
+    {
+        public long OrderId { get; set; }
+        public string Guid { get; set; } = "";
+        public string? Name { get; set; }
+        public string? FmCode { get; set; }
+        public DateTime? DoneAt { get; set; }
+        public string? Level { get; set; }
+        public string? Room { get; set; }
+        public OrderElement ToElement() => new() { Guid = Guid, Name = Name, FmCode = FmCode, DoneAt = DoneAt, Level = Level, Room = Room };
+    }
+
+    /// <summary>Marks elements of an order as done on a day, or as not done (null).</summary>
+    public void SetElementsDone(long orderId, IEnumerable<string> guids, DateTime? day)
+    {
+        using var tx = _conn.BeginTransaction();
+        foreach (var guid in guids)
+            _conn.Execute("UPDATE order_elements SET DoneAt = @day WHERE OrderId = @orderId AND Guid = @guid", new { orderId, guid, day = day?.Date }, tx);
+        tx.Commit();
+    }
+
+    /// <summary>Where the elements of orders are (from the model).</summary>
+    public void SetElementPlaces(IEnumerable<(string Guid, string? Level, string? Room)> places)
+    {
+        using var tx = _conn.BeginTransaction();
+        foreach (var (guid, level, room) in places)
+            _conn.Execute("UPDATE order_elements SET Level = @level, Room = @room WHERE Guid = @guid AND (Level IS NOT @level OR Room IS NOT @room)", new { guid, level, room }, tx);
+        tx.Commit();
     }
 
     /// <summary>Adds elements to an existing order (already linked ones are kept). Returns how many were new.</summary>
@@ -567,8 +606,8 @@ public sealed class ProjectDatabase : IDisposable
         using var tx = _conn.BeginTransaction();
         int added = 0;
         foreach (var e in elements.Where(e => !string.IsNullOrEmpty(e.Guid)))
-            added += _conn.Execute("INSERT OR IGNORE INTO order_elements (OrderId, Guid, Name, FmCode) VALUES (@orderId, @Guid, @Name, @FmCode)",
-                new { orderId, e.Guid, e.Name, e.FmCode }, tx);
+            added += _conn.Execute("INSERT OR IGNORE INTO order_elements (OrderId, Guid, Name, FmCode, Level, Room) VALUES (@orderId, @Guid, @Name, @FmCode, @Level, @Room)",
+                new { orderId, e.Guid, e.Name, e.FmCode, e.Level, e.Room }, tx);
         tx.Commit();
         return added;
     }
@@ -773,6 +812,10 @@ public sealed class ProjectDatabase : IDisposable
                 """, room);
     }
 
+    /// <summary>A room got another name: the elements of orders in it too.</summary>
+    public void RenameElementRoom(string level, string old, string now) =>
+        _conn.Execute("UPDATE order_elements SET Room = @now WHERE Room = @old AND Level = @level", new { level, old, now });
+
     /// <summary>The room of an order's place got another name (only the texts change).</summary>
     public void SetOrderRoom(long orderId, string? room, string? location) =>
         _conn.Execute("UPDATE work_orders SET PlaceRoom = @room, Location = @location WHERE Id = @orderId", new { orderId, room, location });
@@ -894,6 +937,7 @@ public sealed class ProjectDatabase : IDisposable
 
     public void Dispose()
     {
+        Changes.Dispose();
         _conn.Dispose();
         SqliteConnection.ClearAllPools();
     }

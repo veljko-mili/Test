@@ -55,7 +55,7 @@ public sealed class WorkOrderRow
     public string CostText { get; }
     public string RepeatText => Order.Recurrence.IsSet ? Order.Recurrence.ToString() : "";
     public string RepeatOrNo => Order.Recurrence.IsSet ? Order.Recurrence.ToString() : "No";
-    public string ModelText => Order.Elements.Count == 0 ? "" : Look.Count(Order.Elements.Count, "model element");
+    public string ModelText => Order.Elements.Count == 0 ? "" : Look.Count(Order.Elements.Count, "model element") + (Order.DoneElements > 0 ? $", {Order.DoneElements} done" : "");
     /// <summary>"Reported · 3 days late"</summary>
     public string StateLine => string.Join(" · ", new[] { StatusShort, WhenText, RepeatText }.Where(t => t.Length > 0));
     /// <summary>"Reported · Attic · Yearly · 2 model elements"</summary>
@@ -240,14 +240,61 @@ public partial class MainViewModel : ObservableObject
             Refresh();
             return;
         }
-        Db.SetCurrencies(main, second);
-        Refresh();
+        Change("Change the currency", () => { Db.SetCurrencies(main, second); Refresh(); });
+    }
+
+    // ---------- Undo ----------
+    public UndoStack Undo { get; } = new();
+    /// <summary>Plans (DWG, DXF, PDF) were changed by undo: the model view shows them again.</summary>
+    public event Action? DrawingsUndone;
+    /// <summary>Asks before a colleague's change is overwritten.</summary>
+    public Func<string, bool> ConfirmOverwrite { get; set; } = _ => false;
+    private bool _changing;
+
+    public void Change(string name, Action change, string? mergeKey = null) => Change(() => name, change, mergeKey);
+
+    /// <summary>
+    /// Does something that changes the project and remembers it as one step for undo. The name is asked for afterwards
+    /// (a new order has its number then). Inside another change it is a part of that one.
+    /// </summary>
+    public void Change(Func<string> name, Action change, string? mergeKey = null)
+    {
+        if (Db is not { } db || _changing || Undo.IsApplying) { change(); return; }
+        _changing = true;
+        var goOn = mergeKey is null ? 0 : Undo.StepToGoOn(mergeKey);
+        long step = goOn;
+        if (goOn > 0) db.Changes.Resume(goOn); else step = db.Changes.Begin();
+        try { change(); }
+        finally
+        {
+            _changing = false;
+            if (db.Changes.End(step) && goOn == 0)
+            {
+                long next = step; // undo and redo take turns: each makes the step for the other
+                bool Apply()
+                {
+                    if (!ReferenceEquals(db, Db)) return false;
+                    var o = db.Changes.Undo(next);
+                    if (o.Conflict)
+                    {
+                        if (!ConfirmOverwrite("Someone else changed the same data in the meantime.\n\nOverwrite their change?")) return false;
+                        o = db.Changes.Undo(next, force: true);
+                    }
+                    next = o.Reverse;
+                    Refresh();
+                    if (o.Tables.Contains("drawings")) DrawingsUndone?.Invoke();
+                    return true;
+                }
+                Undo.Push(name(), Apply, Apply, mergeKey: mergeKey, step: step);
+            }
+        }
     }
 
     // ---------- Project ----------
     public void OpenProject(string path)
     {
         var db = ProjectDatabase.Open(path);
+        Undo.Clear();
         Db?.Dispose();
         Db = db;
         HasProject = true;
@@ -262,6 +309,7 @@ public partial class MainViewModel : ObservableObject
 
     public void CloseProject()
     {
+        Undo.Clear();
         Db?.Dispose();
         Db = null;
         HasProject = false;
@@ -435,6 +483,13 @@ public partial class MainViewModel : ObservableObject
         set => Db?.SetSetting(SettingKeys.FmCodeParameter, string.IsNullOrWhiteSpace(value) ? null : value.Trim());
     }
 
+    /// <summary>The model whose levels are used for all models; null: the program finds the architecture by itself.</summary>
+    public long? LevelModelId
+    {
+        get => long.TryParse(Db?.GetSetting("levels.modelId"), out var id) ? id : null;
+        set => Change("Levels from another model", () => Db?.SetSetting("levels.modelId", value?.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+    }
+
     public List<ElementFilter> SavedFilters
     {
         get => ElementFilter.Deserialize(Db?.GetSetting(SettingKeys.SavedFilters));
@@ -549,7 +604,9 @@ public partial class MainViewModel : ObservableObject
         if (order.Status == status) return null;
         var o = order.Clone();
         o.Status = status;
-        return SaveOrder(o);
+        WorkOrder? next = null;
+        Change($"Status of work order {order.Number}", () => next = SaveOrder(o));
+        return next;
     }
 
     internal static void Reset<T>(ObservableCollection<T> target, IEnumerable<T> items)
@@ -574,46 +631,92 @@ public partial class MainViewModel : ObservableObject
     public WorkOrder? SaveOrder(WorkOrder o)
     {
         var hadNext = o.NextOrderId;
-        Db!.SaveWorkOrder(o);
-        if (o.DocumentIds is { } docs) Db.SetOrderDocuments(o.Id, docs);
-        Refresh();
+        bool isNew = o.Id == 0;
+        Change(() => $"{(isNew ? "New" : "Change")} work order {o.Number}", () =>
+        {
+            Db!.SaveWorkOrder(o);
+            if (o.DocumentIds is { } docs) Db.SetOrderDocuments(o.Id, docs);
+            Refresh();
+        });
         return hadNext is null && o.NextOrderId is { } id ? _orders.FirstOrDefault(x => x.Id == id) : null;
     }
+
+    // ---------- Elements of an order ----------
+
+    /// <summary>
+    /// Marks elements of an order as done (or not). With the first one the order can become "In progress", with the last
+    /// one "Done": it asks. Returns the next order of the series if that completed a recurring one.
+    /// </summary>
+    public WorkOrder? SetElementsDone(WorkOrder order, IReadOnlyCollection<string> guids, bool done)
+    {
+        WorkOrder? next = null;
+        var elements = order.Elements.Where(e => guids.Contains(e.Guid)).ToList();
+        if (Db is null || elements.Count == 0) return null;
+        var what = elements.Count == 1 ? elements[0].FmCode ?? elements[0].Name ?? "an element" : $"{elements.Count} elements";
+        Change($"{(done ? "Done" : "Not done")}: {what} (work order {order.Number})", () =>
+        {
+            Db.SetElementsDone(order.Id, guids, done ? Today : null);
+            Refresh();
+            if (!done || _orders.FirstOrDefault(o => o.Id == order.Id) is not { IsOpen: true } now) return;
+            if (now.DoneElements == now.Elements.Count)
+            {
+                if (ConfirmStatus($"All {Look.Count(now.Elements.Count, "element")} of work order {now.Number} are done.\n\nMark the work order as done too?")) next = SetStatus(now, WorkOrderStatus.Done);
+            }
+            else if (now.Status == WorkOrderStatus.Reported && now.DoneElements == elements.Count
+                     && ConfirmStatus($"Work on order {now.Number} has started.\n\nChange its status to \"In progress\"?")) SetStatus(now, WorkOrderStatus.InProgress);
+        });
+        return next;
+    }
+
+    /// <summary>Asks whether the status of an order changes with its elements.</summary>
+    public Func<string, bool> ConfirmStatus { get; set; } = _ => false;
 
     // ---------- Rooms and selection sets ----------
     public IReadOnlyList<SelectionSet> SelectionSets { get; private set; } = Array.Empty<SelectionSet>();
     public IReadOnlyList<RoomName> RoomNames { get; private set; } = Array.Empty<RoomName>();
 
     /// <summary>Names a room; the orders in it get the new name too.</summary>
-    public void RenameRoom(RoomName room, IEnumerable<(long OrderId, string? Room, string? Location)> orders)
+    public void RenameRoom(RoomName room, IEnumerable<(long OrderId, string? Room, string? Location)> orders, (string Level, string Old, string Now)? elements = null)
     {
-        Db!.SetRoomName(room);
-        foreach (var (id, name, location) in orders) Db.SetOrderRoom(id, name, location);
-        Refresh();
+        Change("Rename a room", () =>
+        {
+            Db!.SetRoomName(room);
+            foreach (var (id, name, location) in orders) Db.SetOrderRoom(id, name, location);
+            if (elements is { } e) Db.RenameElementRoom(e.Level, e.Old, e.Now);
+            Refresh();
+        });
     }
 
     /// <summary>Adds elements to a set (a new one when it has no Id). Returns how many were not in it yet.</summary>
     public int AddToSet(SelectionSet set, IEnumerable<OrderElement> elements)
     {
-        if (set.Id == 0) Db!.SaveSelectionSet(set);
-        var n = Db!.AddToSelectionSet(set.Id, elements);
-        Refresh();
+        int n = 0;
+        Change(set.Id == 0 ? $"New selection set \"{set.Name}\"" : $"Add to \"{set.Name}\"", () =>
+        {
+            if (set.Id == 0) Db!.SaveSelectionSet(set);
+            n = Db!.AddToSelectionSet(set.Id, elements);
+            Refresh();
+        });
         return n;
     }
 
-    public void RemoveFromSet(SelectionSet set, IEnumerable<string> guids) { Db!.RemoveFromSelectionSet(set.Id, guids); Refresh(); }
-    public void RenameSet(SelectionSet set, string name) { Db!.SaveSelectionSet(new SelectionSet { Id = set.Id, Name = name }); Refresh(); }
-    public void DeleteSet(SelectionSet set) { Db!.DeleteSelectionSet(set.Id); Refresh(); }
+    public void RemoveFromSet(SelectionSet set, IEnumerable<string> guids) =>
+        Change($"Take out of \"{set.Name}\"", () => { Db!.RemoveFromSelectionSet(set.Id, guids); Refresh(); });
+    public void RenameSet(SelectionSet set, string name) =>
+        Change($"Rename \"{set.Name}\"", () => { Db!.SaveSelectionSet(new SelectionSet { Id = set.Id, Name = name }); Refresh(); });
+    public void DeleteSet(SelectionSet set) =>
+        Change($"Delete the selection set \"{set.Name}\"", () => { Db!.DeleteSelectionSet(set.Id); Refresh(); });
 
     /// <summary>Reloads everything after a change made directly in the database.</summary>
     public void NotifyChanged() => Refresh();
 
-    public void DeleteOrder(WorkOrder o) { Db!.DeleteWorkOrder(o.Id); Refresh(); }
+    public void DeleteOrder(WorkOrder o) =>
+        Change($"Delete work order {o.Number}", () => { Db!.DeleteWorkOrder(o.Id); Refresh(); });
 
     public int LinkElements(WorkOrder o, IEnumerable<OrderElement> elements)
     {
-        var n = Db!.LinkElements(o.Id, elements);
-        Refresh();
+        int n = 0;
+        Change($"Link elements to work order {o.Number}", () => { n = Db!.LinkElements(o.Id, elements); Refresh(); });
         return n;
     }
 
@@ -626,10 +729,10 @@ public partial class MainViewModel : ObservableObject
         return n;
     }
 
-    public void SaveCompany(Company c) { Db!.SaveCompany(c); Refresh(); }
-    public void DeleteCompany(Company c) { Db!.DeleteCompany(c.Id); Refresh(); }
-    public void SavePerson(Person p) { Db!.SavePerson(p); Refresh(); }
-    public void DeletePerson(Person p) { Db!.DeletePerson(p.Id); Refresh(); }
+    public void SaveCompany(Company c) => Change(c.Id == 0 ? $"New company \"{c.Name}\"" : $"Change \"{c.Name}\"", () => { Db!.SaveCompany(c); Refresh(); });
+    public void DeleteCompany(Company c) => Change($"Delete \"{c.Name}\"", () => { Db!.DeleteCompany(c.Id); Refresh(); });
+    public void SavePerson(Person p) => Change(p.Id == 0 ? $"New person \"{p.Name}\"" : $"Change \"{p.Name}\"", () => { Db!.SavePerson(p); Refresh(); });
+    public void DeletePerson(Person p) => Change($"Delete \"{p.Name}\"", () => { Db!.DeletePerson(p.Id); Refresh(); });
 
     /// <summary>Exports all orders to CSV (opens in Excel).</summary>
     public void ExportOrdersCsv(string path)

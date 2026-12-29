@@ -568,7 +568,7 @@ public class MainWindowTests
         mv.GoToStep(0);
         mv.GoToStep(mv.CurrentStep + 1);
         Assert.Equal(1, mv.CurrentStep);
-        Assert.Equal(windows[1].Label, Assert.Single(mv.Selection));
+        Assert.Contains(windows.Take(5), x => x.Label == Assert.Single(mv.Selection));
         mv.SetSelection(new[] { upstairs.Label }); // something else: the list goes
         Assert.Equal(0, mv.StepCount);
 
@@ -577,11 +577,110 @@ public class MainWindowTests
         vm.SaveOrder(several);
         mv.ShowOrder(several);
         Assert.Equal(5, mv.Selection.Count);
+        PumpUntil(() => mv.StepsLocated.IsCompleted, TimeSpan.FromSeconds(30));
+        Assert.Equal(5, mv.ShownDots.Count); // each window has its dot
+        Assert.True(mv.StepsList.Groups.Count() > 1, "The list is not by rooms");
+        Assert.All(mv.StepsList.Groups, g => Assert.StartsWith("Erdgeschoss · ", g.Title));
         mv.GoToStep(2);
-        Pump(700);
+        Pump(900);
         Assert.Equal(Visibility.Visible, mv.StepsPanel.Visibility);
+        Assert.Equal(4, mv.ShownDots.Count);
+        Assert.Contains(mv.ShownPins, x => x.IsDraft && x.Text == "3");
+        mv.PlacePinsNow();
+        Assert.NotNull(mv.Pins3D.Frame);
         Screenshot((FrameworkElement)w.Content, "50-order-elements");
-        vm.DeleteOrder(several);
+
+        // Every window and door of the floor is really seen, from inside a room it belongs to
+        foreach (var e in data.Elements.Where(e => e.Element.IfcType is "IFCWINDOW" or "IFCDOOR"))
+        {
+            var look = mv.LookAtElementAsync(e.Element.Label);
+            PumpUntil(() => look.IsCompleted, TimeSpan.FromSeconds(10));
+            Assert.True(mv.LastLook!.Value.Seen, $"{e.Element.Name} is not seen from {mv.LastLook.Value.Eye}");
+            Assert.NotNull(mv.LastLook.Value.Room);
+        }
+
+        // Done, one by one and by room; green on the plan; the status follows after a question (the test says yes)
+        var first = mv.StepsList.Groups.First();
+        mv.StepsList.SetDone(first.Items.Take(1).ToList(), true);
+        several = vm.AllOrders.Single(o => o.Id == several.Id);
+        Assert.Equal(1, several.DoneElements);
+        Assert.Equal(WorkOrderStatus.InProgress, several.Status);
+        Assert.Equal("Model elements · 1 / 5 done", mv.StepsList.ProgressLine);
+        mv.StepsList.SetDone(mv.StepsList.Groups.First().Items, true);
+        mv.ShowAllSteps();
+        Pump(700);
+        Screenshot((FrameworkElement)w.Content, "52-order-done");
+        vm.PanelOrder = vm.Row(vm.AllOrders.Single(o => o.Id == several.Id));
+        w.Tabs.SelectedItem = w.OrdersTab;
+        Pump(400);
+        Assert.Equal(5, w.PanelElements.Items.Count);
+        Assert.NotNull(w.PanelElements.Items[0].Room);
+        Screenshot((FrameworkElement)w.Content, "53-order-panel");
+        w.Tabs.SelectedItem = w.ModelTab;
+        Pump(300);
+        vm.SetElementsDone(vm.AllOrders.Single(o => o.Id == several.Id), several.Elements.Select(e => e.Guid).ToList(), true);
+        Assert.Equal(WorkOrderStatus.Done, vm.AllOrders.Single(o => o.Id == several.Id).Status);
+        w.UndoOrRedo(redo: false); // the elements and the status together
+        Assert.Equal(WorkOrderStatus.InProgress, vm.AllOrders.Single(o => o.Id == several.Id).Status);
+        vm.DeleteOrder(vm.AllOrders.Single(o => o.Id == several.Id));
+
+        // Undo: the order is back, and gone again
+        Assert.StartsWith("Delete work order", vm.Undo.NextUndo);
+        w.UndoOrRedo(redo: false);
+        Assert.Equal(5, vm.AllOrders.Single(o => o.Id == several.Id).Elements.Count);
+        w.UndoOrRedo(redo: true);
+        Assert.DoesNotContain(vm.AllOrders, o => o.Id == several.Id);
+
+        // Undo of what is only in the view
+        mv.SetSelection(new[] { windows[0].Label });
+        mv.SetSelection(new[] { windows[1].Label, windows[2].Label });
+        mv.HideSelected();
+        Assert.Equal(2, mv.HiddenElements.Count);
+        w.UndoOrRedo(redo: false);
+        Assert.Empty(mv.HiddenElements);
+        Assert.Equal(2, mv.Selection.Count);
+        w.UndoOrRedo(redo: false);
+        Assert.Equal(windows[0].Label, Assert.Single(mv.Selection));
+        w.UndoOrRedo(redo: true);
+        Assert.Equal(2, mv.Selection.Count);
+        var cut = mv.SetSection(0, 0.5);
+        mv.SetSection(1, 0.5);
+        mv.DeleteSectionForTests(cut);
+        Assert.Equal("Section 2", Assert.Single(mv.Sections).Name);
+        w.UndoOrRedo(redo: false);
+        Assert.Equal(new[] { "Section 1", "Section 2" }, mv.Sections.Select(x => x.Name));
+        w.UndoOrRedo(redo: false);
+        w.UndoOrRedo(redo: false);
+        Assert.Empty(mv.Sections);
+        PumpUntil(() => !mv.IsClipping, TimeSpan.FromMinutes(1));
+
+        // Esc: first the selection, then walking
+        mv.PlanClicked(new Point(box.X + box.SizeX / 2, box.Y + box.SizeY / 2));
+        Assert.True(mv.IsWalking && mv.Selection.Count == 1);
+        Assert.True(mv.HandleEscape());
+        Assert.True(mv.IsWalking && mv.Selection.Count == 0);
+        Assert.True(mv.HandleEscape());
+        Assert.False(mv.IsWalking);
+        Assert.False(mv.HandleEscape());
+
+        // The plan never changes its level by a click or by walking; it says where you are
+        foreach (var e in data.Elements.Concat(data.Lower).ToList())
+        {
+            mv.PlanClicked(new Point((e.Shape.MinX + e.Shape.MaxX) / 2, (e.Shape.MinY + e.Shape.MaxY) / 2));
+            Pump(20);
+            Assert.Equal("Erdgeschoss", mv.SplitLevelBox.SelectedItem);
+        }
+        Assert.Equal(Visibility.Collapsed, mv.PlanNote.Visibility);
+        Assert.True(mv.WalkToLevel("Dachgeschoss"));
+        Pump(200);
+        Assert.Equal("Erdgeschoss", mv.SplitLevelBox.SelectedItem);
+        Assert.Equal(Visibility.Visible, mv.PlanNote.Visibility);
+        Assert.Equal("You are on Dachgeschoss", mv.PlanNoteText.Text);
+        Screenshot((FrameworkElement)w.Content, "54-plan-note");
+        mv.StopWalk();
+        Pump(100);
+        Assert.Equal(Visibility.Collapsed, mv.PlanNote.Visibility);
+        mv.ClearSelection_ForTests();
 
         // The sets in the element tree
         mv.SplitButton.IsChecked = false;
@@ -1358,6 +1457,19 @@ public class MainWindowTests
                 Assert.Equal(2, w.ModelView.Tree.Items.Count); // a branch per model
                 Assert.Equal(2, w.ModelView.ModelRows.Count);
                 Console.WriteLine($"Two models: {w.ModelView.StatusText.Text}");
+
+                // The levels of one model are used for both; the other model can be chosen
+                var lists = w.ModelView.PlanLevels();
+                Console.WriteLine($"Levels: {string.Join(", ", lists)} (from model {w.ModelView.LevelSource}); all: {string.Join(", ", set.Tree.Select(x => x.Name))}");
+                var ownLevels = set.Models[w.ModelView.LevelSource].Tree.Select(x => x.Name).Where(n => n != IfcModel.NoLevel).ToList();
+                Assert.All(ownLevels, l => Assert.Contains(l, lists));
+                Assert.True(lists.Count < set.Tree.Count(x => x.Name != IfcModel.NoLevel), "The levels were not put together");
+                int otherModel = 1 - w.ModelView.LevelSource;
+                w.ModelView.UseLevelsOf(w.ModelView.ModelRows[otherModel].Info);
+                Assert.Equal(otherModel, w.ModelView.LevelSource);
+                Assert.All(set.Models[otherModel].Tree.Select(x => x.Name).Where(n => n != IfcModel.NoLevel), l => Assert.Contains(l, w.ModelView.PlanLevels()));
+                w.UndoOrRedo(redo: false);
+                Assert.Equal(lists, w.ModelView.PlanLevels());
 
                 // An element of the second model: selected by its GlobalId (as from a work order), with its properties
                 var other = set.Models[1].Elements.Values.First(e => w.ModelView.BoundsOfElement(e.Label) is { IsEmpty: false });

@@ -33,7 +33,10 @@ internal static class DocumentUi
         var result = new List<DocumentInfo>();
         if (vm.Documents.Library is not { } lib) return result;
         var errors = new List<string>();
-        foreach (var file in files)
+        var list = files.ToList();
+        vm.Change(() => result.Count == 1 ? $"Add document \"{result[0].Name}\"" : $"Add {result.Count} documents", () =>
+        {
+        foreach (var file in list)
         {
             if (Directory.Exists(file)) { errors.Add($"{Path.GetFileName(file)}: folders cannot be added, only files."); continue; }
             try
@@ -47,6 +50,7 @@ internal static class DocumentUi
             catch (Exception ex) { errors.Add($"{Path.GetFileName(file)}: {ex.Message}"); }
         }
         vm.NotifyChanged();
+        });
         if (errors.Count > 0)
             Ui.Show(owner, "Some files were not added:\n\n" + string.Join("\n", errors), "Documents", MessageBoxButton.OK, MessageBoxImage.Warning);
         return result;

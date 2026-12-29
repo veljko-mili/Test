@@ -75,7 +75,7 @@ public static class Dashboard
         foreach (var o in orders)
         {
             if (!o.IsOpen) continue;
-            foreach (var e in o.Elements)
+            foreach (var e in o.Elements.Where(e => e.DoneAt is null))
                 if (!map.TryGetValue(e.Guid, out var cur) || o.Priority > cur) map[e.Guid] = o.Priority;
         }
         return map;

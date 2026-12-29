@@ -8,12 +8,6 @@ using Fm.Ifc;
 
 namespace Fm.App.Views;
 
-/// <summary>An element in the list of a work order or a selection set.</summary>
-public sealed record StepRow(int Index, string Name, string Detail, bool IsCurrent)
-{
-    public string NumberText => $"{Index + 1}";
-}
-
 /// <summary>
 /// Selection sets (groups of elements with a name, kept in the project), and going through the elements of a work order or
 /// a set one by one.
@@ -22,35 +16,119 @@ public partial class ModelView
 {
     // ---------- One by one ----------
 
-    /// <summary>The elements that are gone through: of a work order or a set. Current: -1 when all are shown.</summary>
-    private sealed record Steps(string Title, List<int> Labels, int Missing, SelectionSet? Set)
+    /// <summary>The elements that are gone through: of a work order or a set. Current: -1 when several are shown.</summary>
+    private sealed class Steps
     {
-        public HashSet<int> All { get; } = Labels.ToHashSet();
+        public required string Title { get; init; }
+        public required List<(OrderElement Element, int Label)> Items { get; set; }
+        public int Missing { get; init; }
+        public SelectionSet? Set { get; init; }
+        /// <summary>The work order (its Id), and its priority for the colour of the dots.</summary>
+        public long? Order { get; init; }
+        public Priority Priority { get; init; }
         public int Current { get; set; } = -1;
+        public List<int> Labels => Items.Select(i => i.Label).ToList();
+        public HashSet<int> All { get; init; } = new();
     }
 
     private Steps? _steps;
     private bool _stepping;
+    /// <summary>The level (as in the lists) and room of elements, as far as they were asked for.</summary>
+    private readonly Dictionary<int, (string? Level, string? Room)> _rooms = new();
+
+    private static readonly Brush DoneColor = PinBrush(0x2E, 0x7D, 0x32), SetColor = PinBrush(0x3A, 0x78, 0xB5);
 
     // For tests
-    internal int StepCount => _steps?.Labels.Count ?? 0;
+    internal int StepCount => _steps?.Items.Count ?? 0;
     internal int CurrentStep => _steps?.Current ?? -1;
+    internal Task StepsLocated { get; private set; } = Task.CompletedTask;
 
     private List<int> LabelsOf(IEnumerable<OrderElement> elements) => _model is null ? new()
         : elements.Select(e => _model.ByGlobalId.TryGetValue(e.Guid, out var el) ? el.Label : (int?)null).OfType<int>().Distinct().ToList();
 
-    private void ShowSteps(string title, IReadOnlyCollection<OrderElement> elements, bool zoom, SelectionSet? set = null)
+    private void ShowSteps(string title, IReadOnlyCollection<OrderElement> elements, bool zoom, SelectionSet? set = null, WorkOrder? order = null)
     {
-        var labels = LabelsOf(elements);
-        if (labels.Count == 0)
+        if (_model is null) return;
+        var items = elements.DistinctBy(e => e.Guid).Select(e => (e, El: _model.ByGlobalId.GetValueOrDefault(e.Guid))).Where(x => x.El is not null)
+            .Select(x => (Placed(x.e, x.El!.Label), x.El!.Label)).ToList();
+        if (items.Count == 0)
         {
             CloseSteps();
             StatusText.Text = elements.Count == 0 ? "There are no elements in it." : "None of its elements is in the loaded models.";
             return;
         }
-        _steps = new Steps(title, labels, elements.Count - labels.Count, set);
+        _steps = new Steps
+        {
+            Title = title, Items = SortSteps(items), Missing = elements.Count - items.Count, Set = set,
+            Order = order?.Id, Priority = order?.Priority ?? Priority.Medium, All = items.Select(i => i.Label).ToHashSet(),
+        };
         RightTabs.SelectedItem = PropertiesTab;
         ShowAllSteps(zoom);
+        StepsLocated = LocateStepsAsync(_steps);
+    }
+
+    /// <summary>A copy of the element with its level and room as they are known now.</summary>
+    private OrderElement Placed(OrderElement e, int label)
+    {
+        var c = e.Clone();
+        if (_rooms.TryGetValue(label, out var known)) (c.Level, c.Room) = known;
+        else c.Level = ListName(c.Level);
+        c.Name = _model?.Find(label)?.DisplayName ?? c.Name;
+        return c;
+    }
+
+    private List<(OrderElement Element, int Label)> SortSteps(List<(OrderElement Element, int Label)> items)
+    {
+        var labels = items.ToDictionary(i => i.Element.Guid, i => i.Label);
+        return ElementItem.Sorted(items.Select(i => i.Element), PlanLevels()).Select(e => (e, labels[e.Guid])).ToList();
+    }
+
+    /// <summary>Finds the rooms of the elements (the plans of their levels are needed for that); the list is then sorted by them.</summary>
+    private async Task LocateStepsAsync(Steps s)
+    {
+        await FindRoomsAsync(s.Items.Select(i => i.Label).ToList());
+        if (!ReferenceEquals(s, _steps)) return;
+        int? current = s.Current >= 0 ? s.Items[s.Current].Label : null;
+        s.Items = SortSteps(s.Items.Select(i => (Placed(i.Element, i.Label), i.Label)).ToList());
+        if (current is { } c) s.Current = s.Items.FindIndex(i => i.Label == c);
+        ShowStepsPanel();
+        RefreshPins();
+    }
+
+    private async Task FindRoomsAsync(IReadOnlyCollection<int> labels)
+    {
+        if (_model is not { } model) return;
+        var where = labels.Where(l => !_rooms.ContainsKey(l) && _parts.ContainsKey(l)).Select(l =>
+        {
+            var b = BoundsOf(new[] { l });
+            return (Label: l, At: new Point(b.X + b.SizeX / 2, b.Y + b.SizeY / 2), Level: LevelOf(model.Find(l), b.Z + b.SizeZ / 2));
+        }).ToList();
+        foreach (var g in where.GroupBy(x => x.Level))
+        {
+            PlanData? data = null;
+            if (g.Key is not null)
+                try { data = await PlanOf(g.Key); }
+                catch (Exception) { /* no rooms then */ }
+            if (!ReferenceEquals(model, _model)) return;
+            foreach (var x in g) _rooms[x.Label] = (g.Key, data?.RoomAt(x.At, 0.4)?.Label);
+        }
+    }
+
+    /// <summary>
+    /// After the models are loaded: writes the level and room of the elements of open orders into the project, so the list
+    /// on the Work orders tab has them too.
+    /// </summary>
+    private async Task FillElementPlacesAsync()
+    {
+        if (_vm?.Db is not { } db || _model is not { } model) return;
+        var todo = _vm.AllOrders.Where(o => o.IsOpen).SelectMany(o => o.Elements).Where(e => e.Level is null && model.ByGlobalId.ContainsKey(e.Guid)).DistinctBy(e => e.Guid).ToList();
+        if (todo.Count == 0) return;
+        await FindRoomsAsync(LabelsOf(todo));
+        if (!ReferenceEquals(model, _model) || !ReferenceEquals(db, _vm.Db)) return;
+        var found = todo.Select(e => (e.Guid, Place: _rooms.GetValueOrDefault(model.ByGlobalId[e.Guid].Label))).Where(x => x.Place.Level is not null).ToList();
+        if (found.Count == 0) return;
+        db.SetElementPlaces(found.Select(x => (x.Guid, x.Place.Level, x.Place.Room)));
+        _vm.NotifyChanged();
     }
 
     /// <summary>All elements, selected together.</summary>
@@ -58,22 +136,40 @@ public partial class ModelView
     {
         if (_steps is not { } s) return;
         s.Current = -1;
-        Stepping(() => SetSelection(s.Labels));
+        _framed = null;
+        Stepping(() => SetSelection(s.All));
         if (zoom) { StopWalk(); ZoomTo(s.Labels); }
     }
 
-    /// <summary>Goes to one element: selected alone, near in 3D and in sight on the plan.</summary>
+    /// <summary>Goes to one element: selected alone, seen in 3D from inside its room, and in sight on the plan.</summary>
     internal void GoToStep(int index)
     {
         if (_steps is not { } s) return;
-        s.Current = (index % s.Labels.Count + s.Labels.Count) % s.Labels.Count;
-        var label = s.Labels[s.Current];
+        s.Current = (index % s.Items.Count + s.Items.Count) % s.Items.Count;
+        var label = s.Items[s.Current].Label;
         Stepping(() => SetSelection(new[] { label }));
+        StepsList.Reveal(s.Current);
         if (_model?.Find(label) is not { } el || !_parts.ContainsKey(label)) return;
         var (at, level) = MiddleOf(el);
         if (IsSplit && SameFloor(level, SplitLevel)) Plan.Reveal(new Point(at.X, at.Y));
-        StopWalk();
-        ZoomTo(new[] { label });
+        _ = LookAtElementAsync(label);
+    }
+
+    /// <summary>The elements of one room: selected together, and the 3D view goes into the room.</summary>
+    private void ShowGroup(ElementGroup g)
+    {
+        if (_steps is not { } s) return;
+        var labels = g.Items.Select(i => s.Items[i.Index].Label).ToList();
+        s.Current = -1;
+        _framed = null;
+        Stepping(() => SetSelection(labels));
+        var b = BoundsOf(labels);
+        if (b.IsEmpty) return;
+        var middle = Center(b);
+        var level = _rooms.TryGetValue(labels[0], out var r) ? r.Level : LevelAt(middle.Z);
+        if (IsSplit && SameFloor(level, SplitLevel)) Plan.Reveal(new Point(middle.X, middle.Y));
+        if (r.Room is not null) _ = LookAtPointAsync(middle, level, null);
+        else ZoomTo(labels);
     }
 
     private void Stepping(Action select)
@@ -82,6 +178,8 @@ public partial class ModelView
         try { select(); }
         finally { _stepping = false; }
         ShowStepsPanel();
+        RefreshPins();
+        UpdatePlanNote();
     }
 
     /// <summary>After the selection changed: the list stays while you select its elements, and goes with anything else.</summary>
@@ -89,15 +187,21 @@ public partial class ModelView
     {
         if (_steps is not { } s || _stepping || IsOrderFormOpen) return;
         if (_selection.Count == 0 || _selection.Any(l => !s.All.Contains(l))) { CloseSteps(); return; }
-        s.Current = _selection.Count == 1 ? s.Labels.IndexOf(_selection.First()) : -1;
+        s.Current = _selection.Count == 1 ? s.Items.FindIndex(i => i.Label == _selection.First()) : -1;
         ShowStepsPanel();
+        RefreshPins();
+        StepsList.Reveal(s.Current);
     }
 
     private void CloseSteps()
     {
+        if (_steps is null && StepsPanel.Visibility != Visibility.Visible) return;
         _steps = null;
+        _framed = null;
         StepsPanel.Visibility = Visibility.Collapsed;
-        StepsList.ItemsSource = null;
+        StepsList.Show(Array.Empty<ElementItem>());
+        RefreshPins();
+        UpdatePlanNote();
     }
 
     private void ShowStepsPanel()
@@ -105,24 +209,110 @@ public partial class ModelView
         if (_steps is not { } s || _model is null) return;
         StepsPanel.Visibility = Visibility.Visible;
         StepsTitle.Text = s.Title;
-        StepsPosition.Text = s.Current < 0 ? $"All {s.Labels.Count}" : $"{s.Current + 1} / {s.Labels.Count}";
+        StepsPosition.Text = s.Current >= 0 ? $"{s.Current + 1} / {s.Items.Count}" : _selection.Count == s.Items.Count ? $"All {s.Items.Count}" : $"{_selection.Count} of {s.Items.Count}";
         StepsMissing.Text = $"{Look.Count(s.Missing, "element")} not in the loaded models";
         StepsMissing.Visibility = s.Missing > 0 ? Visibility.Visible : Visibility.Collapsed;
         StepsRemove.Visibility = s.Set is not null ? Visibility.Visible : Visibility.Collapsed;
         StepsRemove.Content = s.Current < 0 ? "Delete set…" : "Take out of the set";
-        Look.SetIsActive(StepsAll, s.Current < 0);
-        StepsList.ItemsSource = s.Labels.Select((l, i) => (El: _model.Find(l), i)).Where(x => x.El is not null)
-            .Select(x => new StepRow(x.i, x.El!.DisplayName, x.El.Storey ?? "", x.i == s.Current)).ToList();
+        Look.SetIsActive(StepsAll, s.Current < 0 && _selection.Count == s.Items.Count);
+        StepsList.Show(ElementItem.From(s.Items.Select(i => i.Element), canCheck: s.Order is not null, current: s.Current));
     }
 
-    private void StepBack_Click(object sender, RoutedEventArgs e) { if (_steps is { } s) GoToStep(s.Current < 0 ? s.Labels.Count - 1 : s.Current - 1); }
+    /// <summary>After a change in the project: which elements of the order are done now, and whether it is still there.</summary>
+    private void StepsOrderChanged()
+    {
+        if (_steps is not { Order: { } id } s || _vm is null) return;
+        if (_vm.AllOrders.FirstOrDefault(o => o.Id == id) is not { } order) { CloseSteps(); return; }
+        if (!LabelsOf(order.Elements).ToHashSet().SetEquals(s.All))
+        {
+            if (order.Elements.Count > 1) ShowSteps($"{order.Number}  {order.Title}", order.Elements, zoom: false, order: order); else CloseSteps();
+            return;
+        }
+        var done = order.Elements.ToDictionary(e => e.Guid, e => e.DoneAt);
+        foreach (var (e, _) in s.Items) e.DoneAt = done.GetValueOrDefault(e.Guid);
+        ShowStepsPanel();
+    }
+
+    private void StepsDone(IReadOnlyList<ElementItem> items, bool done)
+    {
+        if (_steps is not { Order: { } id } || _vm?.AllOrders.FirstOrDefault(o => o.Id == id) is not { } order) return;
+        try { OrderDone(order, _vm.SetElementsDone(order, items.Select(i => i.Guid).ToHashSet(), done)); }
+        catch (Exception ex) { Ui.Show(Owner, ex.Message, "Work order", MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+
+    /// <summary>Tells about the next order of a series that was made by finishing this one.</summary>
+    public event Action<WorkOrder, WorkOrder>? NextOrderMade;
+    private void OrderDone(WorkOrder order, WorkOrder? next) { if (next is not null) NextOrderMade?.Invoke(order, next); }
+
+    // ---------- Undo ----------
+    private void Undo_Click(object sender, RoutedEventArgs e) => UndoRequested?.Invoke(false);
+    private void Redo_Click(object sender, RoutedEventArgs e) => UndoRequested?.Invoke(true);
+    /// <summary>Undo (false) or redo (true): the main window does it, also for the keys on the other tabs.</summary>
+    public event Action<bool>? UndoRequested;
+
+    private void InitSteps()
+    {
+        StepsList.ItemClicked += i => GoToStep(i.Index);
+        StepsList.GroupClicked += ShowGroup;
+        StepsList.DoneChanged += StepsDone;
+        StepsList.GroupHint = "Show the elements of this room";
+    }
+
+    private void StepBack_Click(object sender, RoutedEventArgs e) { if (_steps is { } s) GoToStep(s.Current < 0 ? s.Items.Count - 1 : s.Current - 1); }
     private void StepNext_Click(object sender, RoutedEventArgs e) { if (_steps is { } s) GoToStep(s.Current + 1); }
     private void StepAll_Click(object sender, RoutedEventArgs e) => ShowAllSteps();
     private void StepsClose_Click(object sender, RoutedEventArgs e) => CloseSteps();
 
-    private void Step_Click(object sender, MouseButtonEventArgs e)
+    // ---------- On the plan ----------
+
+    /// <summary>A dot for each element on the level of the plan; green when it is done.</summary>
+    private List<PlanDot> StepDots(string? level)
     {
-        if (sender is FrameworkElement { Tag: StepRow row }) GoToStep(row.Index);
+        var dots = new List<PlanDot>();
+        if (_steps is not { } s || level is null || _model is null) return dots;
+        for (int i = 0; i < s.Items.Count; i++)
+        {
+            var (e, label) = s.Items[i];
+            if (i == s.Current || !_parts.ContainsKey(label) || _model.Find(label) is not { } el) continue;
+            var (at, its) = MiddleOf(el);
+            if (SameFloor(its, level))
+                dots.Add(new PlanDot(i, at, e.DoneAt is not null ? DoneColor : s.Order is null ? SetColor : PinColors[s.Priority],
+                    $"{i + 1}  {(string.IsNullOrWhiteSpace(e.FmCode) ? e.Name : e.FmCode)}{(e.DoneAt is not null ? "  (done)" : "")}"));
+        }
+        return dots;
+    }
+
+    /// <summary>The element you are at: a large pin with its number.</summary>
+    private PlanPin? CurrentStepPin(string? level)
+    {
+        if (_steps is not { Current: >= 0 } s || _model?.Find(s.Items[s.Current].Label) is not { } el || !_parts.ContainsKey(el.Label)) return null;
+        var (at, its) = MiddleOf(el);
+        return its is null ? null : new PlanPin(new WorkOrder { Title = el.DisplayName }, (s.Current + 1).ToString(), DraftColor, at, its) { IsDraft = true };
+    }
+
+    /// <summary>The plan stays on its level. When you (or the element you look at) are on another one, it says so.</summary>
+    private void UpdatePlanNote()
+    {
+        if (PlanNote is null) return;
+        string? where = null, text = null;
+        if (IsSplit && SplitLevel is { } shown)
+        {
+            if (_walking && LevelAt(_eye.Z - EyeHeight + 0.1) is { } here && !SameFloor(here, shown)) (where, text) = (here, $"You are on {here}");
+            else if (!_walking && _steps is { Current: >= 0 } s && _model?.Find(s.Items[s.Current].Label) is { } el && _parts.ContainsKey(el.Label)
+                     && MiddleOf(el).Level is { } its && !SameFloor(its, shown)) (where, text) = (its, $"This element is on {its}");
+        }
+        if (PlanNoteText.Text != (text ?? "")) PlanNoteText.Text = text ?? "";
+        PlanNote.Tag = where;
+        PlanNote.Visibility = where is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void PlanNoteShow_Click(object sender, RoutedEventArgs e)
+    {
+        if (PlanNote.Tag is not string level) return;
+        SetSplitLevel(level);
+        var at = _walking ? new Point(_eye.X, _eye.Y)
+            : _steps is { Current: >= 0 } s && _model?.Find(s.Items[s.Current].Label) is { } el ? new Point(MiddleOf(el).At.X, MiddleOf(el).At.Y) : (Point?)null;
+        if (at is { } p) Plan.Reveal(p);
     }
 
     // ---------- Sets ----------
@@ -136,15 +326,12 @@ public partial class ModelView
         SetsList.ItemsSource = sets;
         SetsPanel.Visibility = sets.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ShowSetsHint();
+        StepsOrderChanged();
         if (_steps is { Set: { } shown } s)
         {
             // The set that is shown was changed or deleted
             if (sets.FirstOrDefault(x => x.Id == shown.Id) is not { } now || LabelsOf(now.Elements) is not { Count: > 0 } labels) CloseSteps();
-            else if (now.Name != s.Title || !labels.SequenceEqual(s.Labels))
-            {
-                _steps = new Steps(now.Name, labels, now.Elements.Count - labels.Count, now);
-                ShowAllSteps(zoom: false);
-            }
+            else if (now.Name != s.Title || !s.All.SetEquals(labels)) ShowSteps(now.Name, now.Elements, zoom: false, now);
         }
         if (_model is null || _treeMode != TreeMode.Sets) return;
         var open = _treeRoots.Where(n => n.IsExpanded).Select(n => n.Set?.Id).ToHashSet();
@@ -205,7 +392,7 @@ public partial class ModelView
     {
         if (_steps is not { Set: { } set } s || _model is null) return;
         if (s.Current < 0) { DeleteSet(set); return; }
-        if (_model.Find(s.Labels[s.Current]) is { } el) TrySet(() => _vm!.RemoveFromSet(set, new[] { el.GlobalId }));
+        if (_model.Find(s.Items[s.Current].Label) is { } el) TrySet(() => _vm!.RemoveFromSet(set, new[] { el.GlobalId }));
     }
 
     private void DeleteSet(SelectionSet set)

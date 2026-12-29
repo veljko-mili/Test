@@ -241,6 +241,7 @@ public partial class ModelView
     internal void HideSelected()
     {
         if (_selection.Count == 0) return;
+        using var step = _vm?.Undo.Group($"Hide {Look.Count(_selection.Count, "element")}");
         foreach (var l in _selection) _hidden.Add(l);
         ClearSelection();
         HiddenChanged();
@@ -272,8 +273,22 @@ public partial class ModelView
         StatusText.Text = $"{Plural(labels.Count, "element")} of type {name}";
     }
 
+    private int[] _hiddenBefore = Array.Empty<int>();
+
     private void HiddenChanged()
     {
+        var (before, now) = (_hiddenBefore, _hidden.ToArray());
+        _hiddenBefore = now;
+        if (before.Length != now.Length || !_hidden.SetEquals(before))
+        {
+            void Hide(int[] labels)
+            {
+                _hidden.Clear();
+                _hidden.UnionWith(labels);
+                HiddenChanged();
+            }
+            _vm?.Undo.PushView(now.Length == 0 ? "Show all" : now.Length > before.Length ? "Hide elements" : "Show elements", () => Hide(before), () => Hide(now));
+        }
         Recolor();
         RefreshEdges();
         SyncHidden();

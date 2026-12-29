@@ -103,8 +103,8 @@ public partial class DocumentsView : UserControl
     internal DocumentFolder CreateFolder(string name, DocumentFolder? parent)
     {
         if (parent is not null && Vm!.Folders.FirstOrDefault(n => n.Folder?.Id == parent.Id) is { } pn) pn.IsExpanded = true;
-        var f = Vm!.Library!.CreateFolder(name, parent);
-        Main!.NotifyChanged();
+        DocumentFolder f = null!;
+        Main!.Change($"New folder \"{name}\"", () => { f = Vm!.Library!.CreateFolder(name, parent); Main.NotifyChanged(); });
         Vm.SelectedFolder = Vm.Folders.FirstOrDefault(r => r.Folder?.Id == f.Id);
         return f;
     }
@@ -119,8 +119,7 @@ public partial class DocumentsView : UserControl
 
     internal void RenameFolder(DocumentFolder f, string name)
     {
-        Vm!.Library!.RenameFolder(f, name);
-        Main!.NotifyChanged();
+        Main!.Change($"Rename folder \"{f.Name}\"", () => { Vm!.Library!.RenameFolder(f, name); Main.NotifyChanged(); });
     }
 
     private void DeleteFolder_Click(object sender, RoutedEventArgs e)
@@ -137,15 +136,18 @@ public partial class DocumentsView : UserControl
 
     internal void DeleteFolder(DocumentFolder f)
     {
-        Vm!.Library!.DeleteFolder(f);
-        Vm.SelectedFolder = Vm.Folders.FirstOrDefault();
-        Main!.NotifyChanged();
+        Main!.Change($"Delete folder \"{f.Name}\"", () =>
+        {
+            Vm!.Library!.DeleteFolder(f);
+            Vm.SelectedFolder = Vm.Folders.FirstOrDefault();
+            Main.NotifyChanged();
+        });
     }
 
     /// <summary>Moves a folder into another one (or to the top when <paramref name="parent"/> is null).</summary>
     internal void MoveFolder(DocumentFolder f, DocumentFolder? parent)
     {
-        Vm!.Library!.MoveFolder(f, parent);
+        Main!.Change($"Move folder \"{f.Name}\"", () => Vm!.Library!.MoveFolder(f, parent));
         if (parent is not null && Vm.Folders.FirstOrDefault(n => n.Folder?.Id == parent.Id) is { } pn) pn.IsExpanded = true;
         Main!.NotifyChanged();
         Vm.SelectedFolder = Vm.Folders.FirstOrDefault(n => n.Folder?.Id == f.Id);
@@ -158,6 +160,8 @@ public partial class DocumentsView : UserControl
         var toMove = Vm.AllDocuments.Where(d => ids.Contains(d.Id) && d.FolderId != to.Id).ToList();
         int moved = 0;
         var errors = new List<string>();
+        Main!.Change(toMove.Count == 1 ? $"Move \"{toMove[0].Name}\"" : $"Move {toMove.Count} documents", () =>
+        {
         foreach (var d in toMove)
         {
             try
@@ -169,7 +173,8 @@ public partial class DocumentsView : UserControl
             }
             catch (Exception ex) { errors.Add($"{d.Name}: {ex.Message}"); }
         }
-        Main!.NotifyChanged();
+        Main.NotifyChanged();
+        });
         if (errors.Count > 0)
             Ui.Show(Owner, "Some documents were not moved:\n\n" + string.Join("\n", errors), "Documents", MessageBoxButton.OK, MessageBoxImage.Warning);
         return moved;
@@ -375,11 +380,11 @@ public partial class DocumentsView : UserControl
             "\n\nAlso delete the file from the disk?\n\nYes – delete the file too\nNo – keep the file in the project folder",
             "Delete document", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
         if (answer == MessageBoxResult.Cancel) return;
-        Try(() =>
+        Try(() => Main!.Change($"Delete \"{r.Name}\"", () =>
         {
             lib.Delete(r.Document, deleteFile: answer == MessageBoxResult.Yes);
-            Main!.NotifyChanged();
-        });
+            Main.NotifyChanged();
+        }));
     }
 
     // ---------- Details ----------
@@ -507,17 +512,20 @@ public partial class DocumentsView : UserControl
     {
         var db = Main!.Db!;
         var ids = db.GetOrderDocumentIds(order.Id);
-        if (!ids.Contains(d.Id)) db.SetOrderDocuments(order.Id, ids.Append(d.Id));
-        Main.NotifyChanged();
+        Main.Change($"Attach \"{d.Name}\" to work order {order.Number}", () =>
+        {
+            if (!ids.Contains(d.Id)) db.SetOrderDocuments(order.Id, ids.Append(d.Id));
+            Main.NotifyChanged();
+        });
     }
 
     private void DetachOrder_Click(object sender, RoutedEventArgs e)
     {
         if (Selected is not { } r || sender is not FrameworkElement { Tag: WorkOrder o } || Main?.Db is not { } db) return;
-        Try(() =>
+        Try(() => Main.Change($"Detach \"{r.Name}\" from work order {o.Number}", () =>
         {
             db.SetOrderDocuments(o.Id, db.GetOrderDocumentIds(o.Id).Where(id => id != r.Document.Id));
             Main.NotifyChanged();
-        });
+        }));
     }
 }

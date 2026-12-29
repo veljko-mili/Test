@@ -14,8 +14,13 @@ public sealed record PlanPin(WorkOrder Order, string Text, Brush Color, System.W
     public bool IsDraft { get; init; }
     /// <summary>Moves a pin aside when several are at the same place (pixels).</summary>
     public double Shift { get; init; }
-    public string ToolTip => Text + "  " + Order.Title;
+    /// <summary>How many elements the order has here (shown when there are several).</summary>
+    public int Count { get; init; }
+    public string ToolTip => Text + "  " + Order.Title + (Count > 1 ? $"  ({Count} elements)" : "");
 }
+
+/// <summary>One element of the work order (or selection set) that is gone through.</summary>
+public sealed record PlanDot(int Index, System.Windows.Media.Media3D.Point3D At, Brush Color, string ToolTip);
 
 /// <summary>How a pin looks: the tip is at its place, the number of the order in its head.</summary>
 internal static class PinDrawing
@@ -35,8 +40,27 @@ internal static class PinDrawing
         var size = pin.Text.Length switch { <= 2 => 12.5, 3 => 10.5, _ => 8.5 };
         var t = new FormattedText(pin.Text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, size, Brushes.White, dpi);
         dc.DrawText(t, new Point(-t.Width / 2, -24.5 - t.Height / 2));
+        if (pin.Count > 1)
+        {
+            var n = new FormattedText(pin.Count.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, 10.5, pin.Color, dpi);
+            var r = new Rect(8, -44, Math.Max(16, n.Width + 8), 15);
+            dc.DrawRoundedRectangle(Brushes.White, new Pen(pin.Color, 1.2), r, 7.5, 7.5);
+            dc.DrawText(n, new Point(r.X + (r.Width - n.Width) / 2, r.Y + (r.Height - n.Height) / 2));
+        }
         dc.Pop();
     }
+
+    /// <summary>A dot for one element; with a number when several are so near that they would cover each other.</summary>
+    public static void DrawDot(DrawingContext dc, Point at, Brush color, int count, double dpi, bool hover)
+    {
+        var radius = DotRadius(count) + (hover ? 1.5 : 0);
+        dc.DrawEllipse(color, new Pen(Brushes.White, 1.6), at, radius, radius);
+        if (count < 2) return;
+        var n = new FormattedText(count.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, count > 99 ? 9.5 : 11, Brushes.White, dpi);
+        dc.DrawText(n, new Point(at.X - n.Width / 2, at.Y - n.Height / 2));
+    }
+
+    public static double DotRadius(int count) => count < 2 ? 6 : count < 100 ? 10.5 : 13;
 
     public static bool Hit(Point tip, PlanPin pin, Point mouse) =>
         (mouse - new Point(tip.X + pin.Shift, tip.Y - 24)).Length <= 14 || (mouse - new Point(tip.X + pin.Shift, tip.Y - 8)).Length <= 6;
@@ -50,50 +74,63 @@ internal static class PinDrawing
 public sealed class PinLayer : FrameworkElement
 {
     private List<(PlanPin Pin, Point Tip)> _pins = new();
+    private List<(PlanDot Dot, Point At)> _dots = new();
+    private Rect? _frame;
     private PlanPin? _hover;
+    private PlanDot? _hoverDot;
+    private static readonly Pen FramePen = new(new SolidColorBrush(Color.FromRgb(0xF2, 0x8C, 0x28)), 2);
 
     public event Action<PlanPin>? PinClicked;
+    public event Action<int>? DotClicked;
+    internal int DotCount => _dots.Count;
+    internal Rect? Frame => _frame;
     internal IReadOnlyList<(PlanPin Pin, Point Tip)> Pins => _pins;
 
     public PinLayer() => ClipToBounds = true;
 
-    public void Show(List<(PlanPin, Point)> pins)
+    /// <param name="frame">A thin frame around the element you were brought to.</param>
+    public void Show(List<(PlanPin, Point)> pins, List<(PlanDot, Point)> dots, Rect? frame)
     {
-        if (pins.Count == 0 && _pins.Count == 0) return;
-        _pins = pins;
+        if (pins.Count == 0 && _pins.Count == 0 && dots.Count == 0 && _dots.Count == 0 && frame == _frame) return;
+        (_pins, _dots, _frame) = (pins, dots, frame);
         InvalidateVisual();
     }
 
     protected override void OnRender(DrawingContext dc)
     {
         var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        if (_frame is { } f) dc.DrawRectangle(null, FramePen, f);
+        foreach (var (dot, at) in _dots) PinDrawing.DrawDot(dc, at, dot.Color, 1, dpi, ReferenceEquals(dot, _hoverDot));
         foreach (var (pin, tip) in _pins) PinDrawing.Draw(dc, tip, pin, dpi, ReferenceEquals(pin, _hover));
     }
 
     protected override HitTestResult? HitTestCore(PointHitTestParameters p) =>
-        PinDrawing.At(_pins, p.HitPoint) is not null ? new PointHitTestResult(this, p.HitPoint) : null;
+        PinDrawing.At(_pins, p.HitPoint) is not null || DotAt(p.HitPoint) is not null ? new PointHitTestResult(this, p.HitPoint) : null;
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         var pin = PinDrawing.At(_pins, e.GetPosition(this));
-        if (ReferenceEquals(pin, _hover)) return;
-        _hover = pin;
-        Cursor = pin is null ? null : Cursors.Hand;
-        ToolTip = pin?.ToolTip;
+        var dot = pin is null ? DotAt(e.GetPosition(this)) : null;
+        if (ReferenceEquals(pin, _hover) && ReferenceEquals(dot, _hoverDot)) return;
+        (_hover, _hoverDot) = (pin, dot);
+        Cursor = pin is null && dot is null ? null : Cursors.Hand;
+        ToolTip = pin?.ToolTip ?? dot?.ToolTip;
         InvalidateVisual();
     }
 
+    private PlanDot? DotAt(Point p) => _dots.LastOrDefault(d => (d.At - p).Length <= 9).Dot;
+
     protected override void OnMouseLeave(MouseEventArgs e)
     {
-        _hover = null;
+        (_hover, _hoverDot) = (null, null);
         InvalidateVisual();
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
-        if (PinDrawing.At(_pins, e.GetPosition(this)) is not { } pin) return;
-        e.Handled = true;
-        PinClicked?.Invoke(pin);
+        var at = e.GetPosition(this);
+        if (PinDrawing.At(_pins, at) is { } pin) { e.Handled = true; PinClicked?.Invoke(pin); }
+        else if (DotAt(at) is { } dot) { e.Handled = true; DotClicked?.Invoke(dot.Index); }
     }
 }
 
@@ -121,6 +158,8 @@ public sealed class FloorPlan : FrameworkElement
     private int? _chosenRoom;
     private bool _showRooms = true;
     private PlanPin? _hover;
+    private IReadOnlyList<PlanDot> _dots = Array.Empty<PlanDot>();
+    private Cluster? _hoverCluster;
 
     // The view: pixels per metre and the world point in the middle
     private double _scale = 30;
@@ -133,6 +172,8 @@ public sealed class FloorPlan : FrameworkElement
     /// <summary>A click at a place (metres).</summary>
     public event Action<Point>? PlaceClicked;
     public event Action<PlanPin>? PinClicked;
+    /// <summary>A click on the dot of an element (its place in the list).</summary>
+    public event Action<int>? DotClicked;
     /// <summary>A click with the right button at a place (metres).</summary>
     public event Action<Point>? PlaceRightClicked;
     /// <summary>The plan was moved, zoomed or changed.</summary>
@@ -183,6 +224,40 @@ public sealed class FloorPlan : FrameworkElement
     }
 
     public void ShowPins(IReadOnlyList<PlanPin> pins) { _pins = pins; RedrawTop(); }
+
+    public void ShowDots(IReadOnlyList<PlanDot> dots)
+    {
+        if (dots.Count == 0 && _dots.Count == 0) return;
+        _dots = dots;
+        RedrawTop();
+    }
+
+    /// <summary>Dots that would cover each other are one, with their number.</summary>
+    internal sealed record Cluster(Point At, IReadOnlyList<PlanDot> Dots);
+
+    internal List<Cluster> Clusters()
+    {
+        const double near = 17;
+        var cells = new Dictionary<(int, int), List<(List<PlanDot> Dots, Point First)>>();
+        var all = new List<(List<PlanDot> Dots, Point First)>();
+        foreach (var d in _dots)
+        {
+            var p = ToScreen(new Point(d.At.X, d.At.Y));
+            var (cx, cy) = ((int)Math.Floor(p.X / near), (int)Math.Floor(p.Y / near));
+            List<PlanDot>? found = null;
+            for (int i = cx - 1; i <= cx + 1 && found is null; i++)
+                for (int j = cy - 1; j <= cy + 1 && found is null; j++)
+                    if (cells.TryGetValue((i, j), out var list)) found = list.FirstOrDefault(c => (c.First - p).Length < near).Dots;
+            if (found is not null) { found.Add(d); continue; }
+            var entry = (new List<PlanDot> { d }, p);
+            all.Add(entry);
+            if (!cells.TryGetValue((cx, cy), out var here)) cells[(cx, cy)] = here = new();
+            here.Add(entry);
+        }
+        return all.Select(c => new Cluster(ToScreen(new Point(c.Dots.Average(d => d.At.X), c.Dots.Average(d => d.At.Y))), c.Dots)).ToList();
+    }
+
+    private Cluster? ClusterAt(Point p) => _dots.Count == 0 ? null : Clusters().LastOrDefault(c => (c.At - p).Length <= PinDrawing.DotRadius(c.Dots.Count) + 3);
 
     /// <summary>Where the 3D view looks from (null: not shown).</summary>
     public void ShowCamera((Point At, Vector Look, double HalfAngle)? camera) { _camera = camera; RedrawTop(); }
@@ -336,6 +411,12 @@ public sealed class FloorPlan : FrameworkElement
             dc.DrawEllipse(CameraBrush, new Pen(Brushes.White, 2), at, 7, 7);
         }
         var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        foreach (var near in Clusters())
+        {
+            // The colour of most of them
+            var color = near.Dots.GroupBy(d => d.Color).MaxBy(g => g.Count())!.Key;
+            PinDrawing.DrawDot(dc, near.At, color, near.Dots.Count, dpi, _hoverCluster is { } h && ReferenceEquals(h.Dots[0], near.Dots[0]));
+        }
         foreach (var (pin, tip) in PinTips()) PinDrawing.Draw(dc, tip, pin, dpi, ReferenceEquals(pin, _hover));
     }
 
@@ -370,10 +451,11 @@ public sealed class FloorPlan : FrameworkElement
             return;
         }
         var pin = PinDrawing.At(PinTips(), p);
-        if (ReferenceEquals(pin, _hover)) return;
-        _hover = pin;
-        Cursor = pin is null ? null : Cursors.Hand;
-        ToolTip = pin?.ToolTip;
+        var cluster = pin is null ? ClusterAt(p) : null;
+        if (ReferenceEquals(pin, _hover) && ReferenceEquals(cluster?.Dots[0], _hoverCluster?.Dots[0])) return;
+        (_hover, _hoverCluster) = (pin, cluster);
+        Cursor = pin is null && cluster is null ? null : Cursors.Hand;
+        ToolTip = pin?.ToolTip ?? (cluster is null ? null : cluster.Dots.Count == 1 ? cluster.Dots[0].ToolTip : $"{cluster.Dots.Count} elements – click to come nearer");
         RedrawTop();
     }
 
@@ -394,6 +476,11 @@ public sealed class FloorPlan : FrameworkElement
     {
         if (_data is null) return;
         if (PinDrawing.At(PinTips(), p) is { IsDraft: false } pin) PinClicked?.Invoke(pin);
+        else if (ClusterAt(p) is { } c)
+        {
+            if (c.Dots.Count == 1 || _scale > 600) DotClicked?.Invoke(c.Dots[0].Index);
+            else ZoomAt(c.At, 4); // 2.4 times nearer: they come apart
+        }
         else PlaceClicked?.Invoke(ToWorld(p));
     }
 
@@ -401,8 +488,8 @@ public sealed class FloorPlan : FrameworkElement
 
     protected override void OnMouseLeave(MouseEventArgs e)
     {
-        if (_hover is null) return;
-        _hover = null;
+        if (_hover is null && _hoverCluster is null) return;
+        (_hover, _hoverCluster) = (null, null);
         RedrawTop();
     }
 }

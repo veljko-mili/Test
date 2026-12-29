@@ -1,6 +1,7 @@
 <Window x:Class="Fm.App.Views.WorkOrderDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:v="clr-namespace:Fm.App.Views"
         Title="Work order" Width="700" SizeToContent="Height" MaxHeight="980"
         Style="{StaticResource Dialog}" WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
         FocusManager.FocusedElement="{Binding ElementName=TitleBox}">
@@ -70,21 +71,7 @@
                                 ToolTip="Go to the floor plan and the model and click where the work is"/>
                         <TextBlock Text="{Binding PlaceTitle}" Style="{StaticResource Muted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                     </DockPanel>
-                    <ItemsControl ItemsSource="{Binding Elements}" Margin="0,6,0,0" MaxHeight="150">
-                        <ItemsControl.Template>
-                            <ControlTemplate TargetType="ItemsControl">
-                                <ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer>
-                            </ControlTemplate>
-                        </ItemsControl.Template>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <DockPanel Margin="0,1">
-                                    <Button DockPanel.Dock="Right" Style="{StaticResource CrossButton}" ToolTip="Remove link" Click="RemoveElement_Click" Tag="{Binding}"/>
-                                    <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis"><Run Text="{Binding Name, Mode=OneWay}"/><Run Text="  "/><Run Text="{Binding FmCode, Mode=OneWay}" Foreground="{StaticResource MutedBrush}"/></TextBlock>
-                                </DockPanel>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                    <v:ElementList x:Name="ElementRows" ListMaxHeight="150" Margin="0,8,0,0" Visibility="{Binding HasElements, Converter={StaticResource BoolToVis}}"/>
                 </StackPanel>
             </Border>
 

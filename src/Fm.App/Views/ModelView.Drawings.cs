@@ -167,6 +167,45 @@ public partial class ModelView
         RefreshDrawingList();
     }
 
+    /// <summary>After undo: the plans as they are in the project now. Only a plan that came back is read from its file.</summary>
+    private async void SyncDrawingsWithProject()
+    {
+        if (_vm?.Db is not { } db || _model is null) return;
+        var now = db.GetDrawings();
+        foreach (var gone in _drawings.Keys.Where(id => now.All(d => d.Id != id)).ToList())
+        {
+            _drawingGroup.Children.Remove(_drawings[gone].Group);
+            _drawings.Remove(gone);
+        }
+        foreach (var info in now)
+        {
+            if (_drawings.TryGetValue(info.Id, out var d) && d.Info.Path == info.Path && d.Info.Page == info.Page)
+            {
+                bool layers = d.Info.HiddenLayers != info.HiddenLayers;
+                d.Info = info;
+                ApplyMaterials(d);
+                PlacePlan(d);
+                if (layers) _ = RebuildAsync(d);
+                continue;
+            }
+            var path = _vm.ProjectPath(info.Path);
+            if (path is null || !File.Exists(path)) continue;
+            _busyDrawings++;
+            try
+            {
+                var file = await Task.Run(() => ReadPlan(path, info.Page));
+                if (!ReferenceEquals(db, _vm.Db)) return;
+                await AddLoadedAsync(info, file);
+            }
+            catch (Exception ex) { StatusText.Text = $"Drawing \"{info.Name}\" could not be read: {ex.Message}"; }
+            finally { _busyDrawings--; }
+        }
+        UpdateDrawingVisibility();
+        DxSyncDrawings();
+        SyncPlanDrawings();
+        RefreshDrawingList();
+    }
+
     private async Task<LoadedDrawing> AddLoadedAsync(DrawingInfo info, PlanFile file)
     {
         var d = new LoadedDrawing { Info = info, Data = file.Data, Snap = file.Snap, Pictures = file.Pictures };
@@ -187,7 +226,8 @@ public partial class ModelView
         UpdateDrawingDetails();
     }
 
-    private void Save(LoadedDrawing d) => _vm?.Db?.SaveDrawing(d.Info);
+    private void Save(LoadedDrawing d, string what, string? mergeKey = null) =>
+        _vm?.Change($"{what} \"{d.Info.Name}\"", () => _vm.Db?.SaveDrawing(d.Info), mergeKey is null ? null : $"{mergeKey}{d.Info.Id}");
 
     // ---------- Panel ----------
     private void Drawings_Click(object sender, RoutedEventArgs e)
@@ -245,7 +285,7 @@ public partial class ModelView
                 Ui.Show(Owner, "No lines were found in the model space of this drawing.", "Drawings", MessageBoxButton.OK, MessageBoxImage.Information);
                 return null;
             }
-            level ??= _model?.Tree.FirstOrDefault()?.Name;
+            level = ListName(level) ?? PlanLevels().FirstOrDefault();
             var info = new DrawingInfo
             {
                 Path = Path.GetRelativePath(_vm.Db.ProjectFolder, target),
@@ -256,7 +296,7 @@ public partial class ModelView
                 HiddenLayerSet = data.Layers.Where(l => !l.IsOn).Select(l => l.Name).ToHashSet(StringComparer.OrdinalIgnoreCase),
             };
             info.Transform = RoughPlacement(data, level);
-            _vm.Db.SaveDrawing(info);
+            _vm.Change(() => $"Add plan \"{info.Name}\"", () => _vm.Db.SaveDrawing(info));
             var sw = System.Diagnostics.Stopwatch.StartNew();
             await AddLoadedAsync(info, plan);
             RightTabs.SelectedItem = DrawingsTab;
@@ -296,8 +336,8 @@ public partial class ModelView
         _updatingDrawingUi = true;
         try
         {
-            DrawingLevelBox.ItemsSource = _model?.Tree.Select(s => s.Name).ToList() ?? new List<string>();
-            DrawingLevelBox.SelectedItem = d.Info.Level;
+            DrawingLevelBox.ItemsSource = PlanLevels();
+            DrawingLevelBox.SelectedItem = ListName(d.Info.Level);
             DrawingElevationBox.Text = d.Info.Elevation.ToString("0.###");
             DrawingOpacity.Value = d.Info.Opacity;
             KeepScaleBox.IsEnabled = d.Data.MetersPerUnit > 0;
@@ -331,7 +371,7 @@ public partial class ModelView
     {
         if (!_drawings.TryGetValue(id, out var d)) return;
         d.Info.Visible = visible;
-        Save(d);
+        Save(d, visible ? "Show plan" : "Hide plan");
         UpdateDrawingVisibility();
         RefreshDrawingList(id);
     }
@@ -341,7 +381,7 @@ public partial class ModelView
         if (_updatingDrawingUi || SelectedDrawing is not { } d || DrawingLevelBox.SelectedItem is not string level) return;
         d.Info.Level = level;
         d.Info.Elevation = LevelElevation(level) + 0.02;
-        Save(d);
+        Save(d, "Level of plan");
         PlacePlan(d);
         RefreshDrawingList(d.Info.Id);
     }
@@ -358,7 +398,7 @@ public partial class ModelView
             || double.TryParse(DrawingElevationBox.Text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out z))
         {
             d.Info.Elevation = z;
-            Save(d);
+            Save(d, "Height of plan");
             PlacePlan(d);
         }
         else DrawingElevationBox.Text = d.Info.Elevation.ToString("0.###");
@@ -371,7 +411,7 @@ public partial class ModelView
         ApplyMaterials(d);
         DxSyncDrawings();
         SyncPlanDrawings();
-        Save(d);
+        Save(d, "Opacity of plan", "opacity");
     }
 
     private void Layer_Click(object sender, RoutedEventArgs e)
@@ -395,7 +435,7 @@ public partial class ModelView
     private void SetHiddenLayers(LoadedDrawing d, HashSet<string> hidden)
     {
         d.Info.HiddenLayerSet = hidden;
-        Save(d);
+        Save(d, "Layers of plan");
         _ = RebuildAsync(d);
         UpdateDrawingDetails();
     }
@@ -405,7 +445,7 @@ public partial class ModelView
         if (SelectedDrawing is not { } d) return;
         d.Info.Transform = RoughPlacement(d.Data, d.Info.Level);
         d.Info.Aligned = false;
-        Save(d);
+        Save(d, "Place plan");
         PlacePlan(d);
         RefreshDrawingList(d.Info.Id);
     }
@@ -420,7 +460,7 @@ public partial class ModelView
     internal void RemoveDrawing(long id)
     {
         if (!_drawings.TryGetValue(id, out var d)) return;
-        _vm?.Db?.DeleteDrawing(id);
+        _vm?.Change($"Remove plan \"{d.Info.Name}\"", () => _vm.Db?.DeleteDrawing(id));
         _drawingGroup.Children.Remove(d.Group);
         _drawings.Remove(d.Info.Id);
         DxSyncDrawings();
@@ -460,7 +500,7 @@ public partial class ModelView
     /// </summary>
     private double ShownElevation(LoadedDrawing d)
     {
-        if (PlanLevel is not { } level || d.Info.Level != level) return d.Info.Elevation;
+        if (PlanLevel is not { } level || !SameFloor(d.Info.Level, level)) return d.Info.Elevation;
         if (!_levelTop.TryGetValue(level, out var z)) _levelTop[level] = z = LevelZ(level);
         return z + PlanCutHeight + 0.01;
     }
@@ -647,7 +687,7 @@ public partial class ModelView
         var level = PlanLevel;
         foreach (var d in _drawings.Values)
         {
-            bool show = d.Info.Visible && (level is null || d.Info.Level == level);
+            bool show = d.Info.Visible && (level is null || SameFloor(d.Info.Level, level));
             bool shown = _drawingGroup.Children.Contains(d.Group);
             if (show && !shown) _drawingGroup.Children.Add(d.Group);
             else if (!show && shown) _drawingGroup.Children.Remove(d.Group);
@@ -663,11 +703,11 @@ public partial class ModelView
         if (!d.Info.Visible)
         {
             d.Info.Visible = true;
-            Save(d);
+            Save(d, "Show plan");
             UpdateDrawingVisibility();
         }
         // From above it is easiest to click matching corners.
-        if (d.Info.Level is { } level && PlanLevelBox.Items.Contains(level))
+        if (ListName(d.Info.Level) is { } level && PlanLevelBox.Items.Contains(level))
         {
             PlanLevelBox.SelectedItem = level;
             PlanViewButton.IsChecked = true;
@@ -828,7 +868,7 @@ public partial class ModelView
     {
         d.Info.Transform = t;
         d.Info.Aligned = true;
-        Save(d);
+        Save(d, "Align plan");
         PlacePlan(d);
         RefreshDrawingList(d.Info.Id);
     }
@@ -836,8 +876,10 @@ public partial class ModelView
     // ---------- Plan view ----------
     private void FillPlanLevels(ModelSet model)
     {
-        PlanLevelBox.ItemsSource = model.Tree.Select(s => s.Name).ToList();
-        PlanLevelBox.SelectedIndex = model.Tree.Count > 0 ? 0 : -1;
+        var levels = PlanLevels();
+        var keep = PlanLevelBox.SelectedItem as string;
+        PlanLevelBox.ItemsSource = levels;
+        PlanLevelBox.SelectedIndex = levels.Count == 0 ? -1 : keep is not null && levels.Contains(keep) ? levels.IndexOf(keep) : 0;
         FillWalkLevels();
     }
 
@@ -874,7 +916,7 @@ public partial class ModelView
     {
         var b = LevelBounds(PlanLevel);
         var level = PlanLevel;
-        foreach (var d in _drawings.Values.Where(d => d.Info.Visible && d.Info.Level == level))
+        foreach (var d in _drawings.Values.Where(d => d.Info.Visible && SameFloor(d.Info.Level, level)))
             b.Union(PlanBounds(d));
         var center = new Point3D(b.X + b.Width / 2, b.Y + b.Height / 2, 0);
         double height = 200;

@@ -33,7 +33,9 @@ public partial class ModelView
             changed = true;
             if (_nodeByLabel.TryGetValue(el.Label, out var node)) node.NameChanged();
         }
-        if (changed) Plan.Refresh();
+        if (!changed) return;
+        Plan.Refresh();
+        _rooms.Clear();
     }
 
     private void RenameRooms_Changed(object sender, RoutedEventArgs e) => SetRenaming(IsRenamingRooms);
@@ -110,7 +112,8 @@ public partial class ModelView
         {
             el.GivenName = name.Length == 0 ? null : name; // the new text for the orders
             _vm.RenameRoom(new RoomName { Guid = el.GlobalId, Number = el.RoomNumber, Level = el.Storey, Name = name },
-                orders.Select(o => NewRoomTexts(o, old, room.Label)).ToList());
+                orders.Select(o => NewRoomTexts(o, old, room.Label)).ToList(), (data.Level, old, room.Label));
+            _rooms.Clear();
             Plan.Refresh();
             StatusText.Text = name.Length == 0 ? $"The room is \"{room.Label}\" again, as in the model."
                 : $"The room is now \"{room.Label}\"" + (orders.Count > 0 ? $", also in {Look.Count(orders.Count, "work order")}." : ".");

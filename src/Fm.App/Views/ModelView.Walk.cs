@@ -40,6 +40,8 @@ public partial class ModelView
     private TimeSpan _lastWalkTick;
     private HashSet<GeometryModel3D>? _passable;
     private string? _walkLevel;
+    /// <summary>The height of a floor that is not in the model where you stand (see StartWalkAt).</summary>
+    private double? _heldFloor;
     private (bool Rotate, bool Pan, bool Zoom, bool Move, double Fov)? _beforeWalk;
     private bool _altAlone;
     private bool _ghost;
@@ -117,7 +119,8 @@ public partial class ModelView
     }
 
     /// <summary>Starts walking at a point (the floor below it), looking in a direction (also for tests).</summary>
-    internal bool StartWalkAt(Point3D at, Vector3D look)
+    /// <param name="floor">The floor you want to be on: where it has a hole in the model, you stand at its height.</param>
+    internal bool StartWalkAt(Point3D at, Vector3D look, double? floor = null)
     {
         if (_model is null) return false;
         if (PlanViewButton.IsChecked == true) PlanViewButton.IsChecked = false; // walking is in 3D
@@ -125,6 +128,8 @@ public partial class ModelView
         _doorways = null;
         var ground = FloorBelow(new Point3D(at.X, at.Y, at.Z + 0.3), 1000)
                      ?? (_root.Bounds.IsEmpty ? at.Z : Math.Min(at.Z, _root.Bounds.Z));
+        _heldFloor = floor is { } f && ground < f - 0.7 ? f : null;
+        if (_heldFloor is { } held) ground = held;
         _eye = new Point3D(at.X, at.Y, ground + EyeHeight);
         _yaw = Math.Atan2(look.Y, look.X) * 180 / Math.PI;
         _pitch = 0;
@@ -159,6 +164,7 @@ public partial class ModelView
         if (!_walking) return;
         _walking = false;
         _lookFrom = null;
+        _heldFloor = null;
         CompositionTarget.Rendering -= WalkTick;
         PreviewMouseWheel -= WalkWheel;
         if (Viewport.IsMouseCaptured) Viewport.ReleaseMouseCapture();
@@ -187,8 +193,7 @@ public partial class ModelView
     private string? ChosenWalkLevel => WalkLevelBox.SelectedItem is string l && l != UnderTheMouse ? l : null;
 
     /// <summary>The levels of the models, lowest first (not "No level").</summary>
-    private List<string> WalkLevels() =>
-        _model?.Tree.Where(t => t.Name != Fm.Ifc.IfcModel.NoLevel).Select(t => t.Name).ToList() ?? new();
+    private List<string> WalkLevels() => PlanLevels().Where(l => l != Fm.Ifc.IfcModel.NoLevel).ToList();
 
     private void FillWalkLevels()
     {
@@ -376,6 +381,11 @@ public partial class ModelView
         var ground = FloorBelow(new Point3D(_eye.X, _eye.Y, feet + MaxStep), 1000);
         // In a doorway cut out of nothing (a wall without an opening) you stand on the bottom of the door
         if (DoorSill(feet) is { } sill && (ground is null || ground < sill)) ground = sill;
+        if (_heldFloor is { } held)
+        {
+            if (ground is { } real && real > held - 0.4) _heldFloor = null; // a real floor again
+            else ground = held;
+        }
         if (ground is not { } g)
         {
             _fallSpeed = 0; // nothing below (outside the model): stay at this height
@@ -418,8 +428,8 @@ public partial class ModelView
 
     private void UpdateWalkLevel(double ground)
     {
-        var hit = Pick(new Point3D(_eye.X, _eye.Y, ground + 0.05), new Vector3D(0, 0, -1), 0.5, IsPassable);
-        var level = hit is not null && _labelByModel.TryGetValue(hit.Part, out var label) ? _model?.Find(label)?.Storey : null;
+        // By the height: the level that is written for a slab in the model is often that of the floor below
+        var level = LevelAt(ground + 0.1);
         if (level is not null && level != _walkLevel)
         {
             _walkLevel = level;
@@ -479,13 +489,12 @@ public partial class ModelView
         e.Handled = true;
     }
 
-    /// <summary>Keys the walk uses are not passed on (no rotation, no tree navigation). Esc stops walking.</summary>
+    /// <summary>Keys the walk uses are not passed on (no rotation, no tree navigation).</summary>
     internal bool HandleWalkKey(Key key)
     {
         if (!_walking) return false;
         switch (key)
         {
-            case Key.Escape: StopWalk(); return true;
             case Key.W or Key.A or Key.S or Key.D or Key.Up or Key.Down or Key.Left or Key.Right or Key.E or Key.Q: return !IsTyping();
             case Key.G:
                 if (IsTyping()) return false;

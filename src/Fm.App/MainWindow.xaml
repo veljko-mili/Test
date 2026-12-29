@@ -287,6 +287,9 @@
                                         <MenuItem Header="_Open project…" Click="OpenProject_Click"/>
                                         <MenuItem Header="_All projects" Click="CloseProject_Click"/>
                                         <Separator/>
+                                        <MenuItem Header="{Binding Undo.UndoText}" IsEnabled="{Binding Undo.CanUndo}" Click="Undo_Click"/>
+                                        <MenuItem Header="{Binding Undo.RedoText}" IsEnabled="{Binding Undo.CanRedo}" Click="Redo_Click"/>
+                                        <Separator/>
                                         <MenuItem Header="Export orders to _Excel (CSV)…" Click="ExportCsv_Click"/>
                                         <MenuItem Header="Open project _folder" Click="OpenFolder_Click"/>
                                         <Separator/>
@@ -509,16 +512,7 @@
                                             <TextBlock Text="{Binding Order.Note}" TextWrapping="Wrap"/>
                                         </StackPanel>
                                         <StackPanel Visibility="{Binding HasElements, Converter={StaticResource BoolToVis}}">
-                                            <TextBlock Text="Model elements" Style="{StaticResource FieldLabel}" Margin="0,14,0,2"/>
-                                            <ItemsControl ItemsSource="{Binding Order.Elements}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <Button Style="{StaticResource LinkButton}" Padding="0,2" HorizontalAlignment="Left" Click="PanelElement_Click" Tag="{Binding Guid}" ToolTip="Show in the model">
-                                                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
-                                                        </Button>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
+                                            <views:ElementList x:Name="PanelElements" ListMaxHeight="420" Margin="0,16,0,0"/>
                                         </StackPanel>
                                     </StackPanel>
                                     <StackPanel Visibility="{Binding PanelDocuments.Count, Converter={StaticResource AnyToVis}}">

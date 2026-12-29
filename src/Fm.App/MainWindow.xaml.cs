@@ -21,6 +21,16 @@ public partial class MainWindow : Window
         DataContext = _vm;
         _vm.Confirm = text => Ui.Show(this, text, "Currency", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
         _vm.Warn = text => Ui.Show(this, text, "Currency", MessageBoxButton.OK, MessageBoxImage.Information);
+        _vm.ConfirmStatus = text => Ui.Show(this, text, "Work order", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+        _vm.ConfirmOverwrite = text => Ui.Show(this, text, "Undo", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+        ModelView.UndoRequested += UndoOrRedo;
+        ModelView.NextOrderMade += TellAboutNext;
+        PanelElements.ItemClicked += i => { if (_vm.PanelOrder?.Order is { } o) ShowOrderInModel(o, i.Guid); };
+        PanelElements.DoneChanged += (items, done) =>
+        {
+            if (_vm.PanelOrder?.Order is { } o) Try(() => TellAboutNext(o, _vm.SetElementsDone(o, items.Select(i => i.Guid).ToHashSet(), done)));
+        };
+        _vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.PanelOrder)) ShowPanelElements(); };
         VersionText.Text = "v" + typeof(MainWindow).Assembly.GetName().Version?.ToString(3);
         ModelView.Attach(_vm);
         ModelView.OpenOrderRequested += o => EditOrder(o);
@@ -57,6 +67,15 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
+        // Ctrl+Z / Ctrl+Y on every tab; in a text box they belong to the text
+        if (System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Control) && e.Key is System.Windows.Input.Key.Z or System.Windows.Input.Key.Y)
+        {
+            if (!_vm.HasProject || System.Windows.Input.Keyboard.FocusedElement is TextBoxBase { IsReadOnly: false }) return;
+            bool shift = System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Shift);
+            UndoOrRedo(e.Key == System.Windows.Input.Key.Y || shift);
+            e.Handled = true;
+            return;
+        }
         if (System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.None) return;
         if (!ReferenceEquals(Tabs.SelectedItem, ModelTab)) return;
         if (System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase
@@ -69,6 +88,24 @@ public partial class MainWindow : Window
     }
 
     internal MainViewModel ViewModel => _vm;
+
+    // ---------- Undo ----------
+    internal void UndoOrRedo(bool redo)
+    {
+        try { if (redo) _vm.Undo.Redo(); else _vm.Undo.Undo(); }
+        catch (Exception ex)
+        {
+            _vm.NotifyChanged();
+            Ui.Show(this, $"This cannot be {(redo ? "done again" : "undone")}:\n{ex.Message}", redo ? "Redo" : "Undo", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void Undo_Click(object sender, RoutedEventArgs e) => UndoOrRedo(redo: false);
+    private void Redo_Click(object sender, RoutedEventArgs e) => UndoOrRedo(redo: true);
+
+    /// <summary>The elements of the order in the panel, by level and room.</summary>
+    private void ShowPanelElements() =>
+        PanelElements.Show(_vm.PanelOrder?.Order is { } o ? ElementItem.From(ElementItem.Sorted(o.Elements), canCheck: true) : Array.Empty<ElementItem>());
 
     // ---------- Start screen ----------
     internal IReadOnlyList<ProjectCard> StartCards { get; private set; } = Array.Empty<ProjectCard>();
@@ -346,11 +383,6 @@ public partial class MainWindow : Window
                 "Recurring order", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
-    private void PanelElement_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement { Tag: string guid }) ShowInModel(new[] { guid });
-    }
-
     private void PanelDocument_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: DocumentInfo d }) DocumentUi.Open(this, _vm, d);
@@ -419,11 +451,11 @@ public partial class MainWindow : Window
         EditOrder(original, draft);
     }
 
-    private async void ShowOrderInModel(WorkOrder order)
+    private async void ShowOrderInModel(WorkOrder order, string? element = null)
     {
         Tabs.SelectedItem = ModelTab;
         await ModelView.EnsureLoadedAsync();
-        ModelView.ShowOrder(order);
+        ModelView.ShowOrder(order, element);
     }
 
     /// <summary>Switches to the model so the user can pick elements, then returns to the order form.</summary>

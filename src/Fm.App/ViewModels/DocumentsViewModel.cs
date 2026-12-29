@@ -253,8 +253,11 @@ public partial class DocumentsViewModel : ObservableObject
     /// <summary>Saves a changed document (folder, expiry, note, elements) and refreshes everything.</summary>
     public void Save(DocumentInfo d)
     {
-        _main.Db?.SaveDocument(d);
-        _main.NotifyChanged();
+        _main.Change($"Change document \"{d.Name}\"", () =>
+        {
+            _main.Db?.SaveDocument(d);
+            _main.NotifyChanged();
+        });
     }
 
     public int LinkElements(DocumentInfo d, IEnumerable<OrderElement> elements)

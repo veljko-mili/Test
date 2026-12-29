@@ -240,6 +240,9 @@ public sealed class DocumentTests : IDisposable
                 ALTER TABLE work_orders DROP COLUMN PlaceRoom;
                 ALTER TABLE drawings DROP COLUMN Page;
                 DROP TABLE room_names;
+                ALTER TABLE order_elements DROP COLUMN DoneAt;
+                ALTER TABLE order_elements DROP COLUMN Level;
+                ALTER TABLE order_elements DROP COLUMN Room;
                 DROP TABLE selection_set_elements;
                 DROP TABLE selection_sets;
                 ALTER TABLE model_versions DROP COLUMN Number;

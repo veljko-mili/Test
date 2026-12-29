@@ -74,23 +74,65 @@ public partial class ModelView
 
     // ---------- Adding, removing, selecting ----------
 
-    internal SectionPlane AddSection(Point3D origin, Vector3D normal)
+    private sealed record SectionState(string Name, int Number, Point3D Origin, Vector3D Normal, bool IsOn, bool IsActive);
+    private List<SectionState> _sectionsBefore = new();
+    private bool _restoringSections;
+
+    /// <summary>A step for undo when the sections are not as they were.</summary>
+    private void SectionsChanged(string what)
+    {
+        if (_restoringSections) return;
+        var (before, now) = (_sectionsBefore, SectionStates());
+        _sectionsBefore = now;
+        if (_vm is null || _model is null || before.Select(s => s with { IsActive = false }).SequenceEqual(now.Select(s => s with { IsActive = false }))) return;
+        _vm.Undo.PushView(what, () => RestoreSections(before), () => RestoreSections(now));
+    }
+
+    private List<SectionState> SectionStates() =>
+        _sections.Select(s => new SectionState(s.Name, s.Number, s.Origin, s.Normal, s.IsOn, ReferenceEquals(s, _activeSection))).ToList();
+
+    private void RestoreSections(List<SectionState> states)
+    {
+        _restoringSections = true;
+        try
+        {
+            ClearSections();
+            SectionPlane? active = null;
+            foreach (var s in states)
+            {
+                var sec = AddSection(s.Origin, s.Normal, s.Number);
+                sec.Name = s.Name;
+                if (!s.IsOn) sec.IsOn = false;
+                if (s.IsActive) active = sec;
+            }
+            SelectSection(active);
+        }
+        finally { _restoringSections = false; }
+        _sectionsBefore = states;
+    }
+
+    internal SectionPlane AddSection(Point3D origin, Vector3D normal, int number = 0)
     {
         normal.Normalize();
-        int number = 1;
-        while (_sections.Any(s => s.Number == number)) number++;
+        if (number == 0)
+        {
+            number = 1;
+            while (_sections.Any(s => s.Number == number)) number++;
+        }
         var sec = new SectionPlane { Name = $"Section {number}", Number = number, Origin = origin, Normal = normal };
         sec.OnOffChanged += s =>
         {
             if (!s.IsOn && ReferenceEquals(_activeSection, s)) SelectSection(null);
             DrawSection(s);
             RequestClip();
+            SectionsChanged(s.IsOn ? $"Turn on {s.Name}" : $"Turn off {s.Name}");
         };
         _sections.Add(sec);
         _sectionVisual.Children.Add(sec.Visual);
         SelectSection(sec);
         UpdateSectionListHint();
         RequestClip();
+        SectionsChanged($"New {sec.Name}");
         return sec;
     }
 
@@ -103,6 +145,7 @@ public partial class ModelView
         if (ReferenceEquals(_activeSection, sec)) SelectSection(null);
         UpdateSectionListHint();
         RequestClip();
+        SectionsChanged($"Delete {sec.Name}");
     }
 
     internal void ClearSections()
@@ -115,6 +158,7 @@ public partial class ModelView
         if (SectionButton is not null) SectionButton.IsChecked = false;
         UpdateSectionListHint();
         RequestClip();
+        if (_model is null) _sectionsBefore = new(); else SectionsChanged("Delete all sections");
     }
 
     /// <summary>The selected section is blue with its arrows; the others are grey.</summary>
@@ -139,6 +183,7 @@ public partial class ModelView
         sec.Normal = -sec.Normal;
         DrawSection(sec);
         RequestClip();
+        SectionsChanged($"Turn round {sec.Name}");
     }
 
     private void RedrawSections()
@@ -193,7 +238,7 @@ public partial class ModelView
     {
         if (e.ClickCount != 2 || sender is not FrameworkElement { Tag: SectionPlane s }) return;
         var dlg = new TextPromptDialog("Section", "Name of the section:", s.Name) { Owner = Owner };
-        if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.Value)) s.Name = dlg.Value.Trim();
+        if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.Value)) { s.Name = dlg.Value.Trim(); SectionsChanged("Rename a section"); }
         e.Handled = true;
     }
 
@@ -209,6 +254,10 @@ public partial class ModelView
         if (EndRoomEditor(save: false)) return true;
         if (IsRenamingRooms) { SetRenaming(false); return true; }
         if (_formClick != FormClick.None) { SetFormClick(FormClick.None); return true; }
+        // Then what is selected, then walking
+        if (_selection.Count > 0 && !IsOrderFormOpen && !IsPicking) { ClearSelection(); return true; }
+        if (_steps is not null && !IsOrderFormOpen) { CloseSteps(); return true; }
+        if (_walking) { StopWalk(); return true; }
         return false;
     }
 
@@ -439,8 +488,9 @@ public partial class ModelView
 
     private void EndSectionDrag()
     {
-        if (_dragSection is null) return;
+        if (_dragSection is not { } dragged) return;
         _dragSection = null;
+        SectionsChanged($"Move {dragged.Name}");
         Viewport.ReleaseMouseCapture();
         foreach (var a in new[] { _arrowOut, _arrowIn })
             if (!a.IsMouseOver) a.Fill = new SolidColorBrush(SectionBlue);

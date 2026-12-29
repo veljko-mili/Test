@@ -217,6 +217,16 @@ public partial class WorkOrderDialog : Window
         _editor = new WorkOrderEditor((draft ?? original).Clone(), vm);
         DataContext = _editor;
 
+        ShowElements();
+        ElementRows.RemoveClicked += i => { if (_editor.Elements.FirstOrDefault(x => x.Guid == i.Guid) is { } x) _editor.Elements.Remove(x); ShowElements(); };
+        ElementRows.DoneChanged += (items, done) =>
+        {
+            // Saved with the order, like everything else in this window
+            var guids = items.Select(i => i.Guid).ToHashSet();
+            foreach (var x in _editor.Elements.Where(x => guids.Contains(x.Guid))) x.DoneAt = done ? MainViewModel.Today : null;
+            ShowElements();
+        };
+
         var isNew = original.Id == 0;
         HeaderText.Text = isNew ? "New work order" : $"Work order {original.Number}";
         DeleteButton.Visibility = isNew ? Visibility.Collapsed : Visibility.Visible;
@@ -334,10 +344,7 @@ public partial class WorkOrderDialog : Window
 
     private void DueDate_Changed(object? sender, System.Windows.Controls.SelectionChangedEventArgs e) => _editor.RecurrenceChanged();
 
-    private void RemoveElement_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement { Tag: OrderElement el }) _editor.Elements.Remove(el);
-    }
+    private void ShowElements() => ElementRows.Show(ElementItem.From(ElementItem.Sorted(_editor.Elements), canCheck: _editor.Order.Id != 0, canRemove: true));
 
     private void CommitFocusedField()
     {

@@ -64,6 +64,11 @@ public sealed class OrderElement
     public string? Name { get; set; }
     /// <summary>Value of the FM code parameter (e.g. Mark), used to find the element again if its GlobalId changes.</summary>
     public string? FmCode { get; set; }
+    /// <summary>In a work order: the day the work on this element was done; null while it is to do.</summary>
+    public DateTime? DoneAt { get; set; }
+    /// <summary>In a work order: the level and room of the element (from the model).</summary>
+    public string? Level { get; set; }
+    public string? Room { get; set; }
 
     public OrderElement Clone() => (OrderElement)MemberwiseClone();
 }
@@ -157,6 +162,7 @@ public class WorkOrder
 
     public bool IsOpen => Status != WorkOrderStatus.Done;
     public bool IsOverdue(DateTime today) => IsOpen && DueDate is { } d && d.Date < today.Date;
+    public int DoneElements => Elements.Count(e => e.DoneAt is not null);
     public bool IsLinkedTo(string guid) => Elements.Any(e => e.Guid == guid);
 
     /// <summary>"Person (Company)", or whichever of the two is set.</summary>

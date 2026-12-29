@@ -61,7 +61,7 @@ public partial class ModelView
             if (!planWasOpen && !SameFloor(level, SplitLevel)) SetSplitLevel(level); // a level you chose stays
             _ = PutPinAsync(at, level, null, look: false);
         }
-        else if (o.Place is { } place && !SameFloor(place.Level, SplitLevel)) SetSplitLevel(place.Level);
+        else if (o.Place is { } place && !SameFloor(place.Level, SplitLevel)) SetSplitLevel(ListName(place.Level));
         SetFormClick(choosePlace || o.Place is null && o.Elements.Count == 0 ? FormClick.Place : FormClick.None);
         FormChanged();
         Dispatcher.BeginInvoke(() => { if (_form is not null && !string.IsNullOrEmpty(PlaceText.Text)) FormTitleBox.Focus(); }, System.Windows.Threading.DispatcherPriority.Input);
@@ -155,7 +155,7 @@ public partial class ModelView
         SetDraftPin();
         FormChanged();
         if (SameFloor(level, SplitLevel)) Plan.Reveal(new Point(at.X, at.Y));
-        if (look) FollowPlan(at, el);
+        if (look && Plan.Data is { } shown) FollowPlan(at, el, shown);
         FormTitleBox.Focus();
     }
 

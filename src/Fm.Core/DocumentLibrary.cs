@@ -40,7 +40,7 @@ public sealed class DocumentLibrary
         var existing = _db.GetDocuments().FirstOrDefault(d => d.FolderId == folder.Id && string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase));
         if (existing is not null && !confirmReplace(existing)) return (AddDocumentResult.Skipped, existing);
 
-        if (!SamePath(source, target)) File.Copy(source, target, overwrite: true);
+        if (!SamePath(source, target)) _db.Changes.CopyIn(source, target);
         if (existing is not null)
         {
             existing.Path = Relative(target);
@@ -76,7 +76,11 @@ public sealed class DocumentLibrary
         }
         else target = confirmReplace is null || File.Exists(Path.Combine(dir, d.Name)) ? FreeName(dir, d.Name) : Path.Combine(dir, d.Name);
         var from = FullPath(d);
-        if (File.Exists(from) && !SamePath(from, target)) File.Move(from, target, overwrite: true);
+        if (File.Exists(from) && !SamePath(from, target))
+        {
+            if (File.Exists(target)) _db.Changes.Delete(target);
+            _db.Changes.Move(from, target);
+        }
         d.FolderId = to.Id;
         d.Name = Path.GetFileName(target);
         d.Path = Relative(target);
@@ -133,19 +137,18 @@ public sealed class DocumentLibrary
         }
     }
 
-    private static void MoveDirectory(string from, string to, Dictionary<string, string> moved)
+    private void MoveDirectory(string from, string to, Dictionary<string, string> moved)
     {
         if (!Directory.Exists(to) || SamePath(from, to) /* only the letter case changed */)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-            Directory.Move(from, to);
+            _db.Changes.Move(from, to);
             return;
         }
         // The target is already there on disk: move the contents into it
         foreach (var file in Directory.GetFiles(from))
         {
             var target = FreeName(to, Path.GetFileName(file));
-            File.Move(file, target);
+            _db.Changes.Move(file, target);
             moved[Path.GetFullPath(file)] = Path.GetFullPath(target);
         }
         foreach (var sub in Directory.GetDirectories(from))
@@ -179,7 +182,7 @@ public sealed class DocumentLibrary
         _db.DeleteDocument(d.Id);
         if (!deleteFile) return;
         var file = FullPath(d);
-        if (File.Exists(file)) File.Delete(file);
+        if (File.Exists(file)) _db.Changes.Delete(file);
     }
 
     public DocumentFolder OtherFolder() => Folder(DocumentFolder.Other);

@@ -29,6 +29,8 @@ public partial class ModelView
         public string InfoText { get; init; } = "";
         /// <summary>Everything else that is known about the file (tooltip).</summary>
         public string DetailsText { get; init; } = "";
+        /// <summary>Which model gives the levels (only with several models).</summary>
+        public string LevelsText { get; init; } = "";
         /// <summary>The card with its buttons and earlier versions; a click opens another one.</summary>
         public bool IsOpen { get; init; }
         public Visibility RevitWarning { get; init; } = Visibility.Collapsed;
@@ -137,6 +139,7 @@ public partial class ModelView
                 InfoText = string.Join("\n", lines),
                 DetailsText = string.Join("\n", details),
                 IsOpen = info.Id == _openModel,
+                LevelsText = _files.Count > 1 && loaded is not null && loaded.Index == LevelSource ? "Its levels are used" : "",
                 RevitWarning = loaded?.Summary is { HasRevitParameters: false } ? Visibility.Visible : Visibility.Collapsed,
                 SkippedVisibility = shapes > 0 ? Visibility.Visible : Visibility.Collapsed,
                 SkippedText = shapes == 0 ? "" :
@@ -284,6 +287,11 @@ public partial class ModelView
         if (sender is not FrameworkElement { Tag: ModelRow { IsOpen: false } row }) return;
         _openModel = row.Info.Id;
         RefreshModelPanel();
+    }
+
+    private void UseLevels_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: ModelRow row }) UseLevelsOf(row.Info);
     }
 
     private void CardMore_Click(object sender, RoutedEventArgs e) => Look.OpenMenu(sender);
