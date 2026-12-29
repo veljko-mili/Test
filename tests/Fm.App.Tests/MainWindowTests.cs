@@ -482,6 +482,7 @@ public class MainWindowTests
         vm.SaveOrder(order);
         mv.ShowOrder(order);
         PumpUntil(() => mv.StepsLocated.IsCompleted, TimeSpan.FromSeconds(30));
+        Console.WriteLine("Lamps: " + string.Join("; ", lamps.Select(l => $"{l.Room} at {l.At.Z - mv.ViewOffset.Z - data.Floor:0.00} m")));
         Assert.Equal(lamps.Count, mv.ShownDots.Count);
         Assert.Equal(lamps.Count, mv.StepsList.Groups.Count());
         for (int i = 0; i < lamps.Count; i++)

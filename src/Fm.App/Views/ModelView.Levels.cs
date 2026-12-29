@@ -89,8 +89,10 @@ public partial class ModelView
         var levels = PlanLevels();
         var level = levels.Contains(storey) ? storey : levels.Where(l => SameFloor(l, storey)).MinBy(l => Math.Abs(FloorOf(l) - FloorOf(storey)));
         if (level is null) return LevelAt(z);
-        var next = levels.Where(l => FloorOf(l) > FloorOf(level) + 1.5).Select(FloorOf).DefaultIfEmpty(double.MaxValue).Min();
-        return z < FloorOf(level) - 1 || z > next + 0.3 ? LevelAt(z) : level;
+        // Below its floor it hangs under the ceiling of the level below. Higher than the next floor can be right (a room
+        // over two floors), higher than the one after that is not.
+        var above = levels.Select(FloorOf).Where(f => f > FloorOf(level) + 1.5).OrderBy(f => f).ToList();
+        return z < FloorOf(level) - 0.4 || above.Count > 1 && z > above[1] + 0.3 ? LevelAt(z) : level;
     }
 
     private bool SameFloor(string? a, string? b)
