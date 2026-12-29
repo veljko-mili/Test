@@ -1039,6 +1039,7 @@ public partial class ModelView : UserControl
         SetsChanged();
         ShowSelection();
         RefreshPins();
+        _ = FillElementPlacesAsync();
     }
 
     // ---------- Properties panel ----------

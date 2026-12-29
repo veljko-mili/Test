@@ -480,7 +480,7 @@ public partial class MainViewModel : ObservableObject
     public string FmCodeParameter
     {
         get => Db?.GetSetting(SettingKeys.FmCodeParameter) is { Length: > 0 } p ? p : SettingKeys.DefaultFmCodeParameter;
-        set => Db?.SetSetting(SettingKeys.FmCodeParameter, string.IsNullOrWhiteSpace(value) ? null : value.Trim());
+        set => Change("Change the FM code parameter", () => { Db?.SetSetting(SettingKeys.FmCodeParameter, string.IsNullOrWhiteSpace(value) ? null : value.Trim()); });
     }
 
     /// <summary>The model whose levels are used for all models; null: the program finds the architecture by itself.</summary>
@@ -493,7 +493,7 @@ public partial class MainViewModel : ObservableObject
     public List<ElementFilter> SavedFilters
     {
         get => ElementFilter.Deserialize(Db?.GetSetting(SettingKeys.SavedFilters));
-        set => Db?.SetSetting(SettingKeys.SavedFilters, value.Count == 0 ? null : ElementFilter.Serialize(value));
+        set => Change("Change the saved filters", () => { Db?.SetSetting(SettingKeys.SavedFilters, value.Count == 0 ? null : ElementFilter.Serialize(value)); });
     }
 
     // ---------- Data ----------

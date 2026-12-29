@@ -70,7 +70,16 @@ public partial class ModelView
     private double PlanCutHeight
     {
         get => double.TryParse(_vm?.Db?.GetSetting(SettingKeys.PlanCutHeight), NumberStyles.Float, CultureInfo.InvariantCulture, out var h) && h > 0 ? h : 1.0;
-        set => _vm?.Db?.SetSetting(SettingKeys.PlanCutHeight, value.ToString(CultureInfo.InvariantCulture));
+        set
+        {
+            if (_vm is null || value == PlanCutHeight) return;
+            using (_vm.Undo.Group("Cut height of the plan"))
+            {
+                _vm.Undo.PushView("cut", CutHeightChanged, () => { });
+                _vm.Change("cut", () => _vm.Db?.SetSetting(SettingKeys.PlanCutHeight, value.ToString(CultureInfo.InvariantCulture)));
+                _vm.Undo.PushView("cut", () => { }, CutHeightChanged);
+            }
+        }
     }
 
     private void PlanCut_Changed(object sender, RoutedEventArgs e)
@@ -81,7 +90,12 @@ public partial class ModelView
             return;
         }
         PlanCutHeight = h;
-        PlanCutBox.Text = h.ToString("0.00");
+        CutHeightChanged();
+    }
+
+    private void CutHeightChanged()
+    {
+        PlanCutBox.Text = PlanCutHeight.ToString("0.00");
         PlaceAllQuads();
         RequestClip();
         ShowPlan(fit: false);

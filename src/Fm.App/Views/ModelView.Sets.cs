@@ -32,7 +32,7 @@ public partial class ModelView
     }
 
     private Steps? _steps;
-    private bool _stepping;
+    private bool _stepping, _fillingPlaces;
     /// <summary>The level (as in the lists) and room of elements, as far as they were asked for.</summary>
     private readonly Dictionary<int, (string? Level, string? Room)> _rooms = new();
 
@@ -115,15 +115,17 @@ public partial class ModelView
     }
 
     /// <summary>
-    /// After the models are loaded: writes the level and room of the elements of open orders into the project, so the list
+    /// After the models are loaded or an order was changed: writes the level and room of the elements of open orders into the project, so the list
     /// on the Work orders tab has them too.
     /// </summary>
     private async Task FillElementPlacesAsync()
     {
-        if (_vm?.Db is not { } db || _model is not { } model) return;
+        if (_fillingPlaces || _vm?.Db is not { } db || _model is not { } model) return;
         var todo = _vm.AllOrders.Where(o => o.IsOpen).SelectMany(o => o.Elements).Where(e => e.Level is null && model.ByGlobalId.ContainsKey(e.Guid)).DistinctBy(e => e.Guid).ToList();
         if (todo.Count == 0) return;
-        await FindRoomsAsync(LabelsOf(todo));
+        _fillingPlaces = true;
+        try { await FindRoomsAsync(LabelsOf(todo)); }
+        finally { _fillingPlaces = false; }
         if (!ReferenceEquals(model, _model) || !ReferenceEquals(db, _vm.Db)) return;
         var found = todo.Select(e => (e.Guid, Place: _rooms.GetValueOrDefault(model.ByGlobalId[e.Guid].Label))).Where(x => x.Place.Level is not null).ToList();
         if (found.Count == 0) return;
