@@ -81,7 +81,7 @@ public partial class ModelView
         // The side of the element that is turned to you: under a lamp, on top of a floor box, at eye height on a wall
         var aim = box.IsEmpty ? new Point3D(at.X, at.Y, Math.Max(at.Z, floor + 0.9)) : new Point3D(at.X, at.Y, Math.Clamp(eyeZ - 0.3, box.Z, box.Z + box.SizeZ));
         double up = Math.Abs(aim.Z - eyeZ);
-        double ideal = Math.Max(2.8, Math.Max(size * 1.1, up * 1.4)), nearest = Math.Max(0.8, up * 0.7);
+        double ideal = Math.Max(2.8, Math.Max(size * 1.7, up * 1.4)), nearest = Math.Max(0.8, up * 0.7);
 
         // Beside the middle, so not only a corner of the element looks past the edge of a wall
         var aims = new List<Point3D> { aim };

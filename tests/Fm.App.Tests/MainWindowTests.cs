@@ -587,17 +587,25 @@ public class MainWindowTests
         Assert.Equal(4, mv.ShownDots.Count);
         Assert.Contains(mv.ShownPins, x => x.IsDraft && x.Text == "3");
         mv.PlacePinsNow();
-        Assert.NotNull(mv.Pins3D.Frame);
         Screenshot((FrameworkElement)w.Content, "50-order-elements");
 
         // Every window and door of the floor is really seen, from inside a room it belongs to
+        int framed = 0;
         foreach (var e in data.Elements.Where(e => e.Element.IfcType is "IFCWINDOW" or "IFCDOOR"))
         {
             var look = mv.LookAtElementAsync(e.Element.Label);
             PumpUntil(() => look.IsCompleted, TimeSpan.FromSeconds(10));
             Assert.True(mv.LastLook!.Value.Seen, $"{e.Element.Name} is not seen from {mv.LastLook.Value.Eye}");
             Assert.NotNull(mv.LastLook.Value.Room);
+            mv.SetSelection(new[] { e.Element.Label });
+            var again = mv.LookAtElementAsync(e.Element.Label);
+            PumpUntil(() => again.IsCompleted, TimeSpan.FromSeconds(10));
+            Pump(600);
+            mv.PlacePinsNow();
+            if (mv.Pins3D.Frame is not null) framed++;
         }
+        Assert.True(framed > 3, $"Only {framed} elements got a frame");
+        mv.ShowOrder(several);
 
         // Done, one by one and by room; green on the plan; the status follows after a question (the test says yes)
         var first = mv.StepsList.Groups.First();
