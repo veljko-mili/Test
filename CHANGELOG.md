@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.2.4
+
+### New – work orders beside the model
+- **The open work orders are listed on the right of the Model tab** when nothing is selected, with their status, progress and delay. A click shows an order on the plan and in 3D; **Edit** opens the whole form. "This level" lists only those on the level of the plan. Point at an order and its pin gets larger.
+- **A click on a pin** shows the order on the right too, instead of opening a window over the model.
+
+### New – lists of elements
+- **The elements of a work order can be folded** by level and room, and the numbers and "Done" check boxes work for a whole level. With more than 20 elements only the levels and rooms are open at first.
+- **Columns…** chooses what is shown of each element: the name, level, room, day it was done, and any parameter of the model (Mark, Power, Workset…). The choice is for the whole project. At first only the name is shown.
+- **Export elements of orders to Excel (CSV)…** in the File menu: a row for each element, with these columns.
+- **Right click in the element tree**: Collapse, Expand and Collapse all.
+
+### New – start page
+- **Rename…** in the menu of a project ("•••"). The project file gets the new name too.
+- **Remove from list…** asks first. The project's files are never deleted by it.
+
+### Changed
+- **Walking with the floor plan beside the 3D view is smoother.** The plan is drawn once and kept as a picture while you walk; clicks on it work as before. Walls are checked faster, and things no longer jump into view late when you walk round a corner. The FPS panel also shows the longest pause.
+
+### Fixed
+- In a window that is not full screen the last elements of a work order could not be reached.
+- The picture of a project on the start page could show only a corner of the model. It is made again when the model is opened.
+
+### Note
+- The project file format is new (version 10). Your projects are upgraded when you open them; **older versions of the program cannot open them after that**, so everyone who works on the same project should update.
+
 ## v0.2.3
 
 ### New – undo and redo

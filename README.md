@@ -6,7 +6,7 @@ A Windows desktop program for facility-management maintenance tracking, with the
 - **Project**: one `.fmdb` file (a SQLite database) holds the orders, companies, people and drawings. The IFC models are copied into a `Models` folder next to it, DWG, DXF and PDF plans into `Drawings`, and documents into `Documents`. Several people can work on the same project file on a shared drive.
 - **Overview**: open, urgent and overdue orders, recurring work due in the next 7 days, the cost for the current month (in the project's currency, and a second one if you turn it on), and documents that have expired or expire in the next 30 days.
 - **Work orders**: one place for everything (repairs, inspections, preventive work). Each order has a type, priority, status, location, due date, company and person, cost and notes. You can search, filter by status with one click, change the status in the side panel, and export to Excel (CSV).
-- **Elements of an order**: each can be marked as done on its own, listed by level and room; on the plan each is a dot.
+- **Elements of an order**: each can be marked as done on its own, listed by level and room (with columns you choose, also as a CSV file); on the plan each is a dot.
 - **Undo / redo** (Ctrl+Z, Ctrl+Y) for all changes in the project, also with a colleague working on it.
 - **Recurring orders**: weekly, monthly, every 3 or 6 months, yearly, or every N days, weeks or months. When an order is marked Done, the next one is created automatically.
 - **People**: a card for each company with its own people. A company that takes over the facility can add and change its own people. Orders are assigned to a company and, optionally, a person.
