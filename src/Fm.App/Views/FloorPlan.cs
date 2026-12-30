@@ -181,6 +181,7 @@ public sealed class FloorPlan : FrameworkElement
 
     public FloorPlan()
     {
+        CachePlan = true;
         AddVisualChild(_plan);
         AddVisualChild(_top);
         ClipToBounds = true;
@@ -197,6 +198,23 @@ public sealed class FloorPlan : FrameworkElement
     protected override int VisualChildrenCount => 2;
     protected override Visual GetVisualChild(int index) => index == 0 ? _plan : _top;
     protected override void OnRender(DrawingContext dc) => dc.DrawRectangle(Paper, null, new Rect(RenderSize)); // catches the mouse
+
+    /// <summary>
+    /// The drawing of the plan is kept as a picture (by the graphics card) until it changes: while you walk, only the mark
+    /// and the pins on top of it are drawn again, not the thousands of lines below them. Off only to measure the difference.
+    /// </summary>
+    internal bool CachePlan
+    {
+        get => _plan.CacheMode is not null;
+        set => _plan.CacheMode = value ? new BitmapCache(VisualTreeHelper.GetDpi(this).DpiScaleX) { SnapsToDevicePixels = true } : null;
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        if (CachePlan) CachePlan = true; // as sharp as the new screen
+        Redraw();
+    }
 
     // ---------- What is shown ----------
     internal PlanData? Data => _data;
@@ -260,7 +278,21 @@ public sealed class FloorPlan : FrameworkElement
     private Cluster? ClusterAt(Point p) => _dots.Count == 0 ? null : Clusters().LastOrDefault(c => (c.At - p).Length <= PinDrawing.DotRadius(c.Dots.Count) + 3);
 
     /// <summary>Where the 3D view looks from (null: not shown).</summary>
-    public void ShowCamera((Point At, Vector Look, double HalfAngle)? camera) { _camera = camera; RedrawTop(); }
+    public void ShowCamera((Point At, Vector Look, double HalfAngle)? camera)
+    {
+        if (_camera == camera) return;
+        _camera = camera;
+        RedrawTop();
+    }
+
+    /// <summary>The pins of an order are larger while you point at it in the list.</summary>
+    public void HighlightOrder(long? id)
+    {
+        if (_highlighted == id) return;
+        _highlighted = id;
+        RedrawTop();
+    }
+    private long? _highlighted;
 
     /// <summary>The chosen elements and room are orange.</summary>
     public void Choose(IEnumerable<int> elements, int? room)
@@ -327,6 +359,7 @@ public sealed class FloorPlan : FrameworkElement
     private void DrawPlan(DrawingContext dc, PlanData d)
     {
         var world = new Matrix(_scale, 0, 0, -_scale, ActualWidth / 2 - _center.X * _scale, ActualHeight / 2 + _center.Y * _scale);
+        dc.PushClip(new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight))); // the kept picture is as large as the view
         dc.PushTransform(new MatrixTransform(world));
         dc.DrawGeometry(Brushes.White, null, d.RoomFill);
         if (d.Rooms.FirstOrDefault(r => r.Element.Label == _chosenRoom) is { } room)
@@ -382,6 +415,7 @@ public sealed class FloorPlan : FrameworkElement
                 if (withArea) dc.DrawText(area, new Point(at.X - area.MaxTextWidth / 2, top + name.Height));
             }
         }
+        dc.Pop();
     }
 
     private List<(PlanPin Pin, Point Tip)> PinTips() => _pins.Select(p => (p, ToScreen(new Point(p.At.X, p.At.Y)))).ToList();
@@ -417,7 +451,7 @@ public sealed class FloorPlan : FrameworkElement
             var color = near.Dots.GroupBy(d => d.Color).MaxBy(g => g.Count())!.Key;
             PinDrawing.DrawDot(dc, near.At, color, near.Dots.Count, dpi, _hoverCluster is { } h && ReferenceEquals(h.Dots[0], near.Dots[0]));
         }
-        foreach (var (pin, tip) in PinTips()) PinDrawing.Draw(dc, tip, pin, dpi, ReferenceEquals(pin, _hover));
+        foreach (var (pin, tip) in PinTips()) PinDrawing.Draw(dc, tip, pin, dpi, ReferenceEquals(pin, _hover) || pin.Order.Id == _highlighted && !pin.IsDraft);
     }
 
     // ---------- Mouse ----------

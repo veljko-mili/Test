@@ -123,6 +123,51 @@ public partial class ModelView
         return frames / sw.Elapsed.TotalSeconds;
     }
 
+    /// <summary>
+    /// How many times a second the screen is drawn while only the mark of the camera moves on the plan: with the plan kept
+    /// as a picture, or drawn again each time (as before v0.2.4).
+    /// </summary>
+    internal Task<double> MeasurePlanFpsAsync(bool cached, int frames = 40)
+    {
+        Plan.CachePlan = cached;
+        var tcs = new TaskCompletionSource<double>();
+        var sw = new Stopwatch();
+        var middle = Plan.ToWorld(new System.Windows.Point(Plan.ActualWidth / 2, Plan.ActualHeight / 2));
+        int n = -5;
+        EventHandler? handler = null;
+        handler = (_, _) =>
+        {
+            if (++n == 0) sw.Start();
+            if (n >= frames)
+            {
+                CompositionTarget.Rendering -= handler;
+                Plan.CachePlan = true;
+                tcs.TrySetResult(frames / sw.Elapsed.TotalSeconds);
+                return;
+            }
+            var a = n * 0.12;
+            Plan.ShowCamera((new System.Windows.Point(middle.X + Math.Cos(a) * 3, middle.Y + Math.Sin(a) * 3), new System.Windows.Vector(Math.Cos(a * 2), Math.Sin(a * 2)), 0.6));
+        };
+        CompositionTarget.Rendering += handler;
+        return tcs.Task;
+    }
+
+    /// <summary>For measurements: seconds for rays as walking sends them, from many places on the plan.</summary>
+    internal double MeasureRays(int rays)
+    {
+        var b = _root.Bounds;
+        if (b.IsEmpty) return 0;
+        var random = new Random(1);
+        var sw = Stopwatch.StartNew();
+        for (int i = 0; i < rays; i++)
+        {
+            var from = new Point3D(b.X + random.NextDouble() * b.SizeX, b.Y + random.NextDouble() * b.SizeY, b.Z + random.NextDouble() * b.SizeZ);
+            var a = random.NextDouble() * 2 * Math.PI;
+            Pick(from, i % 4 == 0 ? new Vector3D(0, 0, -1) : new Vector3D(Math.Cos(a), Math.Sin(a), 0), i % 4 == 0 ? 1000 : 0.6);
+        }
+        return sw.Elapsed.TotalSeconds;
+    }
+
     internal IEnumerable<int> ElementLabels() => _parts.Keys;
     internal void FlushDisplay_ForTests() => FlushDisplay();
 

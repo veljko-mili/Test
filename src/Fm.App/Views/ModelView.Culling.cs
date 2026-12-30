@@ -32,6 +32,7 @@ public partial class ModelView
     private bool _occlusionRunning, _occlusionAgain, _occlusionQueued;
     private int _cullVersion;
     private double _occlusionMs;
+    private (Point3D At, double Time) _occlusionFrom;
     private int _occluderTriangles;
 
     // For tests and the numbers on screen
@@ -70,6 +71,16 @@ public partial class ModelView
     private void Culling_Click(object sender, RoutedEventArgs e) => SetCulling(CullingBox.IsChecked == true);
 
     // ---------- Small and far ----------
+
+    private bool _cullingQueued;
+
+    /// <summary>Once per frame, however many properties of the camera change for it.</summary>
+    private void QueueCulling()
+    {
+        if (_cullingQueued) return;
+        _cullingQueued = true;
+        Dispatcher.BeginInvoke(() => { _cullingQueued = false; CameraChangedForCulling(); }, System.Windows.Threading.DispatcherPriority.Render);
+    }
 
     private void CameraChangedForCulling()
     {
@@ -179,8 +190,29 @@ public partial class ModelView
             var boxes = chunks.Select(c => c.Bounds).ToArray();
             var view = new DepthView(pc.Position, pc.LookDirection, pc.UpDirection, cam.Ortho, cam.PixelsPerMetre,
                 Viewport.ActualWidth, Viewport.ActualHeight);
+            // While you move, what comes into sight a little later must not be left out: it would jump in at a corner
+            var now = _dxClock.Elapsed.TotalSeconds;
+            var step = pc.Position - _occlusionFrom.At;
+            var seconds = now - _occlusionFrom.Time;
+            _occlusionFrom = (pc.Position, now);
+            DepthView? soon = null;
+            if (seconds is > 0.001 and < 0.5 && step.Length is > 0.001 and < 5)
+            {
+                var ahead = step * (0.2 / seconds);
+                if (ahead.Length > 1.5) ahead *= 1.5 / ahead.Length;
+                soon = new DepthView(pc.Position + ahead, pc.LookDirection, pc.UpDirection, cam.Ortho, cam.PixelsPerMetre, Viewport.ActualWidth, Viewport.ActualHeight);
+            }
             var sw = Stopwatch.StartNew();
-            var hidden = await Task.Run(() => OcclusionTest(occluders, boxes, view));
+            var hidden = await Task.Run(() =>
+            {
+                var h = OcclusionTest(occluders, boxes, view);
+                if (soon is { } s)
+                {
+                    var later = OcclusionTest(occluders, boxes, s);
+                    for (int i = 0; i < h.Length; i++) h[i] &= later[i];
+                }
+                return h;
+            });
             _occlusionMs = sw.Elapsed.TotalMilliseconds;
             if (version != _cullVersion || !_cullingOn) return;
             for (int i = 0; i < chunks.Count; i++)
@@ -275,10 +307,22 @@ public partial class ModelView
     internal static bool[] OcclusionTest(float[] tris, Rect3D[] boxes, DepthView v)
     {
         int w = v.W, h = v.H;
+        bool ortho = v.Ortho;
+        // The triangles are shared among a few threads, each with a picture of its own; then the nearest depth counts
+        int all = tris.Length / 9, workers = all < 20_000 ? 1 : Math.Clamp(Environment.ProcessorCount - 2, 1, 6);
+        var pictures = new float[workers][];
+        if (workers == 1) pictures[0] = Draw(0, all);
+        else Parallel.For(0, workers, k => pictures[k] = Draw((int)((long)all * k / workers), (int)((long)all * (k + 1) / workers)));
+        var depth = pictures[0];
+        for (int k = 1; k < workers; k++)
+            for (int i = 0; i < depth.Length; i++)
+                if (pictures[k][i] < depth[i]) depth[i] = pictures[k][i];
+
+        float[] Draw(int first, int end)
+        {
         var depth = new float[w * h];
         Array.Fill(depth, float.PositiveInfinity);
-        bool ortho = v.Ortho;
-        for (int t = 0; t + 8 < tris.Length; t += 9)
+        for (int t = first * 9; t < end * 9; t += 9)
         {
             v.Project(tris[t], tris[t + 1], tris[t + 2], out var x0, out var y0, out var z0);
             v.Project(tris[t + 3], tris[t + 4], tris[t + 5], out var x1, out var y1, out var z1);
@@ -310,6 +354,8 @@ public partial class ModelView
                     if (d < depth[i]) depth[i] = d;
                 }
             }
+        }
+        return depth;
         }
 
         // Coarser pictures with the farthest depth of each 2×2 square: a box is checked on a few pixels
@@ -390,7 +436,7 @@ public partial class ModelView
         }
         var s = CullingStats;
         bool moving = _dxClock.Elapsed.TotalMilliseconds - _dxLastMove < 1000;
-        var fps = _dxFrameMs > 0 ? $"{1000 / _dxFrameMs:0} fps" + (moving ? "" : " (last move)") : "move the view to measure";
+        var fps = _dxFrameMs > 0 ? $"{1000 / _dxFrameMs:0} fps, longest pause {LongestPauseMs:0} ms" + (moving ? "" : " (last move)") : "move the view to measure";
         StatsText.Text = $"{fps}\n"
             + $"Drawn: {s.Drawn} of {s.Chunks} pieces · {s.Triangles / 1000.0:0}k of {s.AllTriangles / 1000.0:0}k triangles\n"
             + $"Left out: {s.TooSmall} far and small · {s.Occluded} hidden behind others\n"

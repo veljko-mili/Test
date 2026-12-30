@@ -71,7 +71,7 @@
                                 ToolTip="Go to the floor plan and the model and click where the work is"/>
                         <TextBlock Text="{Binding PlaceTitle}" Style="{StaticResource Muted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                     </DockPanel>
-                    <v:ElementList x:Name="ElementRows" ListMaxHeight="150" Margin="0,8,0,0" Visibility="{Binding HasElements, Converter={StaticResource BoolToVis}}"/>
+                    <v:ElementList x:Name="ElementRows" ListMaxHeight="230" MaxColumns="6" ShowsTitle="False" Margin="0,8,0,0" Visibility="{Binding HasElements, Converter={StaticResource BoolToVis}}"/>
                 </StackPanel>
             </Border>
 

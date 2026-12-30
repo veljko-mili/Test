@@ -99,6 +99,7 @@ public partial class ModelView : UserControl
     {
         _vm = vm;
         vm.DataChanged += OnDataChanged;
+        vm.ParametersOf = ParametersOfAsync;
         vm.DrawingsUndone += SyncDrawingsWithProject;
         vm.Undo.Done += text => StatusText.Text = text;
         UndoButtons.DataContext = vm.Undo;
@@ -506,6 +507,7 @@ public partial class ModelView : UserControl
             ReloadDrawings();
             _ = RelinkStaleElementsAsync();
             _ = FillElementPlacesAsync();
+            _ = KeepElementParamsAsync();
             _ = SummarizeModelsAsync(model);
             Dispatcher.BeginInvoke(SaveThumbnail, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
@@ -584,6 +586,7 @@ public partial class ModelView : UserControl
         _hiddenBefore = Array.Empty<int>();
         _treeRoots = new();
         CloseSteps();
+        _paramsRead.Clear();
         _nodeByLabel.Clear();
         _index = null;
         _indexTask = null;
@@ -1040,6 +1043,7 @@ public partial class ModelView : UserControl
         ShowSelection();
         RefreshPins();
         _ = FillElementPlacesAsync();
+        _ = KeepElementParamsAsync();
     }
 
     // ---------- Properties panel ----------

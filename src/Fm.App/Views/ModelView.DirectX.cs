@@ -95,7 +95,7 @@ public partial class ModelView
         target.NearPlaneDistance = near;
         target.FarPlaneDistance = far;
         if (_dxHeadLight is not null) _dxHeadLight.Direction = cam.LookDirection;
-        CameraChangedForCulling();
+        QueueCulling();
     }
 
     /// <summary>Near and far planes around the model (WPF works these out itself; DirectX needs them).</summary>
@@ -366,6 +366,9 @@ public partial class ModelView
 
     /// <summary>Time between frames while the view moves (smoothed).</summary>
     internal double DirectXFrameMs => _dxFrameMs;
+    private double _dxPause, _dxPauseBefore, _dxPauseSince;
+    /// <summary>The longest time between two frames in the last seconds of moving.</summary>
+    internal double LongestPauseMs => Math.Max(_dxPause, _dxPauseBefore);
 
     private void DxFrameRendered()
     {
@@ -373,7 +376,13 @@ public partial class ModelView
         if (_dxLastFrame >= 0 && now - _dxLastMove < 150)
         {
             var dt = now - _dxLastFrame;
-            if (dt < 2000) _dxFrameMs = _dxFrameMs <= 0 ? dt : _dxFrameMs * 0.7 + dt * 0.3;
+            if (dt < 2000)
+            {
+                _dxFrameMs = _dxFrameMs <= 0 ? dt : _dxFrameMs * 0.7 + dt * 0.3;
+                // The longest pause of the last few seconds: a short stop does not show in the average
+                if (now - _dxPauseSince > 4000) (_dxPauseBefore, _dxPause, _dxPauseSince) = (_dxPause, 0, now);
+                _dxPause = Math.Max(_dxPause, dt);
+            }
             // Slower than about 20 frames a second with very many edges: from now on they rest while the view moves
             if (_dxFrameMs > 50 && EdgeSegmentCount > EdgesHiddenWhileMovingAbove) _dxEdgesTooSlow = true;
         }

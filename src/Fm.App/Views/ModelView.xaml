@@ -326,14 +326,21 @@
                                         <TextBlock x:Name="StepsTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                                     </DockPanel>
                                     <TextBlock x:Name="StepsMissing" Visibility="Collapsed" Style="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"/>
-                                    <Grid Height="30" Margin="0,8,0,6">
+                                    <StackPanel x:Name="StepsOrder" Visibility="Collapsed">
+                                        <DockPanel Margin="0,3,0,0">
+                                            <Button DockPanel.Dock="Right" Content="Edit" Style="{StaticResource LinkButton}" Padding="0" VerticalAlignment="Top" Margin="10,0,0,0" Click="StepsEdit_Click" ToolTip="Open the whole work order"/>
+                                            <TextBlock x:Name="StepsState" Style="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                        </DockPanel>
+                                        <TextBlock x:Name="StepsDescription" TextWrapping="Wrap" MaxHeight="70" TextTrimming="CharacterEllipsis" Margin="0,6,0,0"/>
+                                    </StackPanel>
+                                    <Grid x:Name="StepsMove" Height="30" Margin="0,8,0,6">
                                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="34"/><ColumnDefinition Width="62"/><ColumnDefinition Width="34"/></Grid.ColumnDefinitions>
                                         <Button x:Name="StepsAll" Content="Show all" Style="{StaticResource ChipButton}" Height="30" Padding="4,0" Click="StepAll_Click" ToolTip="Select all of them and show them together"/>
                                         <Button Grid.Column="1" Content="‹" FontSize="16" MinWidth="0" Padding="0,0,0,3" Margin="0" Click="StepBack_Click" ToolTip="The one before"/>
                                         <TextBlock x:Name="StepsPosition" Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         <Button Grid.Column="3" Content="›" FontSize="16" MinWidth="0" Padding="0,0,0,3" Margin="0" Click="StepNext_Click" ToolTip="The next one"/>
                                     </Grid>
-                                    <v:ElementList x:Name="StepsList" ListMaxHeight="250" Margin="0,4,0,0"/>
+                                    <v:ElementList x:Name="StepsList" ListMaxHeight="420" MaxColumns="2" Margin="0,4,0,0"/>
                                     <Button x:Name="StepsRemove" Content="Take out of the set" Style="{StaticResource LinkButton}" Padding="0" Margin="0,8,0,0" HorizontalAlignment="Left" Click="StepsRemove_Click"/>
                                 </StackPanel>
                             </Border>
@@ -374,6 +381,40 @@
                                         ToolTip="Opens the floor plan; then click where the work is"/>
                                 <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap"
                                            Text="Click an element in the model or in the tree. Ctrl+click or the tree check boxes select several elements."/>
+                                <StackPanel x:Name="OrdersPanel" Margin="0,18,0,0">
+                                    <TextBlock Text="Open work orders" Style="{StaticResource SectionTitle}" Margin="0,0,0,6"/>
+                                    <UniformGrid x:Name="OrderLevels" Rows="1" Height="26" Margin="0,0,0,6">
+                                        <Button x:Name="OrdersAll" Content="All" Style="{StaticResource ChipButton}" Height="26" Padding="2,0" Margin="0,0,3,0" Click="OrdersAll_Click"/>
+                                        <Button x:Name="OrdersThisLevel" Content="This level" Style="{StaticResource ChipButton}" Height="26" Padding="2,0" Margin="3,0,0,0" Click="OrdersThisLevel_Click" ToolTip="Only orders on the level of the plan"/>
+                                    </UniformGrid>
+                                    <TextBox x:Name="OrderSearch" Visibility="Collapsed" Height="30" Margin="0,0,0,6" l:Look.Hint="Search work orders…" TextChanged="OrderSearch_TextChanged"/>
+                                    <TextBlock x:Name="NoOpenOrders" Style="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                    <ItemsControl x:Name="OrdersPanelList" Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border x:Name="Row" Background="White" BorderBrush="{Binding Color}" BorderThickness="4,0,0,0" Margin="0,0,0,6" Cursor="Hand" Tag="{Binding}" ToolTip="Show it on the plan and in 3D"
+                                                        MouseLeftButtonUp="OrderLine_Click" MouseEnter="OrderLine_Enter" MouseLeave="OrderLine_Leave">
+                                                    <Border x:Name="Inner" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,1,1" Padding="10,6,8,6">
+                                                        <DockPanel>
+                                                            <Button x:Name="EditButton" DockPanel.Dock="Right" Content="Edit" Visibility="Hidden" Style="{StaticResource LinkButton}" Padding="4,2" Click="OrderLineEdit_Click" Tag="{Binding}" ToolTip="Open the whole work order"/>
+                                                            <StackPanel>
+                                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                                <TextBlock x:Name="State" Text="{Binding State}" Style="{StaticResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+                                                            </StackPanel>
+                                                        </DockPanel>
+                                                    </Border>
+                                                </Border>
+                                                <DataTemplate.Triggers>
+                                                    <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Inner" Property="Background" Value="{StaticResource HoverBrush}"/>
+                                                        <Setter TargetName="EditButton" Property="Visibility" Value="Visible"/>
+                                                    </Trigger>
+                                                    <DataTrigger Binding="{Binding IsLate}" Value="True"><Setter TargetName="State" Property="Foreground" Value="{StaticResource OrangeBrush}"/></DataTrigger>
+                                                </DataTemplate.Triggers>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
                                 <StackPanel x:Name="SetsPanel" Visibility="Collapsed">
                                     <TextBlock Text="Selection sets" Style="{StaticResource SectionTitle}" Margin="0,18,0,4"/>
                                     <ItemsControl x:Name="SetsList" Focusable="False">

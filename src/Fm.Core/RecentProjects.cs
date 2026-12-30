@@ -62,6 +62,14 @@ public sealed class RecentProjectList
         Save();
     }
 
+    /// <summary>The project file has another name now; its place, date and star stay.</summary>
+    public void Rename(string path, string newPath)
+    {
+        if (Find(path) is not { } p) return;
+        p.Path = Full(newPath);
+        Save();
+    }
+
     public void Remove(string path)
     {
         if (Find(path) is { } p && _items.Remove(p)) Save();
@@ -76,6 +84,44 @@ public sealed class RecentProjectList
         }
         catch (IOException) { /* not important */ }
         catch (UnauthorizedAccessException) { }
+    }
+}
+
+/// <summary>Renames a project: its file, and what is named after it.</summary>
+public static class ProjectFiles
+{
+    /// <param name="beside">Endings of other files with the project's name (e.g. its own picture).</param>
+    /// <returns>The new path of the project file.</returns>
+    public static string Rename(string path, string newName, IEnumerable<string>? beside = null)
+    {
+        newName = newName.Trim();
+        if (newName.EndsWith(ProjectDatabase.FileExtension, StringComparison.OrdinalIgnoreCase)) newName = newName[..^ProjectDatabase.FileExtension.Length].Trim();
+        if (newName.Length == 0) throw new ArgumentException("The project needs a name.");
+        if (newName.IndexOfAny("\\/:*?\"<>|".ToCharArray()) >= 0 || newName.Any(char.IsControl) || newName.EndsWith('.'))
+            throw new ArgumentException("The name cannot contain \\ / : * ? \" < > | or end with a dot.");
+        path = Path.GetFullPath(path);
+        if (!File.Exists(path)) throw new FileNotFoundException("The project file was not found.", path);
+        var folder = Path.GetDirectoryName(path)!;
+        var old = Path.GetFileNameWithoutExtension(path);
+        if (newName == old) return path;
+        var target = Path.Combine(folder, newName + ProjectDatabase.FileExtension);
+        bool onlyCase = string.Equals(newName, old, StringComparison.OrdinalIgnoreCase);
+        if (!onlyCase && File.Exists(target)) throw new IOException($"There is already a project \"{newName}\" in this folder.");
+
+        // What a program that was not closed properly left beside the file is written into it first
+        if (File.Exists(path + "-wal")) ProjectDatabase.Open(path).Dispose();
+        const string inUse = "The project is open, here or on another computer. Close it first.";
+        if (File.Exists(path + "-wal")) throw new IOException(inUse);
+        try { using var alone = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException) { throw new IOException(inUse); }
+        File.Move(path, target);
+        foreach (var end in beside ?? Array.Empty<string>())
+        {
+            var from = Path.Combine(folder, old + end);
+            try { if (File.Exists(from)) File.Move(from, Path.Combine(folder, newName + end), overwrite: !onlyCase); }
+            catch (IOException) { /* only a picture: the project itself is renamed */ }
+        }
+        return target;
     }
 }
 

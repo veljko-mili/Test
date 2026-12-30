@@ -30,6 +30,7 @@ public partial class MainWindow : Window
         {
             if (_vm.PanelOrder?.Order is { } o) Try(() => TellAboutNext(o, _vm.SetElementsDone(o, items.Select(i => i.Guid).ToHashSet(), done)));
         };
+        PanelElements.ColumnsClicked += async () => await ColumnsDialog.ChooseAsync(this, _vm, PanelElements.Items.Select(i => i.Guid).ToList());
         _vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.PanelOrder)) ShowPanelElements(); };
         VersionText.Text = "v" + typeof(MainWindow).Assembly.GetName().Version?.ToString(3);
         ModelView.Attach(_vm);
@@ -105,7 +106,7 @@ public partial class MainWindow : Window
 
     /// <summary>The elements of the order in the panel, by level and room.</summary>
     private void ShowPanelElements() =>
-        PanelElements.Show(_vm.PanelOrder?.Order is { } o ? ElementItem.From(ElementItem.Sorted(o.Elements), canCheck: true) : Array.Empty<ElementItem>());
+        PanelElements.Show(_vm.PanelOrder?.Order is { } o ? ElementItem.From(ElementItem.Sorted(o.Elements), _vm, canCheck: true) : Array.Empty<ElementItem>(), $"order {_vm.PanelOrder?.Order.Id}");
 
     // ---------- Start screen ----------
     internal IReadOnlyList<ProjectCard> StartCards { get; private set; } = Array.Empty<ProjectCard>();
@@ -280,7 +281,25 @@ public partial class MainWindow : Window
     private void ProjectRemove_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { Tag: ProjectCard card }) return;
+        var answer = Ui.Show(this, $"Remove \"{card.Name}\" from the list?\n\nThe project and its files stay on the disk:\n{card.Path}\n\nYou can add it again with \"Open project…\".",
+            "Remove from the list", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+        if (answer is not (MessageBoxResult.OK or MessageBoxResult.Yes)) return;
         AppSettings.RecentProjects.Remove(card.Path);
+        RefreshStartScreen();
+    }
+
+    private void ProjectRename_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: ProjectCard card }) return;
+        var dlg = new TextPromptDialog("Rename project", "Name of the project (its file gets this name too):", card.Name) { Owner = this };
+        if (dlg.ShowDialog() == true) Try(() => RenameProject(card, dlg.Value));
+    }
+
+    internal void RenameProject(ProjectCard card, string name)
+    {
+        var path = ProjectFiles.Rename(card.Path, name, ProjectCard.PictureTypes.Select(t => ".picture" + t));
+        AppSettings.RecentProjects.Rename(card.Path, path);
+        if (string.Equals(AppSettings.LastProject, card.Path, StringComparison.OrdinalIgnoreCase)) AppSettings.LastProject = path;
         RefreshStartScreen();
     }
 
@@ -340,6 +359,22 @@ public partial class MainWindow : Window
         if (dlg.ShowDialog(this) != true) return;
         _vm.ExportOrdersCsv(dlg.FileName);
         Ui.Show(this, "The work orders were exported.", "Export", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void ExportElements_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new SaveFileDialog
+        {
+            Title = "Export the elements of work orders",
+            Filter = "CSV for Excel (*.csv)|*.csv",
+            FileName = $"Work order elements {DateTime.Today:yyyy-MM-dd}.csv",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        Try(() =>
+        {
+            _vm.ExportElementsCsv(dlg.FileName);
+            Ui.Show(this, "The elements of the work orders were exported.", "Export", MessageBoxButton.OK, MessageBoxImage.Information);
+        });
     }
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e)

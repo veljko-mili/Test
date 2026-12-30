@@ -74,12 +74,10 @@ public sealed partial class WorkOrderEditor : ObservableObject
         1 => "1 attached document",
         var n => $"{n} attached documents",
     };
-    public string ElementsTitle => Elements.Count switch
-    {
-        0 => "Not linked to the model",
-        1 => "1 linked model element",
-        var n => $"{n} linked model elements",
-    };
+    public string ElementsTitle => Elements.Count == 0 ? "Not linked to the model"
+        : Order.Id == 0 ? $"Model elements · {Elements.Count}"
+        : $"Model elements · {Elements.Count(e => e.DoneAt is not null)} / {Elements.Count} done";
+    public void ElementsChanged() => OnPropertyChanged(nameof(ElementsTitle));
 
     public IReadOnlyList<Option<WorkOrderType>> Types { get; } = Enum.GetValues<WorkOrderType>().Select(v => new Option<WorkOrderType>(v, Labels.Of(v))).ToList();
     public IReadOnlyList<Option<Priority>> Priorities { get; } = Enum.GetValues<Priority>().Select(v => new Option<Priority>(v, Labels.Of(v))).ToList();
@@ -217,7 +215,12 @@ public partial class WorkOrderDialog : Window
         _editor = new WorkOrderEditor((draft ?? original).Clone(), vm);
         DataContext = _editor;
 
+        MaxHeight = Math.Min(MaxHeight, SystemParameters.WorkArea.Height); // the buttons stay on a small screen
         ShowElements();
+        ElementRows.ColumnsClicked += async () =>
+        {
+            if (await ColumnsDialog.ChooseAsync(this, _vm, _editor.Elements.Select(x => x.Guid).ToList())) ShowElements();
+        };
         ElementRows.RemoveClicked += i => { if (_editor.Elements.FirstOrDefault(x => x.Guid == i.Guid) is { } x) _editor.Elements.Remove(x); ShowElements(); };
         ElementRows.DoneChanged += (items, done) =>
         {
@@ -344,7 +347,11 @@ public partial class WorkOrderDialog : Window
 
     private void DueDate_Changed(object? sender, System.Windows.Controls.SelectionChangedEventArgs e) => _editor.RecurrenceChanged();
 
-    private void ShowElements() => ElementRows.Show(ElementItem.From(ElementItem.Sorted(_editor.Elements), canCheck: _editor.Order.Id != 0, canRemove: true));
+    private void ShowElements()
+    {
+        ElementRows.Show(ElementItem.From(ElementItem.Sorted(_editor.Elements), _vm, canCheck: _editor.Order.Id != 0, canRemove: true), $"order {_editor.Order.Id}");
+        _editor.ElementsChanged();
+    }
 
     private void CommitFocusedField()
     {

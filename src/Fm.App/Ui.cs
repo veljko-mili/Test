@@ -7,7 +7,7 @@ internal static class Ui
 {
     internal static bool TestMode { get; set; }
 
-    public static MessageBoxResult Show(Window? owner, string text, string caption, MessageBoxButton buttons, MessageBoxImage icon)
+    public static MessageBoxResult Show(Window? owner, string text, string caption, MessageBoxButton buttons, MessageBoxImage icon, MessageBoxResult byDefault = MessageBoxResult.None)
     {
         if (TestMode)
         {
@@ -16,8 +16,8 @@ internal static class Ui
             throw new InvalidOperationException($"[{caption}] {text}");
         }
         return owner is null
-            ? MessageBox.Show(text, caption, buttons, icon)
-            : MessageBox.Show(owner, text, caption, buttons, icon);
+            ? MessageBox.Show(text, caption, buttons, icon, byDefault)
+            : MessageBox.Show(owner, text, caption, buttons, icon, byDefault);
     }
 
     public static MessageBoxResult Show(string text, string caption, MessageBoxButton buttons, MessageBoxImage icon) =>

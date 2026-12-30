@@ -162,13 +162,14 @@
                     <ContextMenu>
                         <MenuItem Header="Open" Click="ProjectOpen_Click" Tag="{Binding}" IsEnabled="{Binding Exists}"/>
                         <Separator/>
+                        <MenuItem Header="Rename…" Click="ProjectRename_Click" Tag="{Binding}" IsEnabled="{Binding Exists}"/>
                         <MenuItem Header="Change picture…" Click="ProjectPicture_Click" Tag="{Binding}" IsEnabled="{Binding Exists}"/>
                         <MenuItem Header="Use the model picture" Click="ProjectModelPicture_Click" Tag="{Binding}" IsEnabled="{Binding HasOwnPicture}"/>
                         <Separator/>
                         <MenuItem Header="{Binding PinText}" Click="ProjectPin_Click" Tag="{Binding}"/>
                         <MenuItem Header="Open folder" Click="ProjectFolder_Click" Tag="{Binding}"/>
                         <Separator/>
-                        <MenuItem Header="Remove from list" Foreground="{StaticResource RedBrush}" Click="ProjectRemove_Click" Tag="{Binding}"
+                        <MenuItem Header="Remove from list…" Foreground="{StaticResource RedBrush}" Click="ProjectRemove_Click" Tag="{Binding}"
                                   ToolTip="The project's files stay on the disk"/>
                     </ContextMenu>
                 </Border.ContextMenu>
@@ -291,6 +292,7 @@
                                         <MenuItem Header="{Binding Undo.RedoText}" IsEnabled="{Binding Undo.CanRedo}" Click="Redo_Click"/>
                                         <Separator/>
                                         <MenuItem Header="Export orders to _Excel (CSV)…" Click="ExportCsv_Click"/>
+                                        <MenuItem Header="Export _elements of orders to Excel (CSV)…" Click="ExportElements_Click" ToolTip="A row for each element, with the columns chosen for the lists"/>
                                         <MenuItem Header="Open project _folder" Click="OpenFolder_Click"/>
                                         <Separator/>
                                         <MenuItem Header="E_xit" Click="Exit_Click"/>
@@ -512,7 +514,7 @@
                                             <TextBlock Text="{Binding Order.Note}" TextWrapping="Wrap"/>
                                         </StackPanel>
                                         <StackPanel Visibility="{Binding HasElements, Converter={StaticResource BoolToVis}}">
-                                            <views:ElementList x:Name="PanelElements" ListMaxHeight="420" Margin="0,16,0,0"/>
+                                            <views:ElementList x:Name="PanelElements" ListMaxHeight="520" MaxColumns="2" Margin="0,16,0,0"/>
                                         </StackPanel>
                                     </StackPanel>
                                     <StackPanel Visibility="{Binding PanelDocuments.Count, Converter={StaticResource AnyToVis}}">

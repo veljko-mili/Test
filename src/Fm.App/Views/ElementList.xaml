@@ -3,6 +3,15 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:l="clr-namespace:Fm.App"
              xmlns:v="clr-namespace:Fm.App.Views">
+    <UserControl.Resources>
+        <!-- One row of values: the name is wider than the others -->
+        <DataTemplate x:Key="Cells">
+            <ItemsControl ItemsSource="{Binding}" Focusable="False" IsHitTestVisible="False">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><v:CellsPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate><DataTemplate><v:MiddleText Text="{Binding Text}"/></DataTemplate></ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </DataTemplate>
+    </UserControl.Resources>
     <DockPanel>
         <DockPanel DockPanel.Dock="Top" x:Name="ProgressPanel" Margin="0,0,0,8">
             <TextBlock x:Name="ProgressText" DockPanel.Dock="Top" FontWeight="SemiBold" Margin="0,0,0,5"/>
@@ -15,39 +24,58 @@
             <Button x:Name="ToDoButton" Content="To do" Style="{StaticResource ChipButton}" Height="26" Padding="2,0" Margin="2,0" Click="ToDo_Click"/>
             <Button x:Name="DoneButton" Content="Done" Style="{StaticResource ChipButton}" Height="26" Padding="2,0" Margin="4,0,0,0" Click="Done_Click"/>
         </UniformGrid>
+        <DockPanel x:Name="Tools" DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,5">
+            <Button x:Name="FoldButton" Style="{StaticResource LinkButton}" Padding="0" Click="Fold_Click"/>
+            <Button x:Name="ColumnsButton" DockPanel.Dock="Right" Content="Columns…" Style="{StaticResource LinkButton}" Padding="0" Click="Columns_Click" ToolTip="Choose what is shown of each element"/>
+        </DockPanel>
+        <Border x:Name="HeaderRow" DockPanel.Dock="Top" Background="{StaticResource HeaderBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="6,3" TextElement.Foreground="{StaticResource MutedBrush}" TextElement.FontSize="12">
+            <ContentPresenter x:Name="HeaderCells" ContentTemplate="{StaticResource Cells}"/>
+        </Border>
         <TextBlock x:Name="EmptyText" DockPanel.Dock="Top" Visibility="Collapsed" Style="{StaticResource Muted}" Margin="0,4"/>
-        <ItemsControl x:Name="List" Focusable="False" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel">
+        <ItemsControl x:Name="List" Focusable="False" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel" PreviewMouseWheel="List_Wheel">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
             <ItemsControl.Template>
                 <ControlTemplate TargetType="ItemsControl"><ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" CanContentScroll="True" Focusable="False"><ItemsPresenter/></ScrollViewer></ControlTemplate>
             </ItemsControl.Template>
             <ItemsControl.Resources>
                 <DataTemplate DataType="{x:Type v:ElementGroup}">
-                    <Border Background="{StaticResource HeaderBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="6,4" Cursor="Hand" MouseLeftButtonUp="Group_Click" Tag="{Binding}" ToolTip="{Binding Hint}">
+                    <Border x:Name="Row" Background="{StaticResource HeaderBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="{Binding Indent}" Cursor="Hand" MouseLeftButtonUp="Group_Click" MouseRightButtonUp="Row_RightUp" Tag="{Binding}" ToolTip="{Binding Hint}">
                         <DockPanel>
+                            <Button DockPanel.Dock="Left" Width="20" MinWidth="0" Margin="0" Focusable="False" Cursor="Hand" Click="Arrow_Click" Tag="{Binding}">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border Background="Transparent" Height="20">
+                                            <Path x:Name="Arrow" Data="M0 0L5 4L0 8Z" Fill="{StaticResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Arrow" Property="Fill" Value="{StaticResource PrimaryBrush}"/></Trigger>
+                                            <DataTrigger Binding="{Binding IsOpen}" Value="True"><Setter TargetName="Arrow" Property="RenderTransform"><Setter.Value><RotateTransform Angle="90"/></Setter.Value></Setter></DataTrigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
                             <CheckBox DockPanel.Dock="Left" IsChecked="{Binding Checked, Mode=OneWay}" Visibility="{Binding CanCheck, Converter={StaticResource BoolToVis}}" Focusable="False" VerticalAlignment="Center" Margin="0,0,8,0"
-                                      Click="GroupCheck_Click" Tag="{Binding}" ToolTip="Done: the whole room"/>
-                            <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Style="{StaticResource Muted}" Margin="8,0,0,0"/>
-                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                      Click="GroupCheck_Click" Tag="{Binding}" ToolTip="{Binding CheckHint}"/>
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                         </DockPanel>
                     </Border>
                 </DataTemplate>
                 <DataTemplate DataType="{x:Type v:ElementItem}">
-                    <Border x:Name="Row" Background="Transparent" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="6,4" Cursor="Hand" MouseLeftButtonUp="Item_Click" Tag="{Binding}" ToolTip="{Binding Name}">
+                    <Border x:Name="Row" Background="Transparent" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="{Binding Indent}" Cursor="Hand" MouseLeftButtonUp="Item_Click" MouseRightButtonUp="Row_RightUp" Tag="{Binding}" ToolTip="{Binding ToolTip}">
                         <DockPanel>
                             <CheckBox DockPanel.Dock="Left" IsChecked="{Binding IsDone, Mode=OneWay}" Visibility="{Binding CanCheck, Converter={StaticResource BoolToVis}}" Focusable="False" VerticalAlignment="Center" Margin="0,0,8,0"
                                       Click="ItemCheck_Click" Tag="{Binding}" ToolTip="{Binding DoneText}"/>
                             <Button DockPanel.Dock="Right" Style="{StaticResource CrossButton}" Padding="4" Visibility="{Binding CanRemove, Converter={StaticResource BoolToVis}}" ToolTip="Remove link" Click="Remove_Click" Tag="{Binding}"/>
-                            <TextBlock x:Name="Title" DockPanel.Dock="Left" Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
-                            <TextBlock Text="{Binding Detail}" Style="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="8,0,0,0" TextTrimming="CharacterEllipsis"/>
+                            <ContentPresenter x:Name="Values" Content="{Binding Cells}" ContentTemplate="{StaticResource Cells}" VerticalAlignment="Center"/>
                         </DockPanel>
                     </Border>
                     <DataTemplate.Triggers>
                         <Trigger SourceName="Row" Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{StaticResource HoverBrush}"/></Trigger>
-                        <DataTrigger Binding="{Binding IsDone}" Value="True"><Setter TargetName="Title" Property="Foreground" Value="{StaticResource FaintBrush}"/></DataTrigger>
+                        <DataTrigger Binding="{Binding IsDone}" Value="True"><Setter TargetName="Values" Property="TextElement.Foreground" Value="{StaticResource FaintBrush}"/></DataTrigger>
                         <DataTrigger Binding="{Binding IsCurrent}" Value="True">
                             <Setter TargetName="Row" Property="Background" Value="{StaticResource SelectedBrush}"/>
-                            <Setter TargetName="Title" Property="FontWeight" Value="SemiBold"/>
+                            <Setter TargetName="Values" Property="TextElement.FontWeight" Value="SemiBold"/>
                         </DataTrigger>
                     </DataTemplate.Triggers>
                 </DataTemplate>

@@ -49,8 +49,9 @@ public partial class ModelView
         Pins3D.DotClicked += i => GoToStep(i);
         Plan.ViewChanged += PlaceRoomEditor;
         Pins3D.PinClicked += PinClicked;
-        Viewport.CameraChanged += (_, _) => SyncPlanCamera();
-        Viewport.SizeChanged += (_, _) => SyncPlanCamera();
+        // A step sets the position, the direction… of the camera one after the other: the plan follows once per frame
+        Viewport.CameraChanged += (_, _) => { if (IsSplit) PlacePins(); };
+        Viewport.SizeChanged += (_, _) => { if (IsSplit) PlacePins(); };
     }
 
     private void ClearPlans()
@@ -232,12 +233,17 @@ public partial class ModelView
 
     private void SyncPlanCamera()
     {
+        FollowCameraOnPlan();
+        PlacePins();
+    }
+
+    private void FollowCameraOnPlan()
+    {
         if (!IsSplit) return;
         UpdatePlanNote();
         if (Viewport.Camera is PerspectiveCamera p)
             Plan.ShowCamera((new Point(p.Position.X, p.Position.Y), new Vector(p.LookDirection.X, p.LookDirection.Y), p.FieldOfView * Math.PI / 360));
         else Plan.ShowCamera(null);
-        PlacePins();
     }
 
     /// <summary>The open work orders that have a place, or an element that is in the model.</summary>
@@ -247,7 +253,7 @@ public partial class ModelView
         if (_model is null || _vm is null) return pins;
         foreach (var o in _vm.AllOrders.Where(o => o.IsOpen && o.Id != _form?.Order.Id))
         {
-            if (_steps?.Order == o.Id) continue; // each of its elements is shown
+            if (_steps is { Items.Count: > 1 } steps && steps.Order == o.Id) continue; // each of its elements is shown
             if (o.Place is { } place)
             {
                 var p = FromPlace(place);
@@ -286,7 +292,9 @@ public partial class ModelView
     {
         if (!IsInitialized) return;
         var level = SplitLevel;
-        var pins = level is null ? new List<PlanPin>() : OrderPins().Where(p => SameFloor(p.Level, level)).ToList();
+        var all = OrderPins();
+        ShowOrderLines(all);
+        var pins = level is null ? new List<PlanPin>() : all.Where(p => SameFloor(p.Level, level)).ToList();
         if (_draftPin is { } draft && level is not null) pins.Add(draft); // also of another floor: it is in the 3D view then
         ShownDots = StepDots(level);
         if (CurrentStepPin(level) is { } current) pins.Add(current);
@@ -304,7 +312,7 @@ public partial class ModelView
     {
         if (_pinsQueued) return;
         _pinsQueued = true;
-        Dispatcher.BeginInvoke(() => { _pinsQueued = false; PlacePinsNow(); }, System.Windows.Threading.DispatcherPriority.Render);
+        Dispatcher.BeginInvoke(() => { _pinsQueued = false; FollowCameraOnPlan(); PlacePinsNow(); }, System.Windows.Threading.DispatcherPriority.Render);
     }
 
     internal void PlacePinsNow()
@@ -340,7 +348,7 @@ public partial class ModelView
     private void PinClicked(PlanPin pin)
     {
         if (pin.IsDraft || IsPicking || IsOrderFormOpen) return;
-        OpenOrderRequested?.Invoke(pin.Order);
+        ShowOrder(pin.Order); // in the panel on the right; "Edit" there opens the whole form
     }
 
     private void SyncPlanChosen()
@@ -402,8 +410,7 @@ public partial class ModelView
             SelectByGuids(order.Elements.Select(e => e.Guid).ToList()); // says what is missing
             return;
         }
-        if (labels.Count > 1) ShowSteps($"{order.Number}  {order.Title}", order.Elements, zoom: order.Place is null && element is null, order: order);
-        else { CloseSteps(); SetSelection(labels); }
+        ShowSteps($"{order.Number}  {order.Title}", order.Elements, zoom: labels.Count > 1 && order.Place is null && element is null, order: order);
         Point3D at;
         string? level;
         if (order.Place is { } place)

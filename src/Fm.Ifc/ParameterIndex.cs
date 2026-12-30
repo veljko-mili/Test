@@ -45,24 +45,7 @@ public sealed class ParameterIndex
         foreach (var el in elements)
         {
             ct.ThrowIfCancellationRequested();
-            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                [NameParam] = el.DisplayName,
-                [CategoryParam] = el.Category,
-                [LevelParam] = el.Storey ?? IfcModel.NoLevel,
-                [IfcTypeParam] = el.IfcType,
-                [GlobalIdParam] = el.GlobalId,
-            };
-            if (!string.IsNullOrEmpty(el.Tag)) map[TagParam] = el.Tag;
-
-            IReadOnlyList<PropertyGroup> groups;
-            try { groups = properties(el.Label); }
-            catch (Exception) { groups = Array.Empty<PropertyGroup>(); }
-            // Instance sets come first in GetProperties, so TryAdd keeps the instance value.
-            foreach (var g in groups)
-                foreach (var p in g.Properties)
-                    if (map.TryAdd(p.Name, p.Value)) names.Add(p.Name);
-            values[el.Label] = map;
+            values[el.Label] = Read(el, properties, names);
         }
 
         var builtIn = new HashSet<string>(BuiltIn, StringComparer.OrdinalIgnoreCase);
@@ -71,6 +54,31 @@ public sealed class ParameterIndex
                 .OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase))
             .ToList();
         return new ParameterIndex(values, parameters);
+    }
+
+    /// <summary>All parameter values of one element, without an index of the whole model.</summary>
+    public static IReadOnlyDictionary<string, string> Read(ModelSet models, ElementInfo el) => Read(el, models.GetProperties, null);
+
+    private static Dictionary<string, string> Read(ElementInfo el, Func<int, IReadOnlyList<PropertyGroup>> properties, HashSet<string>? names)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [NameParam] = el.DisplayName,
+            [CategoryParam] = el.Category,
+            [LevelParam] = el.Storey ?? IfcModel.NoLevel,
+            [IfcTypeParam] = el.IfcType,
+            [GlobalIdParam] = el.GlobalId,
+        };
+        if (!string.IsNullOrEmpty(el.Tag)) map[TagParam] = el.Tag;
+
+        IReadOnlyList<PropertyGroup> groups;
+        try { groups = properties(el.Label); }
+        catch (Exception) { groups = Array.Empty<PropertyGroup>(); }
+        // Instance sets come first in GetProperties, so TryAdd keeps the instance value.
+        foreach (var g in groups)
+            foreach (var p in g.Properties)
+                if (map.TryAdd(p.Name, p.Value)) names?.Add(p.Name);
+        return map;
     }
 
     /// <summary>All parameter values of an element (empty if unknown).</summary>

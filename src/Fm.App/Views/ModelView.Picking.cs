@@ -53,19 +53,25 @@ public partial class ModelView
                 if (gm.Material is null || gm.Geometry is not MeshGeometry3D mesh) continue;
                 if (skip?.Invoke(gm) == true) continue;
                 if (!RayBox(origin, direction, mesh.Bounds, out var tb) || tb > bestT) continue;
-                var pos = mesh.Positions;
-                var idx = mesh.TriangleIndices;
-                for (int i = 0; i + 2 < idx.Count; i += 3)
+                var fast = FastMesh.Of(mesh);
+                var pos = fast.Positions;
+                var idx = fast.Indices;
+                for (int g = 0, groups = Math.Max(1, fast.Groups.Length); g < groups; g++)
                 {
-                    var a = pos[idx[i]];
-                    var b = pos[idx[i + 1]];
-                    var cc = pos[idx[i + 2]];
-                    if (RayTriangle(origin, direction, a, b, cc, out var t) && t < bestT && t >= 0)
+                    if (fast.Groups.Length > 0 && (!RayBox(origin, direction, fast.Groups[g], out var tg) || tg > bestT)) continue;
+                    var (from, to) = fast.Range(g);
+                    for (int i = from; i < to; i += 3)
                     {
-                        bestT = t;
-                        var n = Vector3D.CrossProduct(b - a, cc - a);
-                        if (n.LengthSquared > 1e-24) n.Normalize();
-                        best = new ModelHit(gm, origin + direction * t, n, t);
+                        var a = pos[idx[i]];
+                        var b = pos[idx[i + 1]];
+                        var cc = pos[idx[i + 2]];
+                        if (RayTriangle(origin, direction, a, b, cc, out var t) && t < bestT && t >= 0)
+                        {
+                            bestT = t;
+                            var n = Vector3D.CrossProduct(b - a, cc - a);
+                            if (n.LengthSquared > 1e-24) n.Normalize();
+                            best = new ModelHit(gm, origin + direction * t, n, t);
+                        }
                     }
                 }
             }

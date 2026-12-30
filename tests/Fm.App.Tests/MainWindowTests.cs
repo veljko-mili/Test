@@ -407,6 +407,121 @@ public class MainWindowTests
         Pump(300);
     }
 
+    /// <summary>Levels and rooms of the list are folded and opened; the columns are parameters of the model.</summary>
+    private static void TestFoldingAndColumns(MainWindow w, WorkOrder order)
+    {
+        var mv = w.ModelView;
+        var vm = w.ViewModel;
+        var list = mv.StepsList;
+        int Shown() => list.Rows.OfType<ElementItem>().Count();
+        Assert.Equal(5, Shown()); // few elements: everything is open
+        Assert.Equal("Collapse all", list.FoldText);
+        var room = list.Groups.First();
+        list.SetGroupOpen(room, false);
+        Assert.Equal(5 - room.Items.Count, Shown());
+        list.Show(list.Items, $"order {order.Id}"); // shown again (e.g. after a tick): still folded
+        Assert.Equal(5 - room.Items.Count, Shown());
+        list.Reveal(room.Items[0].Index); // going to an element opens its room
+        Assert.Equal(5, Shown());
+        list.SetAllOpen(false);
+        Assert.Single(list.Rows);
+        Assert.Equal("Expand all", list.FoldText);
+        list.SetAllOpen(true);
+        Assert.Equal(5, Shown());
+
+        // Only the name at first; then a parameter of the model too
+        Assert.Equal(new[] { "Name" }, vm.ElementColumns);
+        Assert.Equal(Visibility.Collapsed, list.HeaderRow.Visibility);
+        var ask = vm.ParametersOf!(order.Elements.Select(e => e.Guid).ToList());
+        PumpUntil(() => ask.IsCompleted, TimeSpan.FromSeconds(30));
+        Assert.Contains("Category", ask.Result);
+        var dialog = new ColumnsDialog(vm.ElementColumns, ask.Result) { ShowActivated = false };
+        dialog.Toggle("Category");
+        dialog.Toggle("Room");
+        dialog.Move(2, 0);
+        dialog.Show();
+        Pump(300);
+        Screenshot((FrameworkElement)dialog.Content, "57-columns");
+        Assert.Equal(new[] { "Room", "Name", "Category" }, dialog.Result);
+        dialog.Move(0, 2);
+        vm.ElementColumns = dialog.Result;
+        dialog.Close();
+        PumpUntil(() => vm.ColumnText(order.Elements[0], "Category").Length > 0, TimeSpan.FromSeconds(10));
+        Assert.Equal("Windows", vm.ColumnText(order.Elements[0], "Category"));
+        Assert.Equal(Visibility.Visible, list.HeaderRow.Visibility);
+        Assert.Equal(2, list.Items[0].Cells.Count); // a narrow list shows two
+        Assert.Contains("Room: ", list.Items[0].ToolTip);
+        var form = new WorkOrderDialog(vm.AllOrders.Single(o => o.Id == order.Id), null, vm) { ShowActivated = false };
+        form.Show();
+        Pump(300);
+        Assert.Equal(3, form.ElementRows.Items[0].Cells.Count);
+        Screenshot((FrameworkElement)form.Content, "58-order-dialog-columns");
+        form.Close();
+        var csv = Path.Combine(Path.GetTempPath(), $"elements-{Guid.NewGuid():N}.csv");
+        vm.ExportElementsCsv(csv);
+        var lines = File.ReadAllLines(csv);
+        File.Delete(csv);
+        Assert.Equal("Number;Title;Status;Level;Room;Name;Category;Done;GlobalId", lines[0].TrimStart('\uFEFF'));
+        Assert.Equal(5, lines.Count(l => l.StartsWith($"{order.Number};") && l.Contains(";Windows;")));
+        w.UndoOrRedo(redo: false);
+        Assert.Equal(new[] { "Name" }, vm.ElementColumns);
+        Assert.Equal(Visibility.Collapsed, list.HeaderRow.Visibility);
+
+        // The element tree: right click folds
+        var tree = ((System.Collections.IEnumerable)mv.Tree.ItemsSource).Cast<TreeNodeVm>().ToList();
+        void Menu(TreeNodeVm node, string text) => mv.TreeMenu(node, mv.Tree).Items.OfType<System.Windows.Controls.MenuItem>().Single(i => (string)i.Header == text)
+            .RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+        Menu(tree[0], "Expand");
+        Assert.True(tree[0].IsExpanded && tree[0].Children.All(c => c.IsExpanded));
+        Menu(tree[0].Children[0].Children[0], "Collapse"); // on an element: its category
+        Assert.False(tree[0].Children[0].IsExpanded);
+        Assert.True(tree[0].IsExpanded);
+        Menu(tree[0], "Collapse all");
+        Assert.All(tree, t => Assert.False(t.IsExpanded));
+    }
+
+    /// <summary>In the smallest window the last of many elements can be reached, and the buttons below stay in sight.</summary>
+    private static void TestLongListInSmallWindow(MainWindow w)
+    {
+        var vm = w.ViewModel;
+        var (width, height) = (w.Width, w.Height);
+        var order = new WorkOrder { Title = "Many lamps", Description = "Replace all of them.",
+            Elements = Enumerable.Range(0, 169).Select(i => new OrderElement { Guid = $"lamp-{i:000}", Name = "EG_LightingFixtures_Downlight_IntraLighting - Flead D 210lm 2W", FmCode = $"{300 + i}", Level = i < 90 ? "Prizemlje" : "1.sprat", Room = $"K.{i / 15:00}" }).ToList() };
+        vm.SaveOrder(order);
+        w.Tabs.SelectedItem = w.OrdersTab;
+        w.Width = w.MinWidth;
+        w.Height = w.MinHeight;
+        vm.PanelOrder = vm.Row(vm.AllOrders.Single(o => o.Id == order.Id));
+        Pump(400);
+        var list = w.PanelElements;
+        Assert.Empty(list.Rows.OfType<ElementItem>()); // many: only levels and rooms at first
+        Assert.Equal(2, list.Levels.Count());
+        Screenshot((FrameworkElement)w.Content, "59-small-window-folded");
+        list.SetAllOpen(true);
+        Pump(300);
+        var inner = list.Scroll!;
+        System.Windows.Controls.ScrollViewer? outer = null;
+        for (DependencyObject? d = list; d is not null && outer is null; d = System.Windows.Media.VisualTreeHelper.GetParent(d)) outer = d as System.Windows.Controls.ScrollViewer;
+        Assert.True(inner.ActualHeight < outer!.ActualHeight, $"The list ({inner.ActualHeight:0}) is higher than what is around it ({outer.ActualHeight:0})");
+        // Only with the wheel over the list: first the list to its end, then what is around it
+        for (int i = 0; i < 400; i++)
+        {
+            var wheel = new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = UIElement.PreviewMouseWheelEvent };
+            list.List.RaiseEvent(wheel);
+            if (!wheel.Handled) inner.ScrollToVerticalOffset(inner.VerticalOffset + 48); // what WPF does then
+            if (i % 20 == 0) Pump(1);
+        }
+        Pump(200);
+        Assert.True(inner.VerticalOffset >= inner.ScrollableHeight - 1, "The list did not go to its end");
+        var bottom = inner.TransformToAncestor(outer).Transform(new Point(0, inner.ActualHeight)).Y;
+        Assert.True(bottom <= outer.ViewportHeight + 1, $"The end of the list is at {bottom:0}, below the visible {outer.ViewportHeight:0}");
+        Screenshot((FrameworkElement)w.Content, "60-small-window-end");
+        w.Width = width;
+        w.Height = height;
+        vm.DeleteOrder(vm.AllOrders.Single(o => o.Id == order.Id));
+        Pump(300);
+    }
+
     /// <summary>
     /// Lamps on the ceilings, from a model of their own with another name for the level (as electrical models have it):
     /// each is seen from inside its room, looking up, and the plan stays on the level of the architecture.
@@ -601,7 +716,24 @@ public class MainWindowTests
         Pump(300);
 
         // Showing an order brings the plan and the 3D view to it
+        // From the list on the right: a click shows it there, with "Edit" for the whole form
+        mv.ClearSelection_ForTests();
+        Pump(100);
+        Assert.Equal(vm.AllOrders.Count(o => o.IsOpen), mv.OrderLines.Count);
+        mv.SetOrdersOfLevel(true);
+        Assert.Contains(mv.OrderLines, l => l.Order.Id == stain.Id);
+        Assert.True(mv.OrderLines.Count < vm.AllOrders.Count(o => o.IsOpen));
+        Pump(200);
+        Screenshot((FrameworkElement)w.Content, "56-order-list");
+        mv.SetOrdersOfLevel(false);
         mv.ShowOrder(stain);
+        Assert.Equal(Visibility.Visible, mv.StepsPanel.Visibility);
+        Assert.Equal(Visibility.Visible, mv.StepsOrder.Visibility);
+        Assert.Equal(Visibility.Collapsed, mv.OrdersPanel.Visibility);
+        Assert.True(mv.HandleEscape()); // Esc: all orders again
+        Assert.Equal(Visibility.Visible, mv.OrdersPanel.Visibility);
+        plan.Click(plan.ToScreen(new Point(room.LabelAt.X + 0.4, room.LabelAt.Y + 0.3)) - new Vector(0, 20)); // its pin
+        Assert.StartsWith(stain.Number.ToString(), mv.StepsTitle.Text);
         Pump(900);
         mv.PlacePinsNow();
         Assert.Contains(mv.Pins3D.Pins, p => p.Pin.Order.Id == stain.Id);
@@ -681,7 +813,9 @@ public class MainWindowTests
         PumpUntil(() => mv.StepsLocated.IsCompleted, TimeSpan.FromSeconds(30));
         Assert.Equal(5, mv.ShownDots.Count); // each window has its dot
         Assert.True(mv.StepsList.Groups.Count() > 1, "The list is not by rooms");
-        Assert.All(mv.StepsList.Groups, g => Assert.StartsWith("Erdgeschoss · ", g.Title));
+        Assert.Equal("Erdgeschoss", Assert.Single(mv.StepsList.Levels).Title);
+        Assert.Equal(5, mv.StepsList.Levels.Single().Items.Count);
+        TestFoldingAndColumns(w, several);
         mv.GoToStep(2);
         Pump(900);
         Assert.Equal(Visibility.Visible, mv.StepsPanel.Visibility);
@@ -1615,6 +1749,9 @@ public class MainWindowTests
                 Assert.Equal(firstElements, w.ModelView.LoadedModel!.Elements.Count);
                 Assert.Single(vm.Models);
             }
+            TestLongListInSmallWindow(w);
+            w.Tabs.SelectedItem = w.ModelTab;
+            Pump(300);
             TestCeilingLamps(w);
         }
 
@@ -1641,6 +1778,14 @@ public class MainWindowTests
                     for (int i = 0; i < 6; i++) { w.ModelView.Plan.ZoomAt(new Point(200, 200), i < 3 ? 1 : -1); Pump(60); }
                     var d = w.ModelView.Plan.Data!;
                     Console.WriteLine($"Plan of the big model: {made:0.00} s, {d.Elements.Count} cut, {d.Lower.Count} lower, {d.Rooms.Count} rooms; longest stall {stalls.Longest.TotalMilliseconds:0} ms");
+                    foreach (var cached in new[] { false, true, false, true })
+                    {
+                        var plan = w.ModelView.MeasurePlanFpsAsync(cached);
+                        PumpUntil(() => plan.IsCompleted, TimeSpan.FromMinutes(2));
+                        Console.WriteLine($"Plan of the big model while the camera mark moves, {(cached ? "kept as a picture" : "drawn each time (as before)")}: {plan.Result:0.0} fps");
+                    }
+                    w.ModelView.MeasureRays(200);
+                    Console.WriteLine($"Rays for walking, big model: {w.ModelView.MeasureRays(400) / 400 * 1000:0.000} ms each");
                     var levels = w.ModelView.SplitLevelBox.Items;
                     w.ModelView.SplitLevelBox.SelectedIndex = levels.Count / 2;
                     PumpUntil(() => w.ModelView.IsPlanShown, TimeSpan.FromMinutes(1));
@@ -1690,6 +1835,17 @@ public class MainWindowTests
             Pump(300);
             Screenshot((FrameworkElement)w.Content, "30-small-" + name);
         }
+        vm.CloseProject();
+
+        // Renamed: the file, the card with its star and picture, and the project opened last
+        w.RefreshStartScreen();
+        w.RenameProject(w.StartCards.First(c => c.Exists), "BioSense");
+        var renamed = w.StartCards.First(c => c.Exists);
+        Assert.Equal("BioSense", renamed.Name);
+        Assert.True(renamed.Pinned);
+        Assert.False(File.Exists(project));
+        vm.OpenProject(renamed.Path);
+        Assert.NotEmpty(vm.AllOrders);
         vm.CloseProject();
 
         w.Close();

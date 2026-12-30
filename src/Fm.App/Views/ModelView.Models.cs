@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Media3D;
 using Fm.Core;
 using Fm.Ifc;
 using Microsoft.Win32;
@@ -179,8 +180,34 @@ public partial class ModelView
     internal void SaveThumbnail()
     {
         if (_vm?.Db is not { } db || _model is null || Viewport.ActualWidth < 50 || Viewport.ActualHeight < 50) return;
+        if (_walking || Viewport.Camera is not PerspectiveCamera cam) return; // the next time
+        if (cam.HasAnimatedProperties)
+        {
+            // The view is on its way to somewhere (an order that is shown): when it has arrived
+            var wait = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            wait.Tick += (_, _) => { wait.Stop(); SaveThumbnail(); };
+            wait.Start();
+            return;
+        }
+        // The whole model from its corner, wherever you look now; your view comes back afterwards
+        var before = (cam.Position, cam.LookDirection, cam.UpDirection, cam.FieldOfView);
+        var picture = PictureBox();
         try
         {
+            if (!picture.IsEmpty)
+            {
+                var look = new Vector3D(-1, 1.35, -0.85);
+                look.Normalize();
+                cam.FieldOfView = 40;
+                var half = Math.Atan(Math.Tan(20 * Math.PI / 180) * Math.Min(1, Viewport.ActualHeight / Viewport.ActualWidth));
+                var radius = new Vector3D(picture.SizeX, picture.SizeY, picture.SizeZ).Length / 2;
+                var distance = radius / Math.Sin(half) * 1.02 + 0.5;
+                cam.Position = Center(picture) - look * distance;
+                cam.LookDirection = look * distance;
+                cam.UpDirection = new Vector3D(0, 0, 1);
+                CullNow();
+                UpdateLayout();
+            }
             // The window is rendered (as the screen shows it) and the 3D view is cut out of it.
             if (Window.GetWindow(this)?.Content is not FrameworkElement top) return;
             var area = Viewport.TransformToAncestor(top).TransformBounds(ThumbnailArea());
@@ -216,13 +243,30 @@ public partial class ModelView
             enc.Save(fs);
         }
         catch (Exception) { /* only a picture */ }
+        finally
+        {
+            (cam.Position, cam.LookDirection, cam.UpDirection, cam.FieldOfView) = before;
+            CullNow();
+        }
+    }
+
+    /// <summary>The box of the building for the picture: without grid lines, and without a few things far away from it.</summary>
+    private Rect3D PictureBox()
+    {
+        var boxes = _chunks.Where(c => !c.Bounds.IsEmpty && _displayLayers.All(l => !ReferenceEquals(l.Key, _grids) || !ReferenceEquals(l.Value, c.Layer))).Select(c => c.Bounds).ToList();
+        if (boxes.Count == 0) return _modelBox;
+        double Low(Func<Rect3D, double> of) { var v = boxes.Select(of).OrderBy(x => x).ToList(); return v[v.Count / 100]; }
+        double High(Func<Rect3D, double> of) { var v = boxes.Select(of).OrderByDescending(x => x).ToList(); return v[v.Count / 100]; }
+        double x0 = Low(b => b.X), y0 = Low(b => b.Y), z0 = Low(b => b.Z);
+        double x1 = High(b => b.X + b.SizeX), y1 = High(b => b.Y + b.SizeY), z1 = High(b => b.Z + b.SizeZ);
+        return x1 <= x0 || y1 <= y0 || z1 <= z0 ? _modelBox : new Rect3D(x0, y0, z0, x1 - x0, y1 - y0, z1 - z0);
     }
 
     /// <summary>The part of the 3D view around the model, as wide as a project card picture.</summary>
     private Rect ThumbnailArea()
     {
         var view = new Rect(0, 0, Viewport.ActualWidth, Viewport.ActualHeight);
-        var box = _root.Bounds;
+        var box = PictureBox();
         if (box.IsEmpty) return view;
         var r = Rect.Empty;
         foreach (var x in new[] { box.X, box.X + box.SizeX })

@@ -295,6 +295,7 @@ public partial class MainViewModel : ObservableObject
     {
         var db = ProjectDatabase.Open(path);
         Undo.Clear();
+        Views.ElementList.ForgetFolding();
         Db?.Dispose();
         Db = db;
         HasProject = true;
@@ -310,6 +311,7 @@ public partial class MainViewModel : ObservableObject
     public void CloseProject()
     {
         Undo.Clear();
+        Views.ElementList.ForgetFolding();
         Db?.Dispose();
         Db = null;
         HasProject = false;
@@ -500,6 +502,7 @@ public partial class MainViewModel : ObservableObject
     public void Refresh()
     {
         _orders = Db?.GetWorkOrders() ?? new List<WorkOrder>();
+        RefreshColumns();
         SelectionSets = Db?.GetSelectionSets() ?? new List<SelectionSet>();
         RoomNames = Db?.GetRoomNames() ?? new List<RoomName>();
         Companies = Db?.GetCompanies() ?? new List<Company>();
@@ -737,17 +740,6 @@ public partial class MainViewModel : ObservableObject
     /// <summary>Exports all orders to CSV (opens in Excel).</summary>
     public void ExportOrdersCsv(string path)
     {
-        static string Q(object? v)
-        {
-            var s = v switch
-            {
-                null => "",
-                DateTime d => d.ToString("d"),
-                _ => v.ToString() ?? "",
-            };
-            return s.IndexOfAny(new[] { ';', '"', '\n', '\r' }) >= 0 ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
-        }
-
         var sb = new StringBuilder();
         sb.AppendLine("Number;Title;Type;Priority;Status;Location;Equipment;Description;Due;Repeats;Company;Person;Cost;Currency;Created;Completed;Model elements;GlobalIds;Note");
         foreach (var o in _orders.OrderBy(o => o.Number))
@@ -758,7 +750,7 @@ public partial class MainViewModel : ObservableObject
                 o.Description, o.DueDate, o.Recurrence.IsSet ? o.Recurrence.ToString() : "", o.CompanyName, o.PersonName, o.Cost, o.Cost is null ? "" : ProjectCurrencies.Of(o),
                 o.CreatedAt, o.CompletedAt, string.Join(", ", o.Elements.Select(e => e.Name ?? e.Guid)),
                 string.Join(", ", o.Elements.Select(e => e.Guid)), o.Note,
-            }.Select(Q)));
+            }.Select(CsvText)));
         }
         File.WriteAllText(path, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
     }

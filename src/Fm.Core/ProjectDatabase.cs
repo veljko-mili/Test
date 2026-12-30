@@ -11,7 +11,7 @@ namespace Fm.Core;
 public sealed class ProjectDatabase : IDisposable
 {
     public const string FileExtension = ".fmdb";
-    private const int SchemaVersion = 9;
+    private const int SchemaVersion = 10;
 
     /// <summary>Name of the company that old free-text assignees are moved into.</summary>
     public const string MigratedCompanyName = "Internal team";
@@ -89,6 +89,7 @@ public sealed class ProjectDatabase : IDisposable
         if (version < 7) MigrateToV7(tx);
         if (version < 8) MigrateToV8(tx);
         if (version < 9) MigrateToV9(tx);
+        if (version < 10) MigrateToV10(tx);
         _conn.Execute($"PRAGMA user_version = {SchemaVersion}", transaction: tx);
         tx.Commit();
     }
@@ -269,6 +270,17 @@ public sealed class ProjectDatabase : IDisposable
             ALTER TABLE order_elements ADD COLUMN DoneAt TEXT;
             ALTER TABLE order_elements ADD COLUMN Level TEXT;
             ALTER TABLE order_elements ADD COLUMN Room TEXT;
+            """, transaction: tx);
+
+    /// <summary>v10: values of the parameters that the lists of elements show, so they are there without the model too.</summary>
+    private void MigrateToV10(SqliteTransaction tx) =>
+        _conn.Execute("""
+            CREATE TABLE element_params (
+                Guid  TEXT NOT NULL,
+                Name  TEXT NOT NULL COLLATE NOCASE,
+                Value TEXT,
+                PRIMARY KEY (Guid, Name)
+            );
             """, transaction: tx);
 
     private static string ModelName(string path) => Path.GetFileNameWithoutExtension(path.Replace('\\', '/'));
@@ -819,6 +831,20 @@ public sealed class ProjectDatabase : IDisposable
     /// <summary>The room of an order's place got another name (only the texts change).</summary>
     public void SetOrderRoom(long orderId, string? room, string? location) =>
         _conn.Execute("UPDATE work_orders SET PlaceRoom = @room, Location = @location WHERE Id = @orderId", new { orderId, room, location });
+
+    // ---------- Parameters of elements ----------
+    public List<(string Guid, string Name, string? Value)> GetElementParams() =>
+        _conn.Query<(string, string, string?)>("SELECT Guid, Name, Value FROM element_params").ToList();
+
+    /// <summary>Keeps values from the model (not a step for undo: they only repeat what the model says).</summary>
+    public void SetElementParams(IEnumerable<(string Guid, string Name, string? Value)> values)
+    {
+        using var tx = _conn.BeginTransaction();
+        foreach (var (guid, name, value) in values)
+            _conn.Execute("INSERT INTO element_params (Guid, Name, Value) VALUES (@guid, @name, @value) ON CONFLICT(Guid, Name) DO UPDATE SET Value = excluded.Value",
+                new { guid, name, value }, tx);
+        tx.Commit();
+    }
 
     // ---------- Selection sets ----------
     public List<SelectionSet> GetSelectionSets()
