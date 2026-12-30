@@ -509,7 +509,8 @@ public class MainWindowTests
             var wheel = new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = UIElement.PreviewMouseWheelEvent };
             list.List.RaiseEvent(wheel);
             if (!wheel.Handled) inner.ScrollToVerticalOffset(inner.VerticalOffset + 48); // what WPF does then
-            if (i % 20 == 0) Pump(1);
+            inner.UpdateLayout();
+            if (i % 40 == 0) Pump(1);
         }
         Pump(200);
         Assert.True(inner.VerticalOffset >= inner.ScrollableHeight - 1, "The list did not go to its end");

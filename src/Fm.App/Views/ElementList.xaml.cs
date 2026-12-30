@@ -251,10 +251,26 @@ public partial class ElementList : UserControl
         EmptyText.Visibility = shown.Count == 0 && _items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         FoldButton.Visibility = levels || anyRoom ? Visibility.Visible : Visibility.Collapsed;
         FoldButton.Content = AllGroups().Any(IsOpen) ? "Collapse all" : "Expand all";
+        PlaceHeader();
         Look.SetIsActive(AllButton, _filter == Filter.All);
         Look.SetIsActive(ToDoButton, _filter == Filter.ToDo);
         Look.SetIsActive(DoneButton, _filter == Filter.Done);
         ShowProgress();
+    }
+
+    /// <summary>The headings stand over their values: beside the check boxes, the ✕ and the scroll bar of the rows.</summary>
+    private void PlaceHeader()
+    {
+        var rows = Rows.OfType<ElementItem>().ToList();
+        double left = rows.Count > 0 ? rows.Max(r => r.Indent.Left) : 6;
+        bool check = _items.Count > 0 && _items[0].CanCheck, remove = _items.Count > 0 && _items[0].CanRemove;
+        double bar = Scroll is { ViewportWidth: > 0 } sv ? Math.Max(0, sv.ActualWidth - sv.ViewportWidth) : 0;
+        HeaderRow.Padding = new Thickness(left + (check ? 24 : 0), 3, 6 + (remove ? 24 : 0) + bar, 3);
+    }
+
+    private void Scroll_Changed(object sender, ScrollChangedEventArgs e)
+    {
+        if (e.ViewportWidthChange != 0) PlaceHeader();
     }
 
     private void ShowProgress()

@@ -35,7 +35,7 @@
         <ItemsControl x:Name="List" Focusable="False" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel" PreviewMouseWheel="List_Wheel">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
             <ItemsControl.Template>
-                <ControlTemplate TargetType="ItemsControl"><ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" CanContentScroll="True" Focusable="False"><ItemsPresenter/></ScrollViewer></ControlTemplate>
+                <ControlTemplate TargetType="ItemsControl"><ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" CanContentScroll="True" Focusable="False" ScrollChanged="Scroll_Changed"><ItemsPresenter/></ScrollViewer></ControlTemplate>
             </ItemsControl.Template>
             <ItemsControl.Resources>
                 <DataTemplate DataType="{x:Type v:ElementGroup}">
@@ -66,7 +66,7 @@
                         <DockPanel>
                             <CheckBox DockPanel.Dock="Left" IsChecked="{Binding IsDone, Mode=OneWay}" Visibility="{Binding CanCheck, Converter={StaticResource BoolToVis}}" Focusable="False" VerticalAlignment="Center" Margin="0,0,8,0"
                                       Click="ItemCheck_Click" Tag="{Binding}" ToolTip="{Binding DoneText}"/>
-                            <Button DockPanel.Dock="Right" Style="{StaticResource CrossButton}" Padding="4" Visibility="{Binding CanRemove, Converter={StaticResource BoolToVis}}" ToolTip="Remove link" Click="Remove_Click" Tag="{Binding}"/>
+                            <Button DockPanel.Dock="Right" Style="{StaticResource CrossButton}" Padding="4" Visibility="{Binding CanRemove, Converter={StaticResource BoolToVis}}" Width="24" ToolTip="Remove link" Click="Remove_Click" Tag="{Binding}"/>
                             <ContentPresenter x:Name="Values" Content="{Binding Cells}" ContentTemplate="{StaticResource Cells}" VerticalAlignment="Center"/>
                         </DockPanel>
                     </Border>
