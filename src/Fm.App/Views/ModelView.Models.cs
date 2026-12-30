@@ -259,7 +259,12 @@ public partial class ModelView
         double High(Func<Rect3D, double> of) { var v = boxes.Select(of).OrderByDescending(x => x).ToList(); return v[v.Count / 100]; }
         double x0 = Low(b => b.X), y0 = Low(b => b.Y), z0 = Low(b => b.Z);
         double x1 = High(b => b.X + b.SizeX), y1 = High(b => b.Y + b.SizeY), z1 = High(b => b.Z + b.SizeZ);
-        return x1 <= x0 || y1 <= y0 || z1 <= z0 ? _modelBox : new Rect3D(x0, y0, z0, x1 - x0, y1 - y0, z1 - z0);
+        if (x1 <= x0 || y1 <= y0 || z1 <= z0) return _modelBox;
+        // What is only a little further out belongs to the building (the top of a tower)
+        double mx = (x1 - x0) * 0.3, my = (y1 - y0) * 0.3, mz = (z1 - z0) * 0.6;
+        var near = new Rect3D(x0 - mx, y0 - my, z0 - mz, x1 - x0 + 2 * mx, y1 - y0 + 2 * my, z1 - z0 + 2 * mz);
+        near.Intersect(_modelBox);
+        return near.IsEmpty ? _modelBox : near;
     }
 
     /// <summary>The part of the 3D view around the model, as wide as a project card picture.</summary>
@@ -278,7 +283,7 @@ public partial class ModelView
         }
         r.Intersect(view);
         if (r.IsEmpty || r.Width < 10 || r.Height < 10) return view;
-        r.Inflate(r.Width * 0.03, r.Height * 0.03);
+        r.Inflate(r.Width * 0.06, r.Height * 0.06);
         const double aspect = 328.0 / 178.0; // the picture on a card
         if (r.Width / r.Height < aspect) r.Inflate((r.Height * aspect - r.Width) / 2, 0);
         else r.Inflate(0, (r.Width / aspect - r.Height) / 2);
